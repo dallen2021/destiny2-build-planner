@@ -1,19 +1,19 @@
 "use client";
 
 import Image from "next/image";
-import dynamic from "next/dynamic";
+import { Stage3D } from "./stage3d";
+import "@fontsource/barlow-condensed/latin-500.css";
+import "@fontsource/barlow-condensed/latin-600.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   ArrowRight,
   Bookmark,
-  Box,
   Check,
   ChevronDown,
   Copy,
   Download,
   Eye,
-  Focus,
   FolderOpen,
   Grid2X2,
   Layers,
@@ -56,10 +56,6 @@ import { Inventory, Inspector } from "./inventory";
 import { Goals, Results } from "./optimize";
 import "./planner.css";
 
-const Three = dynamic(() => import("./stage3d").then((m) => m.Stage3D), {
-  ssr: false,
-  loading: () => <p>Preparing 3D preview…</p>,
-});
 type Account = {
   signedIn: boolean;
   auth?: string;
@@ -201,7 +197,6 @@ type Panel =
   | "rename"
   | "inspect"
   | "compare"
-  | "3d"
   | "subclass"
   | "sets"
   | "reset"
@@ -242,7 +237,7 @@ function Workbench({ data, sample, busy, reload, initial, signedIn }: Props) {
   const [savingDisabled, disableSave] = useState(false);
   const [removeId, remove] = useState("");
   const [openId, open] = useState("");
-  const [wide, setWide] = useState(false);
+
   const stash = useRef(new Map<string, { draft: Draft; id: string }>());
   const storage =
     "d2bp:builds:v1:" + data.membershipType + ":" + data.membershipId;
@@ -505,7 +500,9 @@ function Workbench({ data, sample, busy, reload, initial, signedIn }: Props) {
         <div className="planner-wrap top-row">
           <button className="wordmark" onClick={() => nav("planner")}>
             <Image src="/icon.svg" width={36} height={34} alt="" />
-            D2 Build Planner
+            <span>
+              D2 <b>Build Planner</b>
+            </span>
           </button>
           <nav className={mobile ? "opened" : ""}>
             {views.map(([id, label], i) => {
@@ -558,133 +555,128 @@ function Workbench({ data, sample, busy, reload, initial, signedIn }: Props) {
         </div>
       </header>
       <div className="planner-wrap planner-body">
-        <div className="title-row">
-          <div className="title-block">
-            <div className="meta">
-              <Select
-                icon={<ClassIcon cls={character.classType} />}
-                label="Guardian"
-                value={hero}
-                onChange={switchHero}
+        <div className={view === "planner" ? "observatory" : "desk"}>
+          <div className="title-row">
+            <div className="title-block">
+              <div className="meta">
+                <Select
+                  icon={<ClassIcon cls={character.classType} />}
+                  label="Guardian"
+                  value={hero}
+                  onChange={switchHero}
+                >
+                  {characters.map((c) => (
+                    <option value={c.id} key={c.id}>
+                      {c.className}
+                    </option>
+                  ))}
+                </Select>
+                <span className="meta-divider" />
+                {sample ? (
+                  <span className="sample-label">Sample build</span>
+                ) : (
+                  <span>
+                    Synced{" "}
+                    {new Date(data.fetchedAt).toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </span>
+                )}
+              </div>
+              <button
+                className="project-name"
+                onClick={() => {
+                  edit(draft.name);
+                  setPanel("rename");
+                }}
               >
-                {characters.map((c) => (
-                  <option value={c.id} key={c.id}>
-                    {c.className}
-                  </option>
-                ))}
-              </Select>
-              <span className="meta-divider" />
-              {sample ? (
-                <span className="sample-label">Sample build</span>
-              ) : (
-                <span>
-                  Synced{" "}
-                  {new Date(data.fetchedAt).toLocaleTimeString([], {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
-                </span>
-              )}
+                <h1>{draft.name}</h1>
+                <Pencil size={16} />
+              </button>
             </div>
-            <button
-              className="project-name"
-              onClick={() => {
-                edit(draft.name);
-                setPanel("rename");
-              }}
-            >
-              <h1>{draft.name}</h1>
-              <Pencil size={16} />
-            </button>
-          </div>
-          <div className="title-actions">
-            <button
-              className="subtle square"
-              title="Undo"
-              aria-label="Undo"
-              disabled={!history.length}
-              onClick={() => {
-                replace(history[history.length - 1]);
-                setHistory(history.slice(0, -1));
-              }}
-            >
-              <Undo2 size={17} />
-            </button>
-            <button
-              className="subtle square"
-              title="Reset build"
-              aria-label="Reset build"
-              onClick={() => setPanel("reset")}
-            >
-              <RotateCcw size={16} />
-            </button>
-            <span className="meta-divider" />
-            <button className="outline" onClick={() => setPanel("compare")}>
-              <Eye size={17} />
-              Compare{changes.length > 0 ? " (" + changes.length + ")" : ""}
-            </button>
-            <button
-              className="primary"
-              disabled={savingDisabled || problem}
-              onClick={() => {
-                edit(draft.name);
-                setPanel("save");
-              }}
-            >
-              <Bookmark size={16} />
-              Save build
-            </button>
-          </div>
-        </div>
-        {tagError && (
-          <div className="notice">Tags cannot be saved on this device.</div>
-        )}
-        {(warning ||
-          data.partial ||
-          data.manifestMissingDefinitionCount > 0 ||
-          problem) && (
-          <div className="notice">
-            {warning ||
-              (problem
-                ? "Incomplete gear or unavailable mods. Select replacement pieces or reset."
-                : "Partial inventory or stale definitions. Check Bungie before relying on these results.")}
-            {warning && <button onClick={() => warn("")}>Dismiss</button>}
-          </div>
-        )}
-        {view === "planner" ? (
-          <>
-            <div className={"workspace" + (wide ? " focus-stage" : "")}>
-              <section
-                className={"stage " + character.className.toLowerCase()}
-                aria-label="Draft loadout"
+            <div className="title-actions">
+              <button
+                className="subtle square"
+                title="Undo"
+                aria-label="Undo"
+                disabled={!history.length}
+                onClick={() => {
+                  replace(history[history.length - 1]);
+                  setHistory(history.slice(0, -1));
+                }}
               >
-                <div className="stage-art" />
-                <div className="stage-sky" />
+                <Undo2 size={17} />
+              </button>
+              <button
+                className="subtle square"
+                title="Reset build"
+                aria-label="Reset build"
+                onClick={() => setPanel("reset")}
+              >
+                <RotateCcw size={16} />
+              </button>
+              <span className="meta-divider" />
+              <button className="outline" onClick={() => setPanel("compare")}>
+                <Eye size={17} />
+                Compare{changes.length > 0 ? " (" + changes.length + ")" : ""}
+              </button>
+              <button
+                className="primary"
+                disabled={savingDisabled || problem}
+                onClick={() => {
+                  edit(draft.name);
+                  setPanel("save");
+                }}
+              >
+                <Bookmark size={16} />
+                Save build
+              </button>
+            </div>
+          </div>
+          {tagError && (
+            <div className="notice">Tags cannot be saved on this device.</div>
+          )}
+          {(warning ||
+            data.partial ||
+            data.manifestMissingDefinitionCount > 0 ||
+            problem) && (
+            <div className="notice">
+              {warning ||
+                (problem
+                  ? "Incomplete gear or unavailable mods. Select replacement pieces or reset."
+                  : "Partial inventory or stale definitions. Check Bungie before relying on these results.")}
+              {warning && <button onClick={() => warn("")}>Dismiss</button>}
+            </div>
+          )}
+          {view === "planner" && (
+            <div className="workspace">
+              <section className="stage" aria-label="Draft loadout">
                 <div className="weapons">
                   <Subclass
                     item={subclass}
                     onPick={() => setPanel("subclass")}
                   />
+                  <h2 className="section-rule">Weapons</h2>
                   {WEAPONS.map(renderSlot)}
                 </div>
-                <div className="armors">{SLOTS.map(renderSlot)}</div>
-                <button
-                  className="stage-dim"
-                  onClick={() => setPanel("3d")}
-                  disabled={problem}
-                >
-                  <Box size={16} />
-                  View 3D
-                </button>
-                <button
-                  className="stage-wide square"
-                  aria-label="Toggle large stage"
-                  title="Toggle large stage"
-                  onClick={() => setWide(!wide)}
-                >
-                  <Focus size={17} />
-                </button>
+                <div className="armor-list">
+                  <h2 className="section-rule">Armor</h2>
+                  <div className="armors">{SLOTS.map(renderSlot)}</div>
+                </div>
               </section>
+              <Stage3D
+                key={hero}
+                armor={armor}
+                female={character.genderType === 1}
+                poster={
+                  sample &&
+                  armor.length === 5 &&
+                  armor.every((i) => i.isEquipped && i.characterId === hero)
+                    ? character.className.toLowerCase()
+                    : undefined
+                }
+              />
               <aside className="stats-pane">
                 <div className="stat-header">
                   <h2>Armor stats</h2>
@@ -734,8 +726,18 @@ function Workbench({ data, sample, busy, reload, initial, signedIn }: Props) {
                   {activeSets.length ? (
                     activeSets.map((s) => (
                       <button key={s.name} onClick={() => setPanel("sets")}>
-                        <Layers size={16} />
-                        {s.name}
+                        <span className="set-mark">
+                          <Layers size={17} />
+                        </span>
+                        <span>
+                          {s.name}
+                          <span className="active-perks">
+                            {s.perks
+                              .filter((p) => p.requiredCount <= s.count)
+                              .map((p) => p.name)
+                              .join(" · ")}
+                          </span>
+                        </span>
                         <small>{s.count} pieces</small>
                       </button>
                     ))
@@ -749,9 +751,9 @@ function Workbench({ data, sample, busy, reload, initial, signedIn }: Props) {
                 </button>
               </aside>
             </div>
-            {gear}
-          </>
-        ) : view === "library" ? (
+          )}
+        </div>
+        {view === "library" ? (
           <section className="inventory">
             <h2>Saved builds</h2>
             <p className="muted">
@@ -825,8 +827,8 @@ function Workbench({ data, sample, busy, reload, initial, signedIn }: Props) {
           Independent Destiny 2 companion · Game data and icons © Bungie
           <span>
             {sample
-              ? "Illustrative rolls and class art"
-              : "Read-only · Draft totals are estimates"}
+              ? "Sample rolls · 3D appearance is approximate"
+              : "Read-only · Estimated totals and appearance"}
           </span>
         </footer>
       </div>
@@ -847,7 +849,7 @@ function Workbench({ data, sample, busy, reload, initial, signedIn }: Props) {
               rename: "Rename build",
               inspect: "Item details",
               compare: "Equipped vs draft",
-              "3d": "3D preview",
+
               subclass: "Active subclass",
               sets: "Set bonuses",
               reset: "Reset build?",
@@ -855,7 +857,7 @@ function Workbench({ data, sample, busy, reload, initial, signedIn }: Props) {
             }[panel]
           }
           close={() => setPanel(null)}
-          wide={panel === "3d" || panel === "results"}
+          wide={panel === "results"}
         >
           {(panel === "save" || panel === "rename") && (
             <form
@@ -989,7 +991,8 @@ function Workbench({ data, sample, busy, reload, initial, signedIn }: Props) {
                 .map((e) => e.draft.name)}
               swap={() => {
                 update(applyItem(draft, focus));
-                setPanel(null);
+                nav("planner");
+                setSlot(focus.slotName);
                 notify(focus.name + " added to draft");
               }}
               pin={() => {
@@ -1087,7 +1090,7 @@ function Workbench({ data, sample, busy, reload, initial, signedIn }: Props) {
               <p className="muted">Draft only. No gear has moved.</p>
             </>
           )}
-          {panel === "3d" && <Three armor={armor} />}
+
           {panel === "sets" && (
             <>
               {sets.map((s) => (

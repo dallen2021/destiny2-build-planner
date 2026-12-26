@@ -76,9 +76,12 @@ for (const raw of manifest.items) {
     characters.find((c) => c.classType === raw.cls) ?? characters[0];
   const special = exotic[raw.cls];
   const specialSlot = manifest.items.find((i) => i.hash === special)?.bucket;
+  // Mix the first two sets in opposite orders on the sample Hunter.
+  const firstSet = raw.cls === 1 ? 1 : 0;
+  const equippedSet = index < 3 ? firstSet : 1 - firstSet;
   const worn = armor
     ? raw.hash === special ||
-      (specialSlot !== raw.bucket && setIndex === (index < 3 ? 0 : 1))
+      (specialSlot !== raw.bucket && setIndex === equippedSet)
     : isWeapon
       ? activeWeapon.includes(raw.hash)
       : true;

@@ -167,6 +167,12 @@ export function GearSlot({
       onClick={onPick}
       aria-pressed={active}
       className={"gear-slot" + (active ? " active" : "")}
+      aria-label={
+        slot +
+        " · " +
+        (item?.name ?? "Select gear") +
+        (pinned ? " · Pinned" : "")
+      }
       title={slot + " · " + (item?.name ?? "Select gear")}
     >
       {item ? (
@@ -176,11 +182,13 @@ export function GearSlot({
           <Box />
         </span>
       )}
+      {pinned && (
+        <span className="pin-mark">
+          <Pin size={11} fill="currentColor" />
+        </span>
+      )}
       <span className="gear-label">
-        <small>
-          {slot.replace(" Weapons", "")}
-          {pinned && <Pin size={12} fill="currentColor" />}
-        </small>
+        <small>{slot.replace(" Weapons", "")}</small>
         <strong className={item?.rarity === "Exotic" ? "gold" : ""}>
           {item?.name ?? "Choose gear"}
         </strong>
@@ -223,6 +231,7 @@ export function Subclass({
     <button
       className={"subclass " + (solar ? "solar" : arc ? "arc" : "void")}
       onClick={onPick}
+      aria-label={"Subclass · " + n}
     >
       <span className="element">
         <Glyph fill="currentColor" size={27} />

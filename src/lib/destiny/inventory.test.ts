@@ -139,6 +139,7 @@ describe("normalizeDestinyInventory", () => {
           char1: {
             characterId: "char1",
             classType: 1,
+            genderType: 1,
             emblemBackgroundPath: "/img/theme/destiny/bgs/card.png",
             light: 2010,
             stats: {
@@ -258,6 +259,7 @@ describe("normalizeDestinyInventory", () => {
 
     expect(normalized.characters[0]).toMatchObject({
       className: "Hunter",
+      genderType: 1,
       stats: [
         { hash: 2996146975, name: "Weapons", value: 77 },
         { hash: 392767087, name: "Health", value: 120 },

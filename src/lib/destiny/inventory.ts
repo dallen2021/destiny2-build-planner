@@ -166,6 +166,7 @@ export type DestinyProfileResponse = {
       string,
       {
         characterId?: string;
+        genderType?: number;
         classType?: DestinyClassType;
         emblemBackgroundPath?: string;
         light?: number;
@@ -234,6 +235,7 @@ export type NormalizedStat = {
 };
 
 export type CharacterSummary = {
+  genderType?: number;
   className: string;
   classType: DestinyClassType | null;
   emblemBackgroundPath: string | null;
@@ -1416,6 +1418,7 @@ export function normalizeDestinyInventory(
         classType,
         emblemBackgroundPath: character.emblemBackgroundPath ?? null,
         id: character.characterId ?? "",
+        genderType: character.genderType,
         light: character.light ?? null,
         stats: normalizeCharacterStats(definitions, character.stats),
       };

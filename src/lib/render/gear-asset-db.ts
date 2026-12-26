@@ -1,10 +1,9 @@
+import { selectBody, type GearContent } from "./skin";
 import path from "node:path";
 import zlib from "node:zlib";
 
 import { unzipSync } from "fflate";
 import initSqlJs, { type Database } from "sql.js";
-
-
 
 /**
  * Reads Bungie's gear-asset SQLite DB (the `mobileGearAssetDataBases`).
@@ -71,7 +70,12 @@ async function loadDb(): Promise<Database | null> {
 
 function getDb(): Promise<Database | null> {
   if (!dbPromise) {
-    dbPromise = loadDb().catch(() => null).then(db=>{ if(!db) dbPromise=null; return db; });
+    dbPromise = loadDb()
+      .catch(() => null)
+      .then((db) => {
+        if (!db) dbPromise = null;
+        return db;
+      });
   }
   return dbPromise;
 }
@@ -85,7 +89,10 @@ function decodeBlob(value: unknown): string {
   }
 }
 
-export async function getGearAsset(itemHash: number): Promise<GearAssetEntry | null> {
+export async function getGearAsset(
+  itemHash: number,
+  female = false,
+): Promise<GearAssetEntry | null> {
   const db = await getDb();
   if (!db) return null;
   const stmt = db.prepare("SELECT json FROM DestinyGearAssetsDefinition WHERE id = ?");
@@ -95,13 +102,12 @@ export async function getGearAsset(itemHash: number): Promise<GearAssetEntry | n
     const row = stmt.getAsObject() as { json?: unknown };
     const parsed = JSON.parse(decodeBlob(row.json)) as {
       gear?: string[];
-      content?: { platform?: string; geometry?: string[]; textures?: string[] }[];
+      content?: GearContent[];
     };
     const content =
       parsed.content?.find((c) => /mobile/i.test(c.platform ?? "")) ?? parsed.content?.[0] ?? {};
     return {
-      geometry: content.geometry ?? [],
-      textures: content.textures ?? [],
+      ...selectBody(content, female),
       gear: parsed.gear ?? [],
     };
   } finally {

@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { getGearAsset, getItemDyes, getShaderDetail, type GearDye } from "@/lib/render/gear-asset-db";
+import {
+  getGearAsset,
+  getItemDyes,
+  getShaderDetail,
+  type GearDye,
+} from "@/lib/render/gear-asset-db";
 import { extractGearMeshes, type GearMesh } from "@/lib/render/tgxm";
 
 export const dynamic = "force-dynamic";
@@ -45,7 +50,7 @@ async function loadTextureIndex(textureFiles: string[]): Promise<Map<string, Uin
         const response = await fetch(cdnUrl("textures", file));
         if (!response.ok) return;
         entries = readContainerFiles(await response.arrayBuffer());
-        if(textureCache.size>=64) textureCache.delete(textureCache.keys().next().value!);
+        if (textureCache.size >= 64) textureCache.delete(textureCache.keys().next().value!);
         textureCache.set(file, entries);
       }
       for (const [name, bytes] of entries) {
@@ -68,6 +73,7 @@ type Part = {
   gearstack: Plate;
   dyeslot: Plate;
   dyeIndex: Uint8Array;
+  skin: Uint8Array;
 };
 
 function align4(n: number): number {
@@ -80,6 +86,8 @@ export async function GET(
 ): Promise<NextResponse> {
   const { itemHash } = await context.params;
   const shaderHash = request.nextUrl.searchParams.get("shader");
+  // Older viewer tabs expect only dye indices before the texture section.
+  const rigged = request.nextUrl.searchParams.get("format") === "rig1";
   // Applied dye hashes for THIS piece (from CharacterRenderData.peerView). A
   // shader carries ~5 dye "sets"; this picks the one set the piece actually uses.
   const appliedDyes = new Set(
@@ -90,10 +98,17 @@ export async function GET(
   );
 
   try {
-    if (![itemHash,shaderHash].every(h=>h===null || (/^\d{1,10}$/.test(h) && Number(h)<=0xffffffff))) {
-      return NextResponse.json({ error: "Invalid gear hash" }, {status:400});
+    if (
+      ![itemHash, shaderHash].every(
+        (h) => h === null || (/^\d{1,10}$/.test(h) && Number(h) <= 0xffffffff),
+      )
+    ) {
+      return NextResponse.json({ error: "Invalid gear hash" }, { status: 400 });
     }
-    const content = await getGearAsset(Number(itemHash));
+    const content = await getGearAsset(
+      Number(itemHash),
+      request.nextUrl.searchParams.get("body") === "1",
+    );
     const geometryFiles = content?.geometry ?? [];
     const textureFiles = content?.textures ?? [];
     if (geometryFiles.length === 0) {
@@ -117,8 +132,7 @@ export async function GET(
     // Resolve plate placements (diffuse + normal) to their PNG bytes.
     const needsTextures = meshes.some(
       (m) =>
-        (m.diffusePlate?.placements.length ?? 0) > 0 ||
-        (m.normalPlate?.placements.length ?? 0) > 0,
+        (m.diffusePlate?.placements.length ?? 0) > 0 || (m.normalPlate?.placements.length ?? 0) > 0,
     );
     const textureIndex = needsTextures
       ? await loadTextureIndex(textureFiles)
@@ -143,6 +157,7 @@ export async function GET(
       gearstack: resolvePlate(mesh.gearstackPlate),
       dyeslot: resolvePlate(mesh.dyeslotPlate),
       dyeIndex: new Uint8Array(mesh.dyeIndex),
+      skin: rigged ? mesh.skin : new Uint8Array(0),
     }));
 
     const headerPlate = (plate: Plate) =>
@@ -205,6 +220,7 @@ export async function GET(
     const header = {
       dyes,
       wisp: wispPng?.byteLength ?? null,
+      skin: rigged,
       parts: parts.map((part) => ({
         v: part.positions.length / 3,
         i: part.indices.length,
@@ -226,7 +242,7 @@ export async function GET(
         part.normals.byteLength +
         part.uvs.byteLength +
         part.indices.byteLength;
-      dyeBytes += part.dyeIndex.byteLength;
+      dyeBytes += part.dyeIndex.byteLength + part.skin.byteLength;
       for (const pl of part.diffuse.placements) pngBytes += pl.png.byteLength;
       for (const pl of part.normal.placements) pngBytes += pl.png.byteLength;
       for (const pl of part.gearstack.placements) pngBytes += pl.png.byteLength;
@@ -249,10 +265,12 @@ export async function GET(
       writeTyped(part.uvs);
       writeTyped(part.indices);
     }
-    // Per-vertex dye indices (u8), right after geometry, before the PNG blobs.
+    // Each part stores its dye indices, then optionally 4 joint IDs and 4 weights per vertex.
     for (const part of parts) {
       payload.set(part.dyeIndex, cursor);
       cursor += part.dyeIndex.byteLength;
+      payload.set(part.skin, cursor);
+      cursor += part.skin.byteLength;
     }
     for (const part of parts) {
       for (const pl of part.diffuse.placements) {
@@ -296,12 +314,11 @@ export async function GET(
       headers: {
         "content-type": "application/octet-stream",
         "x-mesh-stats": JSON.stringify(stats),
+        "Cache-Control": "public, max-age=21600, stale-while-revalidate=86400",
+        "Vercel-CDN-Cache-Control": "public, s-maxage=86400, stale-while-revalidate=604800",
       },
     });
   } catch {
-    return NextResponse.json(
-      { error: "Gear unavailable" },
-      { status: 500 },
-    );
+    return NextResponse.json({ error: "Gear unavailable" }, { status: 500 });
   }
 }

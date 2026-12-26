@@ -23,3 +23,37 @@ Rules and contracts
 - https://www.bungie.net/7/en/News/Article/destiny_update_9_7_0_1
 - https://github.com/Bungie-net/api/wiki/OAuth-Documentation
 - https://bungie-net.github.io/multi/schema_Destiny-DestinyComponentType.html
+
+## Guardian-first revision
+
+The planning canvas opens directly on the draft's 3D armor, framed by the
+equipment and its consequences. Preserve every inventory, optimizer, comparison
+and save action. Use a wide landscape, orbital markings, a class emblem and
+a warm metal palette. On touch devices keep rotation separate from scrolling.
+
+Resolve one body index set per model, honor appearance overrides and decode
+single-pass skin data for static upper-body poses. Keep the authored pose
+available. Reuse the renderer for poses, zoom and swaps. An unavailable model
+must leave every gear slot and planning control usable. Validate all three
+sample classes, body variants and an offline renderer. Keep preview and
+production credentials separate.
+
+### Rendering and motion
+
+Run `npm run render:horizon` to regenerate the full 4096 × 1920 landscape
+and 1280 × 1280 phone crop. The renderer uses seeded noise, projected terrain,
+atmospheric scattering approximations and a tone curve. The browser composites
+the light and dust separately at up to 30 frames per second while visible.
+Motion follows the device preference until the viewer sets an override.
+
+The three sample posters are transparent captures of the default model,
+without scenery or interface layers. Recapture them if the sample gear changes.
+Only show a poster when every equipped sample piece matches. A live profile
+with missing assets gets a status and retry action. The viewer never substitutes
+a sample Guardian for an account.
+
+Gear requests use `format=rig1` to opt into joint data. The model uses measured
+joint pivots and static skin weights. Some armor may intersect a cloak or glove.
+Only the upper body is posed. Lighting, shader effects and cloth are approximate.
+Keep the unmodified pose available for inspection. Test against actual player
+sets before production rollout.

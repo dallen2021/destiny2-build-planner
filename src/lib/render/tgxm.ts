@@ -1,3 +1,4 @@
+import { readSkin } from "./skin";
 /**
  * Clean-room parser for Bungie's TGXM gear-geometry container, plus a minimal
  * mesh extractor. The binary format was reverse-engineered from public
@@ -45,6 +46,7 @@ export type GearMesh = {
   dyeslotPlate: DiffusePlate | null;
   /** Per-vertex gear dye index (slot*2 + primary/secondary), one per vertex. */
   dyeIndex: number[];
+  skin: Uint8Array;
 };
 
 type VertexElement = {
@@ -67,6 +69,7 @@ type RenderMesh = {
   vertex_buffers: { file_name: string; stride: number }[];
   index_buffer: { file_name: string; value_byte_size?: number };
   stage_part_list: StagePart[];
+  single_pass_skin_vertex_buffer?: { file_name: string };
   stage_part_vertex_stream_layout_definitions: LayoutDef[];
   /** [scaleX, scaleY, offsetX, offsetY] to dequantize the texcoord stream. */
   texcoord0_scale_offset?: number[];
@@ -236,6 +239,8 @@ function extractRenderMesh(
     : null;
   const [su, sv, ou, ov] = mesh.texcoord0_scale_offset ?? [1, 1, 0, 0];
 
+  const skin = new Uint8Array(vertexCount * 8);
+  const source = files.get(mesh.single_pass_skin_vertex_buffer?.file_name ?? "");
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
@@ -243,6 +248,9 @@ function extractRenderMesh(
   for (let v = 0; v < vertexCount; v += 1) {
     const vertexBase = v * stride;
     const p = readVec3(vbView, vertexBase + position.offset, position.type, position.normalized);
+    if (position.type.endsWith("float4")) {
+      readSkin(vbView.getFloat32(vertexBase + position.offset + 12, true), v, source, skin);
+    }
     positions.push(p[0], p[1], p[2]);
     if (sameBuffer && normal) {
       const n = readVec3(vbView, vertexBase + normal.offset, normal.type, normal.normalized);
@@ -273,10 +281,15 @@ function extractRenderMesh(
   // different dye slots (e.g. the legs mix slot 0 and slot 2), so a single
   // per-mesh color is wrong. Stamp each part's index onto its vertices.
   const dyeIndex = new Array<number>(vertexCount).fill(0);
+  // Depth, shadow and color passes often reference exactly the same range.
+  const rendered = new Set<string>();
   for (const part of mesh.stage_part_list ?? []) {
     if ((part.lod_category?.value ?? 0) !== HIGHEST_LOD) continue;
     const start = part.start_index;
     const count = part.index_count;
+    const key = start + ":" + count;
+    if (rendered.has(key)) continue;
+    rendered.add(key);
     const partDye = part.gear_dye_change_color_index ?? 0;
     if (part.primitive_type === 5) {
       // Triangle strip. Bungie joins sub-strips with a 0xFFFF primitive-restart
@@ -330,6 +343,7 @@ function extractRenderMesh(
     gearstackPlate,
     dyeslotPlate,
     dyeIndex,
+    skin,
   };
 }
 
