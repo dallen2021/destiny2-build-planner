@@ -40,7 +40,10 @@ production credentials separate.
 
 ### Rendering and motion
 
-Run `npm run render:horizon` to draw four lossless 512 × 224 pixel scenes.
+Run `npm run render:horizon` to draw eight lossless 512 × 224 pixel scenes.
+The seeded drawing routines in `scripts/landscapes` generate four original
+landscapes and four scenes inspired by Destiny 2 destinations. For example,
+`/?theme=europa` frames the Guardian between a pyramid and Jupiter.
 The stage keeps the Guardian and controls at their native resolution. Keep
 the center quiet and the important landmarks within the phone crop. The
 Themes menu previews each scene and remembers the choice in this browser.

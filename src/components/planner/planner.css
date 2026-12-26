@@ -1436,10 +1436,10 @@ body:has(.planner) main {
       90deg,
       #080d16 0%,
       rgba(7, 12, 21, 0.8) 21%,
-      rgba(7, 12, 21, 0.68) 29%,
+      rgba(7, 12, 21, 0.73) 30%,
       transparent 42%,
       transparent 58%,
-      rgba(7, 12, 21, 0.68) 71%,
+      rgba(7, 12, 21, 0.73) 70%,
       rgba(7, 12, 21, 0.82) 79%,
       #080d16 100%
     ),
@@ -1495,15 +1495,39 @@ body:has(.planner) main {
   left: 0;
   top: calc(100% + 5px);
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   width: min(342px, 90vw);
+  max-height: calc(100dvh - 155px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   padding: 12px;
-  gap: 12px;
+  gap: 16px;
   background: #0d1420;
   border: 1px solid #b4b7bd52;
   box-shadow: 0 16px 40px #0009;
   border-radius: 5px;
   z-index: 2;
+}
+.theme-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+.theme-heading {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--accent);
+  font: 500 16px/1.1 var(--heading);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.theme-heading:after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: #feda9a40;
 }
 .theme-panel button {
   display: flex;
@@ -1516,8 +1540,7 @@ body:has(.planner) main {
 }
 .theme-panel button span {
   flex-basis: 100%;
-  aspect-ratio: 1.85;
-  background-size: auto 100%;
+  aspect-ratio: 512 / 224;
   border-radius: 2px;
   outline: 1px solid #ffffff24;
   outline-offset: 1px;
@@ -1682,6 +1705,11 @@ body:has(.planner) main {
   }
   .planner .horizon {
     height: var(--stage-height);
+  }
+  /* Keep the sky landmarks between the slot columns on narrow phones. */
+  .planner .horizon-sky {
+    height: min(100%, 106vw);
+    mask-image: linear-gradient(#000 84%, transparent);
   }
   .planner .horizon:after {
     background:

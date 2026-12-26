@@ -9,12 +9,23 @@ import {
   useSyncExternalStore,
 } from "react";
 
-const themes = [
+const destinations = [
+  { id: "last-city", label: "The Last City" },
+  { id: "europa", label: "Europa" },
+  { id: "dreaming-city", label: "Dreaming City" },
+  { id: "nessus", label: "Nessus" },
+] as const;
+const landscapes = [
   { id: "blue-hour", label: "Blue Hour" },
   { id: "red-sands", label: "Red Sands" },
   { id: "city-lights", label: "City Lights" },
   { id: "low-orbit", label: "Low Orbit" },
 ] as const;
+const groups = [
+  { title: "Destiny 2", scenes: destinations },
+  { title: "Landscapes", scenes: landscapes },
+];
+const themes = [...destinations, ...landscapes];
 export type Theme = (typeof themes)[number]["id"];
 
 const themeKey = "d2bp:theme";
@@ -76,7 +87,7 @@ export function useBackground(requested?: string) {
   const local = useSyncExternalStore(subscribe, savedTheme, () => undefined);
   const [choice, setChoice] = useState<Theme>();
   const [preview, setPreview] = useState<Theme>();
-  const selected = choice ?? validTheme(requested) ?? local ?? themes[0].id;
+  const selected = choice ?? validTheme(requested) ?? local ?? "blue-hour";
   function choose(theme: Theme) {
     setChoice(theme);
     save(themeKey, theme);
@@ -144,24 +155,36 @@ export function Themes({
           aria-label="Background themes"
           onPointerLeave={() => setPreview(undefined)}
         >
-          {themes.map(({ id, label }) => (
-            <button
-              type="button"
-              key={id}
-              aria-pressed={selected === id}
-              onPointerEnter={(e) => {
-                if (e.pointerType === "mouse") setPreview(id);
-              }}
-              onFocus={() => setPreview(id)}
-              onClick={() => {
-                choose(id);
-                close();
-              }}
+          {groups.map(({ title, scenes }) => (
+            <div
+              key={title}
+              className="theme-group"
+              role="group"
+              aria-label={title}
             >
-              <span style={art(id)} aria-hidden="true" />
-              {label}
-              {id === selected && <Check size={14} aria-hidden="true" />}
-            </button>
+              <span className="theme-heading" aria-hidden="true">
+                {title}
+              </span>
+              {scenes.map(({ id, label }) => (
+                <button
+                  type="button"
+                  key={id}
+                  aria-pressed={selected === id}
+                  onPointerEnter={(e) => {
+                    if (e.pointerType === "mouse") setPreview(id);
+                  }}
+                  onFocus={() => setPreview(id)}
+                  onClick={() => {
+                    choose(id);
+                    close();
+                  }}
+                >
+                  <span style={art(id)} aria-hidden="true" />
+                  {label}
+                  {id === selected && <Check size={14} aria-hidden="true" />}
+                </button>
+              ))}
+            </div>
           ))}
         </div>
       )}

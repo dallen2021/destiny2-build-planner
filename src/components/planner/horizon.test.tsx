@@ -69,3 +69,23 @@ it("still switches scenes when storage is unavailable", () => {
   act(() => button("City Lights").click());
   expect(current()).toBe("city-lights");
 });
+
+it.each([
+  ["last-city", "The Last City"],
+  ["europa", "Europa"],
+  ["dreaming-city", "Dreaming City"],
+  ["nessus", "Nessus"],
+])(
+  "opens the %s destination from a link and saves it only on selection",
+  (id, label) => {
+    act(() => root.render(<Picker theme={id} />));
+    expect(current()).toBe(id);
+    expect(localStorage.getItem("d2bp:theme")).toBeNull();
+    act(() => button("Themes").click());
+    expect(button(label).getAttribute("aria-pressed")).toBe("true");
+    expect(button(label).closest('[aria-label="Destiny 2"]')).not.toBeNull();
+    act(() => button(label).click());
+    expect(localStorage.getItem("d2bp:theme")).toBe(id);
+    expect(location.search).toBe("?theme=" + id);
+  },
+);

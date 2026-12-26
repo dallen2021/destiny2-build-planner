@@ -70,10 +70,12 @@ npm run render:horizon
 - Rotate the draft Guardian by dragging or using the left and right arrow keys.
   Preview a shader, change the pose or zoom in to inspect the armor. These
   changes stay in the viewer. They do not affect equipped gear or saved builds.
-- Open Themes beside the Guardian selector to try Blue Hour, Red Sands,
-  City Lights and Low Orbit. Hover or focus a tile to preview it. Select one
-  to save it on this device and share the resulting link. The play button
-  beside zoom turns on a subtle star shimmer. Backgrounds start still.
+- Open Themes beside the Guardian selector. The Destiny 2 collection includes
+  The Last City, Europa, Dreaming City and Nessus. Under Landscapes you’ll
+  find Blue Hour (the default), Red Sands, City Lights and Low Orbit.
+  Hover or focus a tile to preview it. Select one to save it on this device
+  and share the resulting link. The play button beside zoom turns on a
+  subtle star shimmer. Backgrounds start still.
 
 See [MVP scope](docs/planner-mvp.md) and [Vercel setup](docs/vercel-setup.md).
 The sample names, equipment slots, icon paths and set definitions come from
