@@ -114,6 +114,10 @@ function parsePayload(
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
+  if (process.env.ENABLE_GAME_ACTIONS !== "true" ||
+      request.headers.get("origin") !== new URL(request.url).origin) {
+    return NextResponse.json({ error: "Live actions are disabled." }, { status: 403 });
+  }
   const sessionToken = readSessionCookie(request);
   const session = sessionToken ? await unsealSession(sessionToken) : null;
 

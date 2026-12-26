@@ -30,7 +30,13 @@ export function useDestinyInventory({ enabled = true }: { enabled?: boolean } = 
         throw new Error(errorPayload.error ?? "Inventory request failed.");
       }
 
-      setData(payload as DestinyInventoryApiPayload);
+      const data = payload as DestinyInventoryApiPayload;
+      setData({
+        ...data,
+        armor: data.items.filter(item => item.kind === "armor") as DestinyInventoryApiPayload["armor"],
+        weapons: data.items.filter(item => item.kind === "weapon") as DestinyInventoryApiPayload["weapons"],
+        postmasterItems: data.items.filter(item => item.location === "postmaster"),
+      });
     } catch (loadError) {
       setError(
         loadError instanceof Error

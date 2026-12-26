@@ -1,35 +1,44 @@
 import { NextRequest, NextResponse } from "next/server";
-
 import {
   getOAuthRedirectUri,
   getOptionalBungieConfig,
 } from "@/lib/bungie/config";
-import { buildBungieAuthorizationUrl, createOAuthState } from "@/lib/bungie/oauth";
+import {
+  buildBungieAuthorizationUrl,
+  createOAuthState,
+} from "@/lib/bungie/oauth";
 import { setOAuthStateCookie } from "@/lib/session/cookies";
 
-export const dynamic = "force-dynamic";
-
-export async function GET(request: NextRequest): Promise<NextResponse> {
-  const config = getOptionalBungieConfig();
-  if (!config) {
-    return NextResponse.json(
-      {
-        error:
-          "Bungie OAuth is not configured. Add BUNGIE_API_KEY, BUNGIE_CLIENT_ID, and BUNGIE_CLIENT_SECRET.",
-      },
-      { status: 500 },
-    );
+export async function GET(request: NextRequest) {
+  const url = new URL(request.url);
+  const headers = { "Cache-Control": "private, no-store" };
+  if (url.host === "www.d2buildplanner.com") {
+    return NextResponse.redirect("https://d2buildplanner.com/api/auth/login", {
+      headers,
+    });
   }
-
+  const config = getOptionalBungieConfig();
+  const redirectUri = getOAuthRedirectUri(
+    url,
+    config?.redirectUri,
+    process.env.APP_URL,
+  );
+  if (
+    !config ||
+    !redirectUri ||
+    (process.env.SESSION_SECRET?.length ?? 0) < 32
+  ) {
+    return NextResponse.redirect(new URL("/?auth=config", url), { headers });
+  }
   const state = createOAuthState();
-  const redirectUri = getOAuthRedirectUri(request.url, config.redirectUri);
-  const authorizationUrl = buildBungieAuthorizationUrl({
-    clientId: config.clientId,
-    redirectUri,
-    state,
-  });
-
-  const response = NextResponse.redirect(authorizationUrl);
+  const response = NextResponse.redirect(
+    buildBungieAuthorizationUrl({
+      clientId: config.clientId,
+      redirectUri,
+      state,
+    }),
+    { headers },
+  );
   setOAuthStateCookie(response, state);
   return response;
 }

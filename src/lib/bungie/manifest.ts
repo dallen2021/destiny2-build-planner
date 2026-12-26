@@ -25,6 +25,7 @@ export const DESTINY_INVENTORY_ITEM_CONSTANTS_DEFINITION =
 
 export type DestinyManifest = {
   version?: string;
+  mobileWorldContentPaths?: Record<string,string>;
   jsonWorldComponentContentPaths?: Record<string, Record<string, string>>;
 };
 

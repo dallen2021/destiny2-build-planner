@@ -34,52 +34,56 @@ Production Branch: main
 
 Vercel can usually infer these once the preset is Next.js.
 
-## Environment Variables
+## Environment isolation
 
-Set these in Vercel for production and any preview environment that needs auth:
+Use distinct confidential Bungie applications for dev and production. Each
+registration needs the matching callback and read access to the profile,
+inventory and vault. Put `BUNGIE_API_KEY`, `BUNGIE_CLIENT_ID`,
+`BUNGIE_CLIENT_SECRET` and an independent random `SESSION_SECRET` of at least
+32 characters in the corresponding server environment. Scope preview secrets
+to the trusted dev branch. Leave `ENABLE_GAME_ACTIONS` unset or false.
 
-```text
-BUNGIE_API_KEY
-BUNGIE_CLIENT_ID
-BUNGIE_CLIENT_SECRET
-SESSION_SECRET
-APP_URL
-```
+| Branch | APP_URL | OAUTH_REDIRECT_URI and Bungie registration |
+| --- | --- | --- |
+| dev | https://dev.d2buildplanner.com | https://dev.d2buildplanner.com/api/auth/callback |
+| main | https://d2buildplanner.com | https://d2buildplanner.com/api/auth/callback |
 
-`SESSION_SECRET` must be a long random value, at least 32 characters. It is used
-to encrypt the HTTP-only session cookie that stores Bungie tokens server-side.
+The login and callback handlers require an exact configured origin or callback
+on these stable domains. Where both values are set they must agree. Random
+preview hosts run the sample. The www login route moves to the apex before
+creating a challenge. Local registration must use the same port and host as
+the browser and be accepted by Bungie. Redeploy after environment changes.
 
-`OAUTH_REDIRECT_URI` is optional. The app normally derives the Bungie callback
-from the current request origin, for example
-`https://dev.d2buildplanner.com/api/auth/callback`. Only set
-`OAUTH_REDIRECT_URI` when it matches the exact origin users are logging in from.
-If it points at a different host or port, the OAuth state cookie will be created
-on one origin and the callback will return to another, causing an invalid state
-error.
+## Verification and incident response
 
-## Bungie OAuth Redirects
+1. Compare each branch deployment, Vercel scope and client ID with the Bungie
+   portal. Confirm the final return host in a fresh browser. The initial
+   authorization redirect alone cannot establish where Bungie returns.
+2. Verify that login creates a host-only HttpOnly, SameSite=Lax state cookie,
+   Secure on HTTPS. Check its presence on return within ten minutes and its
+   removal on completion. Test two tabs, refusal, expiry and a missing cookie.
+   Never log full URLs, state, codes, tokens, profile payloads or cookies.
+3. Check profile selection, refresh before access expiry and sign-out. Refreshes
+   are coalesced per running process. Multiple serverless instances can still
+   race. Check simultaneous renewals on dev before release.
+4. Run `npm test`, `npm run lint`, `npm run build`. Check desktop and phone
+   flows on the stable dev domain. Compare equipped stats, active sets, energy
+   and negative adjustments against consenting players’ in-game screens.
+5. Record the last good deployment and test a preview rollback before merging.
+   If validation fails, keep production on the last verified deployment.
 
-Register callback URLs in the Bungie application portal:
+An observed apex login followed by a dev callback and a state error needs
+investigation. Compare the actual registered URL, cookie lifetime, redirects,
+branch-scoped settings and tab behavior. Preserve state validation and
+host-only cookies.
 
-```text
-https://your-production-domain.example/api/auth/callback
-https://your-dev-preview-domain.example/api/auth/callback
-http://localhost:3000/api/auth/callback
-```
+## Runtime budget
 
-If Vercel creates many per-commit preview URLs, OAuth will be awkward because
-Bungie requires registered redirect URLs. Prefer a stable branch preview domain
-for `dev` when authenticated preview testing matters.
-
-Do not test Bungie OAuth through random local ports like `127.0.0.1:52400`
-unless that exact callback is registered in Bungie. Use the stable dev domain
-or `http://localhost:3000` for local work.
-
-## Deployment Expectations
-
-- Pushing to `main` deploys production.
-- Pushing to `dev` deploys preview.
-- Production secrets should only be available to production.
-- Preview secrets should use a separate Bungie redirect if possible.
-- Run `npm run test`, `npm run lint`, and `npm run build` before merging `dev`
-  into `main`.
+Use Linux Node 22.13+ or 24. The inventory function opens the versioned English
+SQLite database in temporary storage and checks the version on refresh. Each
+warm function reuses its handle. A failed update can use a stale index with a
+visible warning. Budget for the compressed archive, roughly 343 MiB extracted
+in the tested release, and temporary memory for decompression and profile joins.
+Monitor cold-start duration, memory, response bytes and Bungie throttling.
+The gear viewer uses a separate mobile gear database, WASM and public CDN
+assets. Keep it optional and measure egress before expanding access.

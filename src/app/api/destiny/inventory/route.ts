@@ -1,138 +1,121 @@
 import { NextRequest, NextResponse } from "next/server";
-
-import {
-  BungieApiError,
-  getDestinyProfile,
-} from "@/lib/bungie/client";
+import { BungieApiError, getDestinyProfile } from "@/lib/bungie/client";
 import { getOptionalBungieConfig } from "@/lib/bungie/config";
-import {
-  DESTINY_DAMAGE_TYPE_DEFINITION,
-  DESTINY_EQUIPABLE_ITEM_SET_DEFINITION,
-  DESTINY_INVENTORY_BUCKET_DEFINITION,
-  DESTINY_SANDBOX_PERK_DEFINITION,
-  DESTINY_STAT_DEFINITION,
-  getInventoryItemDefinitionsFromManifest,
-  getManifestComponentDefinitions,
-} from "@/lib/bungie/manifest";
-import { hasMoveEquipScope } from "@/lib/bungie/oauth";
+import { readWorld } from "@/lib/bungie/world";
 import {
   collectInventoryDefinitionHashes,
   normalizeDestinyInventory,
-  type DestinyDamageTypeDefinition,
-  type DestinyDefinitionBundle,
-  type DestinyEquipableItemSetDefinition,
-  type DestinyInventoryBucketDefinition,
-  type DestinyItemDefinition,
   type DestinyProfileResponse,
-  type DestinySandboxPerkDefinition,
-  type DestinyStatDefinition,
 } from "@/lib/destiny/inventory";
-import { readSessionCookie } from "@/lib/session/cookies";
-import { unsealSession } from "@/lib/session/session";
+import { readSessionCookie, setSessionCookie } from "@/lib/session/cookies";
+import { freshSession } from "@/lib/session/refresh";
+import { sealSession, unsealSession } from "@/lib/session/session";
 
-export const dynamic = "force-dynamic";
-
-export async function GET(request: NextRequest): Promise<NextResponse> {
-  const sessionToken = readSessionCookie(request);
-  const session = sessionToken ? await unsealSession(sessionToken) : null;
-
-  if (!session) {
-    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  }
-
-  if (!session.destinyMembership) {
-    return NextResponse.json(
-      { error: "No Destiny membership is attached to this session." },
-      { status: 409 },
-    );
-  }
-
+export const maxDuration = 60;
+export async function GET(request: NextRequest) {
+  const headers = new Headers({ "Cache-Control": "private, no-store" });
+  const fail = (error: string, status: number) =>
+    NextResponse.json({ error }, { status, headers });
+  const token = readSessionCookie(request);
+  const stored = token ? await unsealSession(token) : null;
+  if (!stored) return fail("Please reconnect Bungie.", 401);
   const config = getOptionalBungieConfig();
-  if (!config) {
-    return NextResponse.json(
-      { error: "Bungie API is not configured." },
-      { status: 500 },
+  if (!config) return fail("Bungie is unavailable.", 503);
+  const session = await freshSession(stored, config).catch(() => null);
+  if (!session)
+    return fail(
+      "Your session expired. Reconnect Bungie to refresh your inventory.",
+      401,
     );
+  const account = request.nextUrl.searchParams.get("membership");
+  const membership =
+    !account || session.destinyMembership?.membershipId === account
+      ? session.destinyMembership
+      : session.memberships?.find((m) => m.membershipId === account);
+  if (!membership) return fail("Select a linked Destiny account.", 409);
+  const renewed =
+    session !== stored || membership !== session.destinyMembership
+      ? await sealSession({ ...session, destinyMembership: membership })
+      : null;
+
+  async function inventory() {
+    if (!membership || !session || !config)
+      return fail("No membership selected.", 409);
+    try {
+      const profile = await getDestinyProfile<DestinyProfileResponse>({
+        accessToken: session.accessToken,
+        apiKey: config.apiKey,
+        ...membership,
+      });
+      if (!profile.characters?.data || !profile.characterEquipment?.data) {
+        return fail(
+          "Bungie did not return equipped gear. Check inventory permissions.",
+          403,
+        );
+      }
+      const hashes = collectInventoryDefinitionHashes(profile);
+      const { definitions, version, stale } = await readWorld(
+        config.apiKey,
+        hashes,
+      );
+      const data = normalizeDestinyInventory(profile, definitions);
+      // Only ship the alternatives used by the planner. Cosmetic libraries
+      // can repeat thousands of irrelevant choices on every copy.
+      for (const item of data.items) {
+        for (const socket of item.sockets) {
+          if (
+            !socket.isVisible ||
+            /shader|ornament|skin|tracker|memento/i.test(
+              socket.category ?? "",
+            ) ||
+            (item.kind === "armor" &&
+              !socket.category?.match(/tuning.mods|v2_general/))
+          ) {
+            socket.reusablePlugs = [];
+            socket.reusablePlugHashes = [];
+          }
+        }
+      }
+      headers.set("Content-Type", "application/json");
+      const payload = JSON.stringify({
+        ...data,
+        armor: undefined,
+        weapons: undefined,
+        postmasterItems: undefined,
+        definitionSource: "manifest",
+        fetchedAt: new Date().toISOString(),
+        manifestVersion: version,
+        manifestLanguage: "en",
+        manifestDefinitionCount: Object.keys(definitions.inventoryItems).length,
+        manifestMissingDefinitionCount: hashes.filter(
+          (h) => !definitions.inventoryItems[h],
+        ).length,
+        partial:
+          stale ||
+          !profile.profileInventory?.data ||
+          !profile.characterInventories?.data ||
+          !profile.itemComponents?.stats?.data,
+        membershipId: membership.membershipId,
+        membershipType: membership.membershipType,
+        membershipDisplayName: membership.displayName,
+        requiresMoveEquipReauth: true,
+      });
+      return new NextResponse(new Blob([payload]).stream(), { headers });
+    } catch (error) {
+      if (
+        error instanceof BungieApiError &&
+        (error.retryAfter || error.status === 429)
+      ) {
+        headers.set("Retry-After", String(error.retryAfter || 30));
+        return fail("Bungie is busy. Please try again shortly.", 429);
+      }
+      return fail(
+        "Could not load your Bungie inventory. Retry or use the sample.",
+        502,
+      );
+    }
   }
-
-  try {
-    const profile = await getDestinyProfile<DestinyProfileResponse>({
-      accessToken: session.accessToken,
-      apiKey: config.apiKey,
-      membershipId: session.destinyMembership.membershipId,
-      membershipType: session.destinyMembership.membershipType,
-    });
-    const definitionHashes = collectInventoryDefinitionHashes(profile);
-    const [
-      manifestDefinitions,
-      statDefinitions,
-      bucketDefinitions,
-      damageTypeDefinitions,
-      equipableItemSetDefinitions,
-      sandboxPerkDefinitions,
-    ] = await Promise.all([
-      getInventoryItemDefinitionsFromManifest<DestinyItemDefinition>({
-        apiKey: config.apiKey,
-        itemHashes: definitionHashes,
-      }),
-      getManifestComponentDefinitions<DestinyStatDefinition>({
-        apiKey: config.apiKey,
-        componentType: DESTINY_STAT_DEFINITION,
-      }),
-      getManifestComponentDefinitions<DestinyInventoryBucketDefinition>({
-        apiKey: config.apiKey,
-        componentType: DESTINY_INVENTORY_BUCKET_DEFINITION,
-      }),
-      getManifestComponentDefinitions<DestinyDamageTypeDefinition>({
-        apiKey: config.apiKey,
-        componentType: DESTINY_DAMAGE_TYPE_DEFINITION,
-      }),
-      getManifestComponentDefinitions<DestinyEquipableItemSetDefinition>({
-        apiKey: config.apiKey,
-        componentType: DESTINY_EQUIPABLE_ITEM_SET_DEFINITION,
-      }),
-      getManifestComponentDefinitions<DestinySandboxPerkDefinition>({
-        apiKey: config.apiKey,
-        componentType: DESTINY_SANDBOX_PERK_DEFINITION,
-      }),
-    ]);
-    const definitionBundle: DestinyDefinitionBundle = {
-      buckets: bucketDefinitions.definitions,
-      damageTypes: damageTypeDefinitions.definitions,
-      equipableItemSets: equipableItemSetDefinitions.definitions,
-      inventoryItems: manifestDefinitions.definitions,
-      sandboxPerks: sandboxPerkDefinitions.definitions,
-      stats: statDefinitions.definitions,
-    };
-
-    return NextResponse.json({
-      ...normalizeDestinyInventory(profile, definitionBundle),
-      definitionSource: manifestDefinitions.definitionSource,
-      fetchedAt: new Date().toISOString(),
-      manifestDefinitionCount:
-        Object.keys(manifestDefinitions.definitions).length +
-        Object.keys(statDefinitions.definitions).length +
-        Object.keys(bucketDefinitions.definitions).length +
-        Object.keys(damageTypeDefinitions.definitions).length,
-      manifestLanguage: manifestDefinitions.language,
-      manifestMissingDefinitionCount: manifestDefinitions.missingHashes.length,
-      manifestVersion: manifestDefinitions.version,
-      membershipDisplayName: session.destinyMembership.displayName,
-      membershipId: session.destinyMembership.membershipId,
-      membershipType: session.destinyMembership.membershipType,
-      requiresMoveEquipReauth: !hasMoveEquipScope(session.scopes),
-    });
-  } catch (error) {
-    const status = error instanceof BungieApiError ? 502 : 500;
-
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Failed to load Destiny inventory.",
-      },
-      { status },
-    );
-  }
+  const response = await inventory();
+  if (renewed) setSessionCookie(response, renewed, session.expiresAt);
+  return response;
 }

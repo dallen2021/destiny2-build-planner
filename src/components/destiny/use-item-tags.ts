@@ -24,18 +24,25 @@ export function useItemTags(
     [scope],
   );
   const [tagMap, setTagMap] = useState<ItemTagMap>({});
-  const [hasLoaded, setHasLoaded] = useState(false);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [storageError, setError] = useState(false);
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
       if (!storageKey) {
         setTagMap({});
-        setHasLoaded(false);
+        setLoadedKey(null);
         return;
       }
 
-      setTagMap(parseStoredTagMap(window.localStorage.getItem(storageKey)));
-      setHasLoaded(true);
+      try {
+        setTagMap(parseStoredTagMap(window.localStorage.getItem(storageKey)));
+        setLoadedKey(storageKey);
+        setError(false);
+      } catch {
+        setTagMap({});
+        setError(true);
+      }
     }, 0);
 
     return () => window.clearTimeout(timeoutId);
@@ -45,12 +52,16 @@ export function useItemTags(
     if (!storageKey) {
       return;
     }
-    if (!hasLoaded) {
+    if (loadedKey !== storageKey) {
       return;
     }
 
-    window.localStorage.setItem(storageKey, JSON.stringify(tagMap));
-  }, [hasLoaded, storageKey, tagMap]);
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(tagMap));
+    } catch {
+      queueMicrotask(() => setError(true));
+    }
+  }, [loadedKey, storageKey, tagMap]);
 
   const toggleTag = useCallback((itemId: string, tag: ItemTag) => {
     setTagMap((currentMap) => toggleItemTagInMap(currentMap, itemId, tag));
@@ -58,6 +69,7 @@ export function useItemTags(
 
   return {
     tagMap,
+    storageError,
     toggleTag,
   };
 }

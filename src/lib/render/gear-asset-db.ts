@@ -4,13 +4,13 @@ import zlib from "node:zlib";
 import { unzipSync } from "fflate";
 import initSqlJs, { type Database } from "sql.js";
 
-import { getOptionalBungieConfig } from "@/lib/bungie/config";
+
 
 /**
  * Reads Bungie's gear-asset SQLite DB (the `mobileGearAssetDataBases`).
  * Unlike the keyless Lowlines endpoint, this exposes the `gear` array on each
  * item entry — the gear-content `.js` files that hold the dye colors.
- * Requires the Bungie API key (manifest lookup). Server-only.
+ * Use the configured key when available. Public metadata can also serve the sample.
  */
 
 export type GearAssetEntry = {
@@ -42,10 +42,9 @@ const GEAR_CDN = (file: string) =>
 let dbPromise: Promise<Database | null> | null = null;
 
 async function loadDb(): Promise<Database | null> {
-  const config = getOptionalBungieConfig();
-  if (!config) return null;
+  const key = process.env.BUNGIE_API_KEY;
   const manifest = await fetch("https://www.bungie.net/Platform/Destiny2/Manifest/", {
-    headers: { "X-API-Key": config.apiKey },
+    headers: key ? { "X-API-Key": key } : {},
     cache: "no-store",
   });
   if (!manifest.ok) return null;
@@ -72,7 +71,7 @@ async function loadDb(): Promise<Database | null> {
 
 function getDb(): Promise<Database | null> {
   if (!dbPromise) {
-    dbPromise = loadDb().catch(() => null);
+    dbPromise = loadDb().catch(() => null).then(db=>{ if(!db) dbPromise=null; return db; });
   }
   return dbPromise;
 }

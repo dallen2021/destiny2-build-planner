@@ -17,6 +17,8 @@ export type StoredSession = {
   updatedAt: string;
   expiresAt: string;
   accessToken: string;
+  accessExpiresAt?: number;
+  memberships?: DestinyMembership[];
   refreshToken: string;
   membershipId: string;
   scopes?: string[];
@@ -104,6 +106,8 @@ function isStoredSession(value: unknown): value is StoredSession {
     (value.scopes == null ||
       (Array.isArray(value.scopes) &&
         value.scopes.every((scope) => typeof scope === "string"))) &&
+    (value.accessExpiresAt==null || typeof value.accessExpiresAt==="number") &&
+    (value.memberships==null || (Array.isArray(value.memberships)&&value.memberships.every(isDestinyMembership))) &&
     (value.destinyMembership == null ||
       isDestinyMembership(value.destinyMembership)) &&
     (value.bungieUser == null || isBungieUserSummary(value.bungieUser))

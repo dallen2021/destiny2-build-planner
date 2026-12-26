@@ -1,6 +1,6 @@
 # Destiny 3D Rendering Boundary
 
-Last verified: 2026-05-31
+Dev preview status
 
 Primary sources:
 
@@ -20,27 +20,16 @@ needed for 3D rendering, and says it must be combined with additional 3D assets
 and rendering data from Bungie's servers. It also points to Bungie's legacy
 `spasm` bundle as an example of how Bungie uses that data.
 
-## Product Decision
+## Current scope
 
-For the current rebuild, D2 Build Planner will ship a production-quality 2.5D
-Guardian Stage using real equipped item data, class-aware styling, and manifest
-icons. We should not fake a fully accurate 3D Guardian.
+The main planner uses illustrative class art, slot icons and the draft’s live
+numbers. The optional viewer lazy-loads Three.js and resolves draft item or
+ornament hashes via the mobile gear database. The server fetches Bungie TGXM
+geometry and texture containers and the client assembles a rotatable view.
+When present, active shader plugs and CharacterRenderData dye hashes guide
+the material selection. A curated shader override affects the preview only.
 
-Real Three.js Guardian rendering is a later spike, not part of the first
-inventory rebuild.
-
-## Requirements For A Real 3D Spike
-
-A real implementation likely needs:
-
-- CharacterRenderData and ItemRenderData profile components.
-- Manifest definitions for equipped items and renderable art data.
-- A Destiny-aware renderer or an adapted renderer compatible with Bungie's
-  asset format.
-- Asset discovery, fetch, decode, cache, and fallback behavior.
-- Reduced-motion, mobile, and non-WebGL fallbacks.
-- Browser tests that confirm the canvas is nonblank, framed correctly, and does
-  not block inventory workflows.
-
-Until that spike proves viable, all production UI should describe the Guardian
-Stage as a stylized workspace, not as accurate in-game 3D character rendering.
+This is a static approximate model. Body variants, clipping, cloth, lighting,
+some textures and dye mapping require further validation. Incomplete assets
+or unavailable WebGL leave the planner usable. Test actual character types,
+ornaments and shaders on desktop and mobile before promoting the viewer.

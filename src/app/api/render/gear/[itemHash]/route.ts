@@ -1,23 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { getItemDyes, getShaderDetail, type GearDye } from "@/lib/render/gear-asset-db";
+import { getGearAsset, getItemDyes, getShaderDetail, type GearDye } from "@/lib/render/gear-asset-db";
 import { extractGearMeshes, type GearMesh } from "@/lib/render/tgxm";
 
 export const dynamic = "force-dynamic";
 
-// Spike only. Keyless path: gear-asset lookup via Lowlines' public endpoint,
-// geometry + textures from the public bungie.net CDN. Production will replace
-// the lookup with our own gear-asset DB query (needs the Bungie API key).
-const gearAssetUrl = (hash: string) =>
-  `https://lowlidev.com.au/destiny/api/gearasset/${hash}?destiny2`;
+export const maxDuration = 60;
 const cdnUrl = (kind: "geometry" | "textures", file: string) =>
   `https://www.bungie.net/common/destiny2_content/geometry/platform/mobile/${kind}/${file}`;
-
-type GearAssetResponse = {
-  gearAsset?: {
-    content?: Array<{ platform?: string; geometry?: string[]; textures?: string[] }>;
-  };
-};
 
 // Texture .tgxm.bin containers are content-addressed (immutable) — cache the
 // extracted PNGs by internal name across requests so we don't re-download.
@@ -55,6 +45,7 @@ async function loadTextureIndex(textureFiles: string[]): Promise<Map<string, Uin
         const response = await fetch(cdnUrl("textures", file));
         if (!response.ok) return;
         entries = readContainerFiles(await response.arrayBuffer());
+        if(textureCache.size>=64) textureCache.delete(textureCache.keys().next().value!);
         textureCache.set(file, entries);
       }
       for (const [name, bytes] of entries) {
@@ -99,17 +90,10 @@ export async function GET(
   );
 
   try {
-    const gearResponse = await fetch(gearAssetUrl(itemHash));
-    if (!gearResponse.ok) {
-      return NextResponse.json(
-        { error: `gear asset lookup failed (HTTP ${gearResponse.status})` },
-        { status: 502 },
-      );
+    if (![itemHash,shaderHash].every(h=>h===null || (/^\d{1,10}$/.test(h) && Number(h)<=0xffffffff))) {
+      return NextResponse.json({ error: "Invalid gear hash" }, {status:400});
     }
-    const gear = (await gearResponse.json()) as GearAssetResponse;
-    const content =
-      gear.gearAsset?.content?.find((entry) => /mobile/i.test(entry.platform ?? "")) ??
-      gear.gearAsset?.content?.[0];
+    const content = await getGearAsset(Number(itemHash));
     const geometryFiles = content?.geometry ?? [];
     const textureFiles = content?.textures ?? [];
     if (geometryFiles.length === 0) {
@@ -176,8 +160,7 @@ export async function GET(
           }
         : null;
 
-    // Dye colors live in the gear-asset DB's `gear` files (which Lowlines
-    // strips). Prefer the equipped shader's dyes (what the player sees); fall
+    // Prefer the equipped shader's dyes (what the player sees); fall
     // back to the item's own default dyes. Best-effort — never block the render.
     let dyes: GearDye[] = [];
     try {
@@ -309,15 +292,15 @@ export async function GET(
       textured: parts.filter((p) => p.diffuse.placements.length > 0).length,
       dyes: dyes.length,
     };
-    return new NextResponse(payload, {
+    return new NextResponse(new Blob([payload]).stream(), {
       headers: {
         "content-type": "application/octet-stream",
         "x-mesh-stats": JSON.stringify(stats),
       },
     });
-  } catch (error) {
+  } catch {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "render failed" },
+      { error: "Gear unavailable" },
       { status: 500 },
     );
   }

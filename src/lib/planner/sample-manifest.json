@@ -1,0 +1,1893 @@
+{
+  "version": "245114.26.10.13.2000-1-bnet.66137",
+  "sets": [
+    {
+      "name": "AION Renewal",
+      "members": [
+        94775422,
+        3389206211,
+        3218422834,
+        1021364471,
+        938718424,
+        1148225208,
+        3070333453,
+        3718617552,
+        351882401,
+        3478460146,
+        3406093957,
+        1643127154,
+        2903426907,
+        4251796172,
+        3328966151
+      ],
+      "perks": [
+        {
+          "name": "Force Converter",
+          "description": "After a final blow with a Rocket Launcher, Grenade Launcher, or micro-missile, sprint for a short time to gain Speed Booster.",
+          "requiredCount": 2
+        },
+        {
+          "name": "Reactive Booster",
+          "description": "Once per activation of Force Converter, sprinting while at critical health, being suspended, or being slowed by a Stasis effect will immediately grant Speed Booster for a short duration.",
+          "requiredCount": 4
+        }
+      ]
+    },
+    {
+      "name": "Techsec",
+      "members": [
+        3129990424,
+        4150538093,
+        503854896,
+        2292070913,
+        1589715538,
+        2709760314,
+        2719854935,
+        2401760398,
+        517096395,
+        95722356,
+        489126477,
+        1963424554,
+        4052965875,
+        2082858804,
+        1159925519
+      ],
+      "perks": [
+        {
+          "name": "Wrecker",
+          "description": "You deal significantly increased Kinetic damage to combatant shields, overshields, vehicles, and constructs. Constructs include barricades, turrets, Stasis crystals, and other objects created in the field.",
+          "requiredCount": 2
+        },
+        {
+          "name": "Concussive Rounds",
+          "description": "Defeating powerful combatants or breaking a combatant shield with Kinetic damage releases a disorienting Kinetic shockwave.",
+          "requiredCount": 4
+        }
+      ]
+    },
+    {
+      "name": "Bushido",
+      "members": [
+        81786728,
+        464665629,
+        1154629600,
+        1465235089,
+        1183125954,
+        2195895938,
+        2517367247,
+        2199272806,
+        407922163,
+        4281618492,
+        970712027,
+        743956488,
+        2046361909,
+        545935602,
+        3715719501
+      ],
+      "perks": [
+        {
+          "name": "Iaido",
+          "description": "Final blows with freshly drawn or reloaded weapons heal you.",
+          "requiredCount": 2
+        },
+        {
+          "name": "Unfaltering Focus",
+          "description": "Bow, Shotgun, or Sword final blows temporarily reduce incoming damage. Damaging targets with those weapons extends the effect.",
+          "requiredCount": 4
+        }
+      ]
+    },
+    {
+      "name": "Smoke Jumper Set",
+      "members": [
+        2280816555,
+        1003997240,
+        2348082405,
+        2941172034,
+        3755454909,
+        589006711,
+        4129998876,
+        3347493825,
+        1575046822,
+        2397541401,
+        986078848,
+        1619647653,
+        3788059976,
+        3577550601,
+        63899322
+      ],
+      "perks": [
+        {
+          "name": "Ride Together, Die Together",
+          "description": "When you pick up an Orb of Power, gain a brief period of rapidly decaying damage reduction.",
+          "requiredCount": 2
+        },
+        {
+          "name": "Too Old for This",
+          "description": "Defeating a powerful combatant with a finisher grants you Special ammo progress and replenishes a small amount of health.",
+          "requiredCount": 4
+        }
+      ]
+    },
+    {
+      "name": "Wayward Psyche Set",
+      "members": [
+        1575226736,
+        1550311576,
+        4240773301,
+        2061864953,
+        1892285258,
+        3110734908,
+        2919430564,
+        3663260665,
+        2458069069,
+        2496543558,
+        2578879401,
+        1182916911,
+        2896109758,
+        2115178968,
+        2404890235
+      ],
+      "perks": [
+        {
+          "name": "Special Relativity",
+          "description": "Picking up ammo reloads stowed Special weapons from reserves.",
+          "requiredCount": 2
+        },
+        {
+          "name": "Superluminal Motion",
+          "description": "After dealing damage with your Super, health and shields regenerate over time while you are in motion. Additional Super damage refreshes this effect.",
+          "requiredCount": 4
+        }
+      ]
+    },
+    {
+      "name": "Resonant Fury",
+      "members": [
+        2771790736,
+        4246884536,
+        2642378837,
+        3300005657,
+        3130426090,
+        1333378716,
+        1962502788,
+        2706229721,
+        680713005,
+        336306726,
+        2971305787,
+        1461764245,
+        159255784,
+        2504952530,
+        1379769261
+      ],
+      "perks": [
+        {
+          "name": "Resonant Plating",
+          "description": "Your health begins regenerating immediately after taking melee damage from a powerful combatant.",
+          "requiredCount": 2
+        },
+        {
+          "name": "Siphoning Touch",
+          "description": "Gain stacks of Siphoning Touch for weapon or Glaive melee hits. Switching weapons heals you and consumes all stacks.",
+          "requiredCount": 4
+        }
+      ]
+    },
+    {
+      "name": "Spacewalk",
+      "members": [
+        2563228825,
+        2041120767,
+        3712633614,
+        3215894536,
+        1160343947,
+        1280635717,
+        1756488475,
+        113307954,
+        2084761228,
+        1627862215,
+        2215074684,
+        1989796068,
+        3158083641,
+        1562512013,
+        1218002566
+      ],
+      "perks": [
+        {
+          "name": "Augmented Armaments",
+          "description": "Primary ammo weapons deal increased damage to disoriented combatants.",
+          "requiredCount": 2
+        },
+        {
+          "name": "Augmented Explosives",
+          "description": "Your grenade abilities release an additional disorienting pulse shortly after detonating.",
+          "requiredCount": 4
+        }
+      ]
+    }
+  ],
+  "items": [
+    {
+      "hash": 3960926756,
+      "name": "Celestial Nighthawk",
+      "icon": "a7c3ee955c5e8b1c20122206d1bf60ff.jpg",
+      "bucket": 3448274439,
+      "rarity": "Exotic",
+      "kind": 2,
+      "cls": 1,
+      "label": "Helmet"
+    },
+    {
+      "hash": 4057875770,
+      "name": "Cuirass of the Falling Star",
+      "icon": "23e3d07bead2936a80612419f3ee9f94.jpg",
+      "bucket": 14239492,
+      "rarity": "Exotic",
+      "kind": 2,
+      "cls": 0,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 3787517196,
+      "name": "Sunbracers",
+      "icon": "220fda89a88058f84725ff1df39a9f5e.jpg",
+      "bucket": 3551918588,
+      "rarity": "Exotic",
+      "kind": 2,
+      "cls": 2,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 3562696927,
+      "name": "Wormhusk Crown",
+      "icon": "791e1be2a37d4deff98d660f2d90c158.jpg",
+      "bucket": 3448274439,
+      "rarity": "Exotic",
+      "kind": 2,
+      "cls": 1,
+      "label": "Helmet"
+    },
+    {
+      "hash": 1245809812,
+      "name": "Lucky Pants",
+      "icon": "fa501bf3740c6b0cdc91f2cafd0547a3.jpg",
+      "bucket": 20886954,
+      "rarity": "Exotic",
+      "kind": 2,
+      "cls": 1,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 1035680666,
+      "name": "Synthoceps",
+      "icon": "9f51bbad83aeb142eb56d9faf7440662.jpg",
+      "bucket": 3551918588,
+      "rarity": "Exotic",
+      "kind": 2,
+      "cls": 0,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 2177524718,
+      "name": "The Stag",
+      "icon": "0a1199008a6bf59ab699612b7035d79f.jpg",
+      "bucket": 3448274439,
+      "rarity": "Exotic",
+      "kind": 2,
+      "cls": 2,
+      "label": "Helmet"
+    },
+    {
+      "hash": 347366834,
+      "name": "Ace of Spades",
+      "icon": "cdfbfd3f098329a367294f191070f8c4.jpg",
+      "bucket": 1498876634,
+      "rarity": "Exotic",
+      "kind": 3,
+      "cls": 3,
+      "label": "Hand Cannon",
+      "stats": {
+        "Rounds Per Minute": 140,
+        "Impact": 84,
+        "Range": 75,
+        "Stability": 40,
+        "Magazine": 13,
+        "Reload Speed": 42,
+        "Handling": 40,
+        "Aim Assistance": 70
+      },
+      "damage": "Kinetic",
+      "traits": [
+        {
+          "name": "Memento Mori",
+          "category": "intrinsics",
+          "choices": []
+        },
+        {
+          "name": "Corkscrew Rifling",
+          "category": "barrels",
+          "choices": []
+        },
+        {
+          "name": "High-Caliber Rounds",
+          "category": "magazines",
+          "choices": []
+        },
+        {
+          "name": "Firefly",
+          "category": "frames",
+          "choices": []
+        },
+        {
+          "name": "Smooth Grip",
+          "category": "grips",
+          "choices": []
+        }
+      ]
+    },
+    {
+      "hash": 174192097,
+      "name": "CALUS Mini-Tool",
+      "icon": "40909558f2b45d65917eb0c9e245f403.jpg",
+      "bucket": 2465295065,
+      "rarity": "Legendary",
+      "kind": 3,
+      "cls": 3,
+      "label": "Submachine Gun",
+      "stats": {
+        "Rounds Per Minute": 900,
+        "Impact": 15,
+        "Range": 30,
+        "Stability": 49,
+        "Magazine": 42,
+        "Reload Speed": 31,
+        "Handling": 65,
+        "Aim Assistance": 49
+      },
+      "damage": "Solar",
+      "traits": [
+        {
+          "name": "MIDA Synergy",
+          "category": "intrinsics",
+          "choices": []
+        },
+        {
+          "name": "Fluted Barrel",
+          "category": "barrels",
+          "choices": [
+            "Arrowhead Brake"
+          ]
+        },
+        {
+          "name": "Light Mag",
+          "category": "magazines",
+          "choices": [
+            "Extended Mag"
+          ]
+        },
+        {
+          "name": "Eye of the Storm",
+          "category": "frames",
+          "choices": [
+            "Threat Detector"
+          ]
+        },
+        {
+          "name": "Pulse Monitor",
+          "category": "frames",
+          "choices": [
+            "Surrounded"
+          ]
+        }
+      ]
+    },
+    {
+      "hash": 1851777734,
+      "name": "Apex Predator",
+      "icon": "0819f6c7aa9ab0f5b082eee2a24bfb0d.jpg",
+      "bucket": 953998645,
+      "rarity": "Legendary",
+      "kind": 3,
+      "cls": 3,
+      "label": "Rocket Launcher",
+      "stats": {
+        "Rounds Per Minute": 20,
+        "Blast Radius": 50,
+        "Velocity": 49,
+        "Stability": 43,
+        "Magazine": 1,
+        "Reload Speed": 44,
+        "Handling": 44,
+        "Aim Assistance": 68
+      },
+      "damage": "Solar",
+      "traits": [
+        {
+          "name": "Adaptive Frame",
+          "category": "intrinsics",
+          "choices": []
+        },
+        {
+          "name": "Quick Launch",
+          "category": "tubes",
+          "choices": [
+            "Volatile Launch"
+          ]
+        },
+        {
+          "name": "High-Velocity Rounds",
+          "category": "magazines_gl",
+          "choices": [
+            "Alloy Casing"
+          ]
+        },
+        {
+          "name": "Reconstruction",
+          "category": "frames",
+          "choices": [
+            "Threat Detector"
+          ]
+        },
+        {
+          "name": "Bipod",
+          "category": "frames",
+          "choices": [
+            "Frenzy"
+          ]
+        }
+      ]
+    },
+    {
+      "hash": 2171478765,
+      "name": "Fatebringer",
+      "icon": "7741689cbc1102aa9fc742b33a106f19.jpg",
+      "bucket": 1498876634,
+      "rarity": "Legendary",
+      "kind": 3,
+      "cls": 3,
+      "label": "Hand Cannon",
+      "stats": {
+        "Rounds Per Minute": 140,
+        "Impact": 84,
+        "Range": 46,
+        "Stability": 57,
+        "Magazine": 10,
+        "Reload Speed": 46,
+        "Handling": 55,
+        "Aim Assistance": 84
+      },
+      "damage": "Kinetic",
+      "traits": [
+        {
+          "name": "Adaptive Frame",
+          "category": "intrinsics",
+          "choices": []
+        },
+        {
+          "name": "Fluted Barrel",
+          "category": "barrels",
+          "choices": [
+            "Arrowhead Brake"
+          ]
+        },
+        {
+          "name": "Accurized Rounds",
+          "category": "magazines",
+          "choices": [
+            "Appended Mag"
+          ]
+        },
+        {
+          "name": "Explosive Payload",
+          "category": "frames",
+          "choices": [
+            "Rewind Rounds"
+          ]
+        },
+        {
+          "name": "Firefly",
+          "category": "frames",
+          "choices": [
+            "Eye of the Storm"
+          ]
+        }
+      ]
+    },
+    {
+      "hash": 3736001860,
+      "name": "Forbearance",
+      "icon": "38b89e4fd05f348f448eaca1320a807c.jpg",
+      "bucket": 2465295065,
+      "rarity": "Legendary",
+      "kind": 3,
+      "cls": 3,
+      "label": "Grenade Launcher",
+      "stats": {
+        "Rounds Per Minute": 72,
+        "Blast Radius": 50,
+        "Velocity": 74,
+        "Stability": 27,
+        "Magazine": 1,
+        "Reload Speed": 71,
+        "Handling": 70,
+        "Aim Assistance": 79
+      },
+      "damage": "Arc",
+      "traits": [
+        {
+          "name": "Wave Frame",
+          "category": "intrinsics",
+          "choices": []
+        }
+      ]
+    },
+    {
+      "hash": 4230965989,
+      "name": "Commemoration",
+      "icon": "9820c9c3714bdd7f6fb7c2b83143041b.jpg",
+      "bucket": 953998645,
+      "rarity": "Legendary",
+      "kind": 3,
+      "cls": 3,
+      "label": "Machine Gun",
+      "stats": {
+        "Rounds Per Minute": 450,
+        "Impact": 41,
+        "Range": 58,
+        "Stability": 55,
+        "Magazine": 57,
+        "Reload Speed": 55,
+        "Handling": 57,
+        "Aim Assistance": 64
+      },
+      "damage": "Void",
+      "traits": [
+        {
+          "name": "Adaptive Frame",
+          "category": "intrinsics",
+          "choices": []
+        },
+        {
+          "name": "Full Bore",
+          "category": "barrels",
+          "choices": [
+            "Arrowhead Brake"
+          ]
+        },
+        {
+          "name": "Tactical Mag",
+          "category": "magazines",
+          "choices": [
+            "Accurized Rounds"
+          ]
+        },
+        {
+          "name": "Feeding Frenzy",
+          "category": "frames",
+          "choices": [
+            "Zen Moment"
+          ]
+        },
+        {
+          "name": "Under Pressure",
+          "category": "frames",
+          "choices": [
+            "Eye of the Storm"
+          ]
+        }
+      ]
+    },
+    {
+      "hash": 3947966653,
+      "name": "The Call",
+      "icon": "dbf23a6cf171320a771a17f9b5191b43.jpg",
+      "bucket": 1498876634,
+      "rarity": "Legendary",
+      "kind": 3,
+      "cls": 3,
+      "label": "Sidearm",
+      "stats": {
+        "Rounds Per Minute": 100,
+        "Blast Radius": 31,
+        "Velocity": 60,
+        "Stability": 35,
+        "Magazine": 9,
+        "Reload Speed": 35,
+        "Handling": 40,
+        "Aim Assistance": 70
+      },
+      "damage": "Strand",
+      "traits": [
+        {
+          "name": "Micro-Missile Frame",
+          "category": "intrinsics",
+          "choices": []
+        },
+        {
+          "name": "Linear Compensator",
+          "category": "tubes",
+          "choices": [
+            "Volatile Launch"
+          ]
+        },
+        {
+          "name": "High-Velocity Rounds",
+          "category": "magazines_gl",
+          "choices": [
+            "Appended Mag"
+          ]
+        },
+        {
+          "name": "Subsistence",
+          "category": "frames",
+          "choices": [
+            "Strategist"
+          ]
+        },
+        {
+          "name": "One for All",
+          "category": "frames",
+          "choices": [
+            "Desperate Measures"
+          ]
+        }
+      ]
+    },
+    {
+      "hash": 2119346509,
+      "name": "Ammit AR2",
+      "icon": "6498f5e14ba8fa839f6baebd58dc3e6b.jpg",
+      "bucket": 2465295065,
+      "rarity": "Legendary",
+      "kind": 3,
+      "cls": 3,
+      "label": "Auto Rifle",
+      "stats": {
+        "Rounds Per Minute": 450,
+        "Impact": 29,
+        "Range": 61,
+        "Stability": 45,
+        "Magazine": 33,
+        "Reload Speed": 38,
+        "Handling": 46,
+        "Aim Assistance": 44
+      },
+      "damage": "Solar",
+      "traits": [
+        {
+          "name": "Precision Frame",
+          "category": "intrinsics",
+          "choices": []
+        },
+        {
+          "name": "Hammer-Forged Rifling",
+          "category": "barrels",
+          "choices": [
+            "Arrowhead Brake"
+          ]
+        },
+        {
+          "name": "Flared Magwell",
+          "category": "magazines",
+          "choices": [
+            "Extended Mag"
+          ]
+        },
+        {
+          "name": "Turnabout",
+          "category": "frames",
+          "choices": [
+            "Dynamic Sway Reduction"
+          ]
+        },
+        {
+          "name": "Incandescent",
+          "category": "frames",
+          "choices": [
+            "One for All"
+          ]
+        }
+      ]
+    },
+    {
+      "hash": 3257091167,
+      "name": "The Other Half",
+      "icon": "f730bec7be3701d9ccc902dfacc4fbd4.jpg",
+      "bucket": 953998645,
+      "rarity": "Legendary",
+      "kind": 3,
+      "cls": 3,
+      "label": "Sword",
+      "stats": {
+        "Impact": 60,
+        "Range": 40,
+        "Magazine": 55,
+        "Stability": 0
+      },
+      "damage": "Void",
+      "traits": [
+        {
+          "name": "Adaptive Frame",
+          "category": "intrinsics",
+          "choices": []
+        },
+        {
+          "name": "Jagged Edge",
+          "category": "blades",
+          "choices": [
+            "Hungry Edge"
+          ]
+        },
+        {
+          "name": "Balanced Guard",
+          "category": "guards",
+          "choices": [
+            "Burst Guard"
+          ]
+        },
+        {
+          "name": "Eager Edge",
+          "category": "frames",
+          "choices": [
+            "Energy Transfer"
+          ]
+        },
+        {
+          "name": "Frenzy",
+          "category": "frames",
+          "choices": [
+            "Whirlwind Blade"
+          ]
+        }
+      ]
+    },
+    {
+      "hash": 1363886209,
+      "name": "Gjallarhorn",
+      "icon": "b62083eed6a4708e581fc9a061bcc8e9.jpg",
+      "bucket": 953998645,
+      "rarity": "Exotic",
+      "kind": 3,
+      "cls": 3,
+      "label": "Rocket Launcher",
+      "stats": {
+        "Rounds Per Minute": 15,
+        "Blast Radius": 90,
+        "Velocity": 45,
+        "Stability": 64,
+        "Magazine": 1,
+        "Reload Speed": 37,
+        "Handling": 66,
+        "Aim Assistance": 76
+      },
+      "damage": "Solar",
+      "traits": [
+        {
+          "name": "Wolfpack Rounds",
+          "category": "intrinsics",
+          "choices": []
+        },
+        {
+          "name": "Volatile Launch",
+          "category": "tubes",
+          "choices": []
+        },
+        {
+          "name": "Alloy Casing",
+          "category": "magazines_gl",
+          "choices": []
+        },
+        {
+          "name": "Pack Hunter",
+          "category": "frames",
+          "choices": []
+        },
+        {
+          "name": "Short-Action Stock",
+          "category": "stocks",
+          "choices": []
+        }
+      ]
+    },
+    {
+      "hash": 2240888816,
+      "name": "Gunslinger",
+      "icon": "fedcb91b7ab0584c12f0e9fec730702b.png",
+      "bucket": 3284755031,
+      "rarity": "Common",
+      "kind": 16,
+      "cls": 1,
+      "label": "Hunter Subclass"
+    },
+    {
+      "hash": 2932390016,
+      "name": "Striker",
+      "icon": "949af7a61d60a8e6071282daafa9e6e9.png",
+      "bucket": 3284755031,
+      "rarity": "Common",
+      "kind": 16,
+      "cls": 0,
+      "label": "Titan Subclass"
+    },
+    {
+      "hash": 3941205951,
+      "name": "Dawnblade",
+      "icon": "fedcb91b7ab0584c12f0e9fec730702b.png",
+      "bucket": 3284755031,
+      "rarity": "Common",
+      "kind": 16,
+      "cls": 2,
+      "label": "Warlock Subclass"
+    },
+    {
+      "hash": 94775422,
+      "name": "AION Renewal Grips",
+      "icon": "e9593ee50c0adc61bfc1491cf65c6b9b.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 3389206211,
+      "name": "AION Renewal Cloak",
+      "icon": "579f990d360d19ca7c4da85540299e03.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Hunter Cloak"
+    },
+    {
+      "hash": 3218422834,
+      "name": "AION Renewal Vest",
+      "icon": "845c213ddbb34fb6400180e323c97160.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 1021364471,
+      "name": "AION Renewal Mask",
+      "icon": "e85da3e53cd3aaa3e8b5ed885874ba6b.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Helmet"
+    },
+    {
+      "hash": 938718424,
+      "name": "AION Renewal Strides",
+      "icon": "5cc760b75234a3a356be077ad96b86dc.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 1148225208,
+      "name": "AION Renewal Gauntlets",
+      "icon": "a331ccdfe39e3dba1ccd4daf8605e36c.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 3070333453,
+      "name": "AION Renewal Mark",
+      "icon": "015ca40516c62af1ccf9ad5b4a43436b.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Titan Mark"
+    },
+    {
+      "hash": 3718617552,
+      "name": "AION Renewal Plate",
+      "icon": "498d0484023e7757eceea2e01cbc5340.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 351882401,
+      "name": "AION Renewal Helm",
+      "icon": "eb51d5401d0856e771f7d46fd6e1ca1f.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Helmet"
+    },
+    {
+      "hash": 3478460146,
+      "name": "AION Renewal Greaves",
+      "icon": "8c3e84b9ca9b8ec01098c9921a17a486.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 3406093957,
+      "name": "AION Renewal Gloves",
+      "icon": "90ceab734ff0b0e84dc3077070993917.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 1643127154,
+      "name": "AION Renewal Bond",
+      "icon": "82e8c67b0ae5d4c4e606f8e583e9eb9b.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Warlock Bond"
+    },
+    {
+      "hash": 2903426907,
+      "name": "AION Renewal Robes",
+      "icon": "1a4d474452ecfa96ff1e7122c20a1c40.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 4251796172,
+      "name": "AION Renewal Hood",
+      "icon": "45c0fa60c25febbb78af4d9eca084cf8.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Helmet"
+    },
+    {
+      "hash": 3328966151,
+      "name": "AION Renewal Boots",
+      "icon": "895312dce26e510001e1fc432e8e6d99.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 3129990424,
+      "name": "Techsec Grasps",
+      "icon": "e400486efea1054dba5c1ed41c1e57d2.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 4150538093,
+      "name": "Techsec Cloak",
+      "icon": "9fb2115108406658bb1e4f5c44441527.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Hunter Cloak"
+    },
+    {
+      "hash": 503854896,
+      "name": "Techsec Vest",
+      "icon": "36f28a99ea7466149edb9756254261bd.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 2292070913,
+      "name": "Techsec Mask",
+      "icon": "dde2616fd8507c43759400d10f4e4307.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Helmet"
+    },
+    {
+      "hash": 1589715538,
+      "name": "Techsec Strides",
+      "icon": "e727d23343ba7bcd632517cfbedb0fa4.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 2709760314,
+      "name": "Techsec Gauntlets",
+      "icon": "742593125b2bd51f7e3117ae931c6320.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 2719854935,
+      "name": "Techsec Mark",
+      "icon": "b33208b69c5e22fc89c2840f59b4fc86.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Titan Mark"
+    },
+    {
+      "hash": 2401760398,
+      "name": "Techsec Plate",
+      "icon": "7b56d68a23f98c1838aa052a3da065f9.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 517096395,
+      "name": "Techsec Helm",
+      "icon": "514be1a6a19e5f4b2e8e6aa4c8f3e58a.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Helmet"
+    },
+    {
+      "hash": 95722356,
+      "name": "Techsec Boots",
+      "icon": "7b3db8556619e1851607f6a5d3342428.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 489126477,
+      "name": "Techsec Gloves",
+      "icon": "4e79525783d6fd248031e088bd38705f.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 1963424554,
+      "name": "Techsec Bond",
+      "icon": "fb97dffd2959fda125e5c90d6934e756.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Warlock Bond"
+    },
+    {
+      "hash": 4052965875,
+      "name": "Techsec Vestment",
+      "icon": "91cdfce7eba06046e26382fc2113ce51.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 2082858804,
+      "name": "Techsec Hood",
+      "icon": "775b0ad683e1911f6e55ce6b44ef168b.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Helmet"
+    },
+    {
+      "hash": 1159925519,
+      "name": "Techsec Boots",
+      "icon": "cdb191b5d727c321dfb5c2d1e4d0e47e.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 81786728,
+      "name": "Bushido Grips",
+      "icon": "761d69220af8862204ca10c56d8cb083.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 464665629,
+      "name": "Bushido Cloak",
+      "icon": "48e367c247102755127e37a94ddb1a38.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Hunter Cloak"
+    },
+    {
+      "hash": 1154629600,
+      "name": "Bushido Vest",
+      "icon": "31b6f42ddf188b60e01329b649621691.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 1465235089,
+      "name": "Bushido Cowl",
+      "icon": "601034f9d9b77d8f67a6b15146c569a2.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Helmet"
+    },
+    {
+      "hash": 1183125954,
+      "name": "Bushido Strides",
+      "icon": "1ec4a26b34593d50c395a30c637638eb.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 2195895938,
+      "name": "Bushido Gauntlets",
+      "icon": "e86359473dd2513e5a8f594914693798.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 2517367247,
+      "name": "Bushido Mark",
+      "icon": "1e23eb74652b5db50b4971e0cd7926a5.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Titan Mark"
+    },
+    {
+      "hash": 2199272806,
+      "name": "Bushido Plate",
+      "icon": "134e2b3d67cd29b02b44335a50811c4e.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 407922163,
+      "name": "Bushido Helm",
+      "icon": "ac4ebb47f8268ba6f93cbae3413f147e.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Helmet"
+    },
+    {
+      "hash": 4281618492,
+      "name": "Bushido Greaves",
+      "icon": "3801908e7e59352eadd8c308978317a7.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 970712027,
+      "name": "Bushido Gloves",
+      "icon": "039187aefa01ceea97e75e9ce34691f3.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 743956488,
+      "name": "Bushido Bond",
+      "icon": "b8c7d2d2d5de7dca7d03cd551353d652.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Warlock Bond"
+    },
+    {
+      "hash": 2046361909,
+      "name": "Bushido Robes",
+      "icon": "2c8ef94a7094dee0074279a2719def8d.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 545935602,
+      "name": "Bushido Cowl",
+      "icon": "e873e0377a2d256fa6ea781e942a031b.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Helmet"
+    },
+    {
+      "hash": 3715719501,
+      "name": "Bushido Boots",
+      "icon": "d09dbb9c449c651254592d7681ee29c8.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 2280816555,
+      "name": "Smoke Jumper Grasps",
+      "icon": "c6ceeb9a5751180bdd7c99439a4c52ab.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 1003997240,
+      "name": "Smoke Jumper Cloak",
+      "icon": "4e700b992eb737d488fb0063aab4300e.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Hunter Cloak"
+    },
+    {
+      "hash": 2348082405,
+      "name": "Smoke Jumper Vest",
+      "icon": "7e7d150111d951216eccd6e33b0c34ca.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 2941172034,
+      "name": "Smoke Jumper Mask",
+      "icon": "475986be57c419c59cc9e012d2a6e479.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Helmet"
+    },
+    {
+      "hash": 3755454909,
+      "name": "Smoke Jumper Strides",
+      "icon": "fa5767371f6873a19922ef485008fb16.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 589006711,
+      "name": "Smoke Jumper Gauntlets",
+      "icon": "b8e1d123fbda5049b7f76cdbb2fd40dd.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 4129998876,
+      "name": "Smoke Jumper Mark",
+      "icon": "eb7f47e45fac99fd61abcd6bc2be938f.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Titan Mark"
+    },
+    {
+      "hash": 3347493825,
+      "name": "Smoke Jumper Plate",
+      "icon": "799eb8cb8363a5126e75ae4634fbd87a.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 1575046822,
+      "name": "Smoke Jumper Helm",
+      "icon": "4e90e5c4d3ff901637802b09f90640e5.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Helmet"
+    },
+    {
+      "hash": 2397541401,
+      "name": "Smoke Jumper Boots",
+      "icon": "15c3a83be21ce72bc8622ad059527ab7.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 986078848,
+      "name": "Smoke Jumper Gloves",
+      "icon": "e07b72b8e9c7941dea60de3f8968ea2a.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 1619647653,
+      "name": "Smoke Jumper Bond",
+      "icon": "45530d62a27340d0dc3d92db020bdd7c.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Warlock Bond"
+    },
+    {
+      "hash": 3788059976,
+      "name": "Smoke Jumper Vestment",
+      "icon": "c2ea0ea3b11564e933786d6d5881c516.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 3577550601,
+      "name": "Smoke Jumper Hood",
+      "icon": "64a2ccd7d7fb9cc09056486e945c8fa3.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Helmet"
+    },
+    {
+      "hash": 63899322,
+      "name": "Smoke Jumper Boots",
+      "icon": "329339b9da159ae8938a02204e068dc1.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 1575226736,
+      "name": "Wayward Psyche Sleeves",
+      "icon": "44b7442da431a6dbbc279e4e7923d85c.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 1550311576,
+      "name": "Wayward Psyche Cuirass",
+      "icon": "91d1ab197ce1fd8f804dbf7ae794fda2.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 4240773301,
+      "name": "Wayward Psyche Cloak",
+      "icon": "9c87e6dae2fae8a0f329b861f97028eb.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Hunter Cloak"
+    },
+    {
+      "hash": 2061864953,
+      "name": "Wayward Psyche Casque",
+      "icon": "be06d5a247f7ec92daf875bcee42e27c.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Helmet"
+    },
+    {
+      "hash": 1892285258,
+      "name": "Wayward Psyche Strides",
+      "icon": "692803637fe17219fdd66cf93f2b1231.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 3110734908,
+      "name": "Wayward Psyche Gauntlets",
+      "icon": "178de001e4978d5a1c00457a127d22cf.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 2919430564,
+      "name": "Wayward Psyche Plate",
+      "icon": "d46767331068cd8437630e01cb7bff98.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 3663260665,
+      "name": "Wayward Psyche Mark",
+      "icon": "e430fab1190c501ef6f3704b97e26b80.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Titan Mark"
+    },
+    {
+      "hash": 2458069069,
+      "name": "Wayward Psyche Helm",
+      "icon": "f1058184f5eb0acd761acf8c10873e0b.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Helmet"
+    },
+    {
+      "hash": 2496543558,
+      "name": "Wayward Psyche Greaves",
+      "icon": "2ea132c7a4f3ac1647fb0518877a52aa.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 2578879401,
+      "name": "Wayward Psyche Gloves",
+      "icon": "188a96c35f6eaf06e7292cd7f1e360d5.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 1182916911,
+      "name": "Wayward Psyche Robes",
+      "icon": "12a325b032af4dae79bd760354558b5a.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 2896109758,
+      "name": "Wayward Psyche Bond",
+      "icon": "8220a6e7317af8723da49554a13f4f4e.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Warlock Bond"
+    },
+    {
+      "hash": 2115178968,
+      "name": "Wayward Psyche Cover",
+      "icon": "a76d594fc4adbf8838d86db41066218a.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Helmet"
+    },
+    {
+      "hash": 2404890235,
+      "name": "Wayward Psyche Boots",
+      "icon": "d121c71ef91631b3c6395e5a3c37b0e0.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 2771790736,
+      "name": "Resonant Fury Grips",
+      "icon": "da8669bdb50ef263019c5015c7827cc9.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 4246884536,
+      "name": "Resonant Fury Vest",
+      "icon": "4cf653856fc76709add5446ea9b37e79.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 2642378837,
+      "name": "Resonant Fury Cloak",
+      "icon": "cad952fe45a5540e0d351ea73e2efa09.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Hunter Cloak"
+    },
+    {
+      "hash": 3300005657,
+      "name": "Resonant Fury Mask",
+      "icon": "c5c3f94bc0480d09df1d41c2da8ae5dc.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Helmet"
+    },
+    {
+      "hash": 3130426090,
+      "name": "Resonant Fury Strides",
+      "icon": "ca468462234b47437d0c21aa3daa91d5.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 1333378716,
+      "name": "Resonant Fury Gauntlets",
+      "icon": "4f221010196c2d8ec78f3f573d8823ff.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 1962502788,
+      "name": "Resonant Fury Plate",
+      "icon": "c79a9f20d449419d6d8a68d8c990818d.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 2706229721,
+      "name": "Resonant Fury Mark",
+      "icon": "366f9700c370b36f040a3181cdabbfde.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Titan Mark"
+    },
+    {
+      "hash": 680713005,
+      "name": "Resonant Fury Helm",
+      "icon": "055e3c4032a12077f51518b70a87eea1.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Helmet"
+    },
+    {
+      "hash": 336306726,
+      "name": "Resonant Fury Greaves",
+      "icon": "b4f594335d373df578f14bfc2206c573.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 2971305787,
+      "name": "Resonant Fury Gloves",
+      "icon": "3db02161ecebd7b5112c6375a9801cd8.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 1461764245,
+      "name": "Resonant Fury Robes",
+      "icon": "0ed8a42d5d6734931481de70798bae95.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 159255784,
+      "name": "Resonant Fury Bond",
+      "icon": "96dfda921d5f4d391da214fbfca8bcb0.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Warlock Bond"
+    },
+    {
+      "hash": 2504952530,
+      "name": "Resonant Fury Cowl",
+      "icon": "0b6ec4f07b0de0f65137f43088bae80f.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Helmet"
+    },
+    {
+      "hash": 1379769261,
+      "name": "Resonant Fury Boots",
+      "icon": "4f518fcdd08f21a5e2a6070b974f15b6.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 2563228825,
+      "name": "Spacewalk Grasps",
+      "icon": "4254f817ee0d92b294e5efcc4c7c0482.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 2041120767,
+      "name": "Spacewalk Vest",
+      "icon": "93c287ab5da8c426ff84f5f082c9848b.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 3712633614,
+      "name": "Spacewalk Cloak",
+      "icon": "a6247ff6c411583eaa4b0e9b93317aea.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Hunter Cloak"
+    },
+    {
+      "hash": 3215894536,
+      "name": "Spacewalk Cowl",
+      "icon": "5ccb1759915a2dadc619684c666542e0.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Helmet"
+    },
+    {
+      "hash": 1160343947,
+      "name": "Spacewalk Strides",
+      "icon": "64efc9d1f68d51c4a7f8ce893dfb565f.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 1,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 1280635717,
+      "name": "Spacewalk Gauntlets",
+      "icon": "fde024346bb55adb55616e3a83e8ce66.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 1756488475,
+      "name": "Spacewalk Plate",
+      "icon": "b50fa7377b1af700316629842f91e4e4.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 113307954,
+      "name": "Spacewalk Mark",
+      "icon": "497333077960142d80ade161dfc59a74.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Titan Mark"
+    },
+    {
+      "hash": 2084761228,
+      "name": "Spacewalk Helm",
+      "icon": "0052789b278ef66c46fd93fb665a2b17.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Helmet"
+    },
+    {
+      "hash": 1627862215,
+      "name": "Spacewalk Greaves",
+      "icon": "943212f561de8e7d2c5362237bec763c.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 0,
+      "label": "Leg Armor"
+    },
+    {
+      "hash": 2215074684,
+      "name": "Spacewalk Gloves",
+      "icon": "7e430c984ba9bd47740efe1ff39c881c.jpg",
+      "bucket": 3551918588,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Gauntlets"
+    },
+    {
+      "hash": 1989796068,
+      "name": "Spacewalk Robes",
+      "icon": "1ec45cb43100438b3d2e2d0a9b5ae008.jpg",
+      "bucket": 14239492,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Chest Armor"
+    },
+    {
+      "hash": 3158083641,
+      "name": "Spacewalk Bond",
+      "icon": "a24aae5cc8a425114e627d220fbfdae3.jpg",
+      "bucket": 1585787867,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Warlock Bond"
+    },
+    {
+      "hash": 1562512013,
+      "name": "Spacewalk Cover",
+      "icon": "b1a3611aad54ede50e1585dab6c1b861.jpg",
+      "bucket": 3448274439,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Helmet"
+    },
+    {
+      "hash": 1218002566,
+      "name": "Spacewalk Boots",
+      "icon": "e62d16650730f70675e04e10c9cbc512.jpg",
+      "bucket": 20886954,
+      "rarity": "Legendary",
+      "kind": 2,
+      "cls": 2,
+      "label": "Leg Armor"
+    }
+  ]
+}

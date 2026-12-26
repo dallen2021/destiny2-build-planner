@@ -1,7 +1,4 @@
-import { OptimizerWorkspace } from "@/components/destiny/workspaces";
-
-export const dynamic = "force-dynamic";
-
-export default function OptimizerPage() {
-  return <OptimizerWorkspace />;
+import { redirect } from "next/navigation";
+export default function Page() {
+  redirect("/?view=optimizer");
 }

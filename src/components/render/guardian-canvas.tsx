@@ -37,16 +37,25 @@ export function GearCanvas({
 
     let frame = 0;
     let controls: OrbitControls | null = null;
-    const renderer = new THREE.WebGLRenderer({
+    const controller=new AbortController();
+    const {signal}=controller;
+    const resources=new Set<{dispose:()=>void}>();
+    let renderer:THREE.WebGLRenderer;
+    try {
+    renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: true,
-      preserveDrawingBuffer: true,
     });
+    }catch{
+      const timer=setTimeout(()=>setStatus("3D needs WebGL 2. Close to continue in the planner."),0);
+      return ()=>clearTimeout(timer);
+    }
+    queueMicrotask(()=>{if(!signal.aborted)setStatus("Loading armor…")});
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     // Tone-map the HDR emissive (the nebula glow runs > 1) so the surface stays
     // a rich magenta instead of clamping to flat pink; bloom adds the halo.
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.1;
+    renderer.toneMappingExposure = 0.93;
     if (!interactive) renderer.domElement.style.pointerEvents = "none";
     mount.appendChild(renderer.domElement);
 
@@ -56,7 +65,11 @@ export function GearCanvas({
     // Studio environment so metallic surfaces (the gold armor) actually reflect
     // something and read as metal instead of flat/black.
     const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const room=new RoomEnvironment();
+    const environment=pmrem.fromScene(room,0.04);
+    room.dispose();
+    scene.environment=environment.texture;
+    resources.add(environment);
 
     // Post-processing: render → selective bloom (the emissive nebula glow) →
     // tone-map/output. Only HDR-bright pixels (the emissive) bloom.
@@ -64,9 +77,9 @@ export function GearCanvas({
     composer.addPass(new RenderPass(scene, camera));
     const bloom = new UnrealBloomPass(
       new THREE.Vector2(mount.clientWidth || 1, mount.clientHeight || 1),
-      0.6, // strength
+      0.24, // strength
       0.4, // radius
-      1.05, // threshold — HDR: only the nebula emissive (≫1) blooms, never lit skin/gold/navy
+      1.35, // threshold — HDR: only the nebula emissive (≫1) blooms, never lit skin/gold/navy
     );
     composer.addPass(bloom);
     composer.addPass(new OutputPass());
@@ -147,6 +160,7 @@ export function GearCanvas({
         }
       }
       const texture = new THREE.CanvasTexture(canvas);
+      resources.add(texture);
       texture.flipY = false;
       return { texture, offset };
     };
@@ -255,21 +269,22 @@ export function GearCanvas({
     void (async () => {
       try {
         const fallbackMaterial = new THREE.MeshStandardMaterial({
-          color: 0xc2cad2,
+          color: 0x555d62,
           metalness: 0.25,
           roughness: 0.6,
           side: THREE.DoubleSide,
         });
-        let triangleTotal = 0;
+        resources.add(fallbackMaterial);
+        let loaded = 0;
 
-        await Promise.all(
+        await Promise.allSettled(
           items.map(async ({ hash, shader, dyes }) => {
             const params = new URLSearchParams();
             if (shader) params.set("shader", shader);
             if (dyes && dyes.length > 0) params.set("dyes", dyes.join(","));
             const query = params.toString();
             const url = `/api/render/gear/${hash}${query ? `?${query}` : ""}`;
-            const response = await fetch(url);
+            const response = await fetch(url,{signal});
             const contentType = response.headers.get("content-type") ?? "";
             if (!response.ok || !contentType.includes("octet-stream")) return;
             const buffer = await response.arrayBuffer();
@@ -320,7 +335,7 @@ export function GearCanvas({
                 gearstack: part.gearstack,
                 dyeslot: part.dyeslot,
               });
-              triangleTotal += part.i / 3;
+              resources.add(geometry);
             }
 
             // Per-vertex dye indices (u8) follow geometry; upload as a float attr.
@@ -381,6 +396,7 @@ export function GearCanvas({
                 wispTex.wrapS = THREE.RepeatWrapping;
                 wispTex.wrapT = THREE.RepeatWrapping;
                 wispTex.colorSpace = THREE.NoColorSpace;
+                resources.add(wispTex);
                 wispTex.flipY = false;
               } catch {
                 wispTex = null;
@@ -415,6 +431,8 @@ export function GearCanvas({
             // (not washed magenta) and skin/specular stop blooming.
             const emissiveStrength = eMax > 0.1 && eMax - eMin > 0.2 ? 2.5 : 0;
 
+            if(signal.aborted)return;
+            loaded++;
             built.forEach((part, k) => {
               const diffuse = diffuseTex[k];
               if (!diffuse) {
@@ -429,6 +447,7 @@ export function GearCanvas({
                 envMapIntensity: 0.32,
                 side: THREE.DoubleSide,
               });
+              resources.add(material);
               const gearstack = gearstackTex[k];
               if (gearstack)
                 applyDye(
@@ -451,8 +470,9 @@ export function GearCanvas({
           }),
         );
 
+        if(signal.aborted)return;
         if (model.children.length === 0) {
-          setStatus("No geometry loaded");
+          setStatus("Armor unavailable. Close to continue in the planner.");
           return;
         }
 
@@ -472,19 +492,17 @@ export function GearCanvas({
 
         controls = new OrbitControls(camera, renderer.domElement);
         controls.enableDamping = true;
-        controls.autoRotate = true;
-        controls.autoRotateSpeed = 1.4;
+        controls.autoRotate = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+        controls.autoRotateSpeed = 0.38;
         controls.enableZoom = interactive;
         controls.enablePan = false;
         controls.enableRotate = interactive;
         controls.target.set(0, 0, 0);
         controls.update();
 
-        setStatus(
-          `${items.length} piece${items.length === 1 ? "" : "s"} · ${triangleTotal.toLocaleString()} triangles`,
-        );
-      } catch (error) {
-        setStatus(`Failed: ${error instanceof Error ? error.message : String(error)}`);
+        setStatus(loaded===items.length?"":`${loaded} of ${items.length} pieces available`);
+      } catch {
+        if(!signal.aborted)setStatus("Preview unavailable. Close to continue in the planner.");
       }
     })();
 
@@ -497,9 +515,12 @@ export function GearCanvas({
     window.addEventListener("resize", resize);
 
     return () => {
+      controller.abort();
       cancelAnimationFrame(frame);
       window.removeEventListener("resize", resize);
       controls?.dispose();
+      resources.forEach(r=>r.dispose());
+      composer.passes.forEach(p=>p.dispose());
       composer.dispose();
       pmrem.dispose();
       renderer.dispose();

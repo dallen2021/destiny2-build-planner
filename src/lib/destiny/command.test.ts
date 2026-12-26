@@ -32,7 +32,6 @@ function makeItem(
       shelvedWatermark: null,
       watermark: null,
     },
-    id: overrides.id,
     isEquipped: true,
     itemHash: 1,
     itemInstanceId: overrides.id,

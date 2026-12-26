@@ -100,6 +100,8 @@ export function evaluateVaultItem({
     };
   }
 
+  if (item.state.locked) return {action:"save", confidence:"high", itemId:item.id, reasons:["Locked in game."], score};
+
   if (tags.includes("slop")) {
     return {
       action: "delete-candidate",

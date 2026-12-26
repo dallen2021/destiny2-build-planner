@@ -1,15 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-
-import {
-  getCurrentUserMemberships,
-  pickDestinyMembership,
-} from "@/lib/bungie/client";
+import { getCurrentUserMemberships } from "@/lib/bungie/client";
 import {
   getOAuthRedirectUri,
   getOptionalBungieConfig,
 } from "@/lib/bungie/config";
 import {
-  DEFAULT_BUNGIE_SCOPES,
   exchangeAuthorizationCode,
   normalizeOAuthScopes,
 } from "@/lib/bungie/oauth";
@@ -23,100 +18,84 @@ import {
   sealSession,
   type StoredSession,
 } from "@/lib/session/session";
+import { tokenTimes } from "@/lib/session/refresh";
 
-export const dynamic = "force-dynamic";
+export async function GET(request: NextRequest) {
+  const url = new URL(request.url);
+  const state = url.searchParams.get("state") ?? "";
+  const code = url.searchParams.get("code");
+  const valid =
+    /^[A-Za-z0-9_-]{43}$/.test(state) &&
+    state === readOAuthStateCookie(request, state);
 
-export async function GET(request: NextRequest): Promise<NextResponse> {
-  const requestUrl = new URL(request.url);
-  const oauthError = requestUrl.searchParams.get("error");
-  const oauthErrorDescription = requestUrl.searchParams.get(
-    "error_description",
-  );
-
-  if (oauthError) {
-    return NextResponse.json(
-      { error: oauthErrorDescription ?? oauthError },
-      { status: 400 },
+  function finish(reason?: string) {
+    const response = NextResponse.redirect(
+      new URL(reason ? "/?auth=" + reason : "/", url),
+      {
+        status: 303,
+        headers: {
+          "Cache-Control": "private, no-store",
+          "Referrer-Policy": "no-referrer",
+        },
+      },
     );
+    if (valid) clearOAuthStateCookie(response, state);
+    return response;
   }
 
-  const code = requestUrl.searchParams.get("code");
-  const state = requestUrl.searchParams.get("state");
-  const expectedState = readOAuthStateCookie(request);
-
-  if (!code || !state || !expectedState || state !== expectedState) {
-    return NextResponse.json(
-      { error: "Invalid Bungie OAuth callback state." },
-      { status: 400 },
-    );
-  }
-
+  if (url.searchParams.has("error")) return finish("denied");
+  if (!valid || !code) return finish("state");
   const config = getOptionalBungieConfig();
-  if (!config) {
-    return NextResponse.json(
-      { error: "Bungie OAuth is not configured." },
-      { status: 500 },
-    );
-  }
+  const redirectUri = getOAuthRedirectUri(
+    url,
+    config?.redirectUri,
+    process.env.APP_URL,
+  );
+  if (!config || !redirectUri) return finish("config");
 
   try {
-    const redirectUri = getOAuthRedirectUri(request.url, config.redirectUri);
     const token = await exchangeAuthorizationCode({
-      apiKey: config.apiKey,
-      clientId: config.clientId,
-      clientSecret: config.clientSecret,
+      ...config,
       code,
       redirectUri,
     });
-    const memberships = await getCurrentUserMemberships({
-      accessToken: token.access_token,
+    const accounts = await getCurrentUserMemberships({
       apiKey: config.apiKey,
+      accessToken: token.access_token,
     });
-    const destinyMembership = pickDestinyMembership(memberships);
-
-    if (!destinyMembership) {
-      return NextResponse.json(
-        { error: "No Destiny membership was returned for this Bungie account." },
-        { status: 409 },
-      );
-    }
-
-    const now = new Date();
-    const expiresAt = new Date(
-      now.getTime() + Math.max(token.expires_in - 60, 60) * 1000,
-    ).toISOString();
-    const tokenScopes = normalizeOAuthScopes(token.scope);
+    const list =
+      accounts.destinyMemberships?.map(
+        ({ membershipId, membershipType, displayName }) => ({
+          membershipId,
+          membershipType,
+          displayName,
+        }),
+      ) ?? [];
+    if (!list.length) return finish("membership");
+    const primary = list.find(
+      (m) => m.membershipId === accounts.primaryMembershipId,
+    );
+    const now = new Date().toISOString();
     const session: StoredSession = {
       id: createSessionId(),
+      createdAt: now,
+      updatedAt: now,
+      ...tokenTimes(token),
       accessToken: token.access_token,
-      bungieUser: {
-        displayName:
-          memberships.bungieNetUser?.displayName ??
-          memberships.bungieNetUser?.uniqueName,
-      },
-      createdAt: now.toISOString(),
-      destinyMembership,
-      expiresAt,
-      membershipId: token.membership_id ?? destinyMembership.membershipId,
-      refreshToken: token.refresh_token,
-      scopes: tokenScopes.length > 0 ? tokenScopes : [...DEFAULT_BUNGIE_SCOPES],
-      updatedAt: now.toISOString(),
+      refreshToken: token.refresh_token ?? "",
+      membershipId:
+        token.membership_id ??
+        accounts.bungieNetUser?.membershipId ??
+        list[0].membershipId,
+      bungieUser: { displayName: accounts.bungieNetUser?.displayName },
+      scopes: normalizeOAuthScopes(token.scope),
+      destinyMembership: primary ?? (list.length === 1 ? list[0] : undefined),
+      memberships: primary ? [primary] : list,
     };
-
-    const sessionToken = await sealSession(session);
-    const response = NextResponse.redirect(new URL("/inventory", request.url));
-    setSessionCookie(response, sessionToken, session.expiresAt);
-    clearOAuthStateCookie(response);
+    const response = finish();
+    setSessionCookie(response, await sealSession(session), session.expiresAt);
     return response;
-  } catch (error) {
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Bungie OAuth callback failed.",
-      },
-      { status: 502 },
-    );
+  } catch {
+    return finish("exchange");
   }
 }

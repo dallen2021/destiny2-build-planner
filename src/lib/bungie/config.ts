@@ -32,19 +32,19 @@ export function getOptionalBungieConfig(): BungieConfig | null {
 export function getOAuthRedirectUri(
   requestUrl: string | URL,
   configuredRedirectUri?: string | null,
-): string {
-  const currentUrl = new URL(requestUrl);
-  const inferredRedirectUri = new URL(
-    "/api/auth/callback",
-    currentUrl.origin,
-  ).toString();
-
-  if (!configuredRedirectUri) {
-    return inferredRedirectUri;
-  }
-
-  const configuredUrl = new URL(configuredRedirectUri);
-  return configuredUrl.origin === currentUrl.origin
-    ? configuredUrl.toString()
-    : inferredRedirectUri;
+  appUrl?: string,
+): string | null {
+  const { origin } = new URL(requestUrl);
+  const expected = origin + "/api/auth/callback";
+  // No inferred callback for arbitrary preview URLs, or a mismatched client.
+  const stable = [
+    "https://dev.d2buildplanner.com",
+    "https://d2buildplanner.com",
+  ].includes(origin);
+  const local = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+  if (!local && !stable) return null;
+  if (appUrl && appUrl.replace(/\/$/, "") !== origin) return null;
+  if (configuredRedirectUri && configuredRedirectUri !== expected) return null;
+  if (!local && !configuredRedirectUri && !appUrl) return null;
+  return expected;
 }

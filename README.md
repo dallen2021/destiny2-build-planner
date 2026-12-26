@@ -2,7 +2,7 @@
 
 Fresh Vercel-native rebuild of the original Destiny 2 Build Planner. The active
 app is now a Next.js App Router project with tested Bungie API helpers, encrypted
-HTTP-only session cookies, and a first read-only armor inventory workspace.
+HTTP-only session cookies, and a read-only build planner.
 
 ## Current Stack
 
@@ -32,7 +32,9 @@ Copy-Item .env.example .env.local
 npm run dev
 ```
 
-Required Bungie settings:
+Use Node 22.13+ or Node 24 for native SQLite. The sample needs no account or
+environment values. Bungie item icons and the experimental 3D view use the
+network. The local example below is for a separate development registration.
 
 ```text
 BUNGIE_API_KEY=
@@ -54,21 +56,30 @@ npm run build
 npm run docs:bungie-api
 ```
 
-## Implemented
+## Planner
 
-- Bungie OAuth login and callback routes
-- Encrypted session cookie that keeps Bungie tokens out of client-visible JSON
-- Auth status and logout routes
-- Bungie API wrapper with platform error handling
-- Destiny profile inventory fetch route
-- Armor bucket filtering and normalization tests
-- First inventory UI with slot filters, search, character strip, item icons, and
-  empty/error/loading states
+- Open a sample Hunter, Warlock or Titan or connect a Bungie account.
+- Switch between Planner, Inventory, Saved builds and Vault Clean. Inspect copies,
+  compare weapons and perks, tag items and try alternate armor.
+- Set integer targets, require sets, pin armor and optionally change supported
+  stat and tuning mods. Compare a specific copy against a search without it.
+  Results identify incomplete searches and shortfalls. Close to cancel.
+- Save builds in this browser, reopen or copy them, and export a backup.
+  Exports include instance IDs. Treat backups as private.
+- View draft armor on demand in an experimental Three.js viewer. The main
+  stage uses illustrative class art. Neither preview changes the game.
 
-## Next Milestones
+See [MVP scope](docs/planner-mvp.md) and [Vercel setup](docs/vercel-setup.md).
+The sample names, equipment slots, icon paths and set definitions come from
+the public English manifest identified in `src/lib/planner/sample-manifest.json`.
+The player, item rolls, weapon alternatives, gear tiers and mod availability are
+illustrative. The live planner loads the current index and resolves each instance
+separately. Recheck estimated stats against in-game equipment before use.
 
-- Persistent manifest ingestion/cache instead of per-item definition hydration
-- Token refresh before access-token expiry
-- Loadout optimizer data model and scoring tests for post-update armor rules
-- Equip/transfer/loadout mutations after auth and rate-limit handling are firm
-- Stable dev preview OAuth URL in Vercel for branch testing
+## Release checks
+
+Run the full suite and smoke test the dev domain, including sign-in, an expired
+attempt, a refresh, a pinned Exotic with a required set, recovery of a saved
+build and logout. Verify the live account baseline for each class before
+promoting. Keep live mutations disabled until action confirmation, recovery
+and fresh-state checks are implemented.

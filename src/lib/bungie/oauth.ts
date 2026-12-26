@@ -8,7 +8,6 @@ export const BUNGIE_TOKEN_URL =
 export const DEFAULT_BUNGIE_SCOPES = [
   "ReadBasicUserProfile",
   "ReadDestinyInventoryAndVault",
-  "MoveEquipDestinyItems",
 ] as const;
 
 export type BungieOAuthScope = (typeof DEFAULT_BUNGIE_SCOPES)[number] | string;
@@ -23,6 +22,7 @@ export type BungieTokenResponse = {
   access_token: string;
   refresh_token: string;
   expires_in: number;
+  refresh_expires_in?: number;
   membership_id?: string;
   scope?: string;
 };
@@ -77,24 +77,31 @@ export async function exchangeAuthorizationCode({
   code: string;
   redirectUri: string;
 }): Promise<BungieTokenResponse> {
+  return requestToken(apiKey, {
+    grant_type: "authorization_code",
+    code,
+    client_id: clientId,
+    client_secret: clientSecret,
+    redirect_uri: redirectUri,
+  });
+}
+
+export async function requestToken(
+  apiKey: string,
+  form: Record<string, string>,
+): Promise<BungieTokenResponse> {
   const response = await fetch(BUNGIE_TOKEN_URL, {
     method: "POST",
+    cache: "no-store",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
       "X-API-Key": apiKey,
     },
-    body: new URLSearchParams({
-      grant_type: "authorization_code",
-      code,
-      client_id: clientId,
-      client_secret: clientSecret,
-      redirect_uri: redirectUri,
-    }),
+    body: new URLSearchParams(form),
   });
-
-  if (!response.ok) {
-    throw new Error(`Bungie token exchange failed with HTTP ${response.status}`);
-  }
-
-  return (await response.json()) as BungieTokenResponse;
+  if (!response.ok) throw new Error("Token exchange failed");
+  const token = (await response.json()) as BungieTokenResponse;
+  if (!token.access_token || !(token.expires_in > 0))
+    throw new Error("Incomplete token");
+  return token;
 }

@@ -3,8 +3,9 @@ import type {
   NormalizedArmorItem,
   NormalizedDestinyItem,
 } from "./inventory";
-import { getItemStatTotals, getItemStatValue } from "./inventory";
-import { scoreVaultItem } from "./vault-clean";
+import { getItemStatTotals } from "./inventory";
+import { SLOTS, STATS, eligible } from "../planner/model";
+import { solve } from "../planner/search";
 import type { ItemTagMap } from "./tags";
 
 export type OptimizerGoal = {
@@ -20,47 +21,6 @@ export type OptimizerResult = {
   statTotals: Record<string, number>;
 };
 
-const REQUIRED_ARMOR_SLOTS = [
-  "Helmet",
-  "Gauntlets",
-  "Chest",
-  "Legs",
-  "Class Item",
-] as const;
-
-function isClassCompatible(
-  item: NormalizedDestinyItem,
-  classType: DestinyClassType,
-): boolean {
-  return item.classType == null || item.classType === 3 || item.classType === classType;
-}
-
-function getGoalScore(
-  item: NormalizedArmorItem,
-  preferredStats: readonly string[],
-): number {
-  const preferredScore = preferredStats.reduce(
-    (total, statName) => total + getItemStatValue(item, statName),
-    0,
-  );
-
-  return scoreVaultItem(item) + preferredScore * 4;
-}
-
-function sumStats(items: readonly NormalizedArmorItem[]): Record<string, number> {
-  return getItemStatTotals(items);
-}
-
-function meetsMinimumStats(
-  totals: Record<string, number>,
-  minimumStats: OptimizerGoal["minimumStats"],
-): boolean {
-  return Object.entries(minimumStats ?? {}).every(
-    ([statName, minimum]) =>
-      minimum == null || (totals[statName] != null && totals[statName] >= minimum),
-  );
-}
-
 export function rankArmorForGoal({
   goal,
   items,
@@ -70,43 +30,55 @@ export function rankArmorForGoal({
   items: readonly NormalizedDestinyItem[];
   tagMap?: ItemTagMap;
 }): OptimizerResult {
-  const selectedItems: NormalizedArmorItem[] = [];
-  const missingSlots: string[] = [];
-
-  for (const slot of REQUIRED_ARMOR_SLOTS) {
-    const candidates = items
-      .filter(
-        (item): item is NormalizedArmorItem =>
-          item.kind === "armor" &&
-          item.slot.name === slot &&
-          isClassCompatible(item, goal.classType) &&
-          !(tagMap[item.id] ?? []).includes("slop"),
-      )
-      .sort(
-        (first, second) =>
-          getGoalScore(second, goal.preferredStats) -
-          getGoalScore(first, goal.preferredStats),
-      );
-
-    const bestCandidate = candidates[0];
-    if (bestCandidate) {
-      selectedItems.push(bestCandidate);
-    } else {
-      missingSlots.push(slot);
-    }
+  // Retain the old summary API, delegating every complete search to the
+  // same whole-set solver as the planner. Partial inventory is diagnostic.
+  const pool = items.filter(
+    (i): i is NormalizedArmorItem =>
+      i.kind === "armor" &&
+      eligible(i, goal.classType) &&
+      !tagMap[i.id]?.includes("slop"),
+  );
+  const missingSlots = SLOTS.filter(
+    (slot) => !pool.some((i) => i.slotName === slot),
+  );
+  const priority = Math.max(
+    0,
+    STATS.findIndex((s) => s === goal.preferredStats[0]),
+  );
+  const best = solve({
+    items: pool,
+    cls: goal.classType,
+    offset: STATS.map(() => 0),
+    excluded: [],
+    draft: {
+      name: "",
+      selected: {},
+      pins: [],
+      excluded: [],
+      targets: STATS.map((s) => goal.minimumStats?.[s] ?? 0),
+      priority,
+      sets: {},
+      allowMods: false,
+      mods: {},
+    },
+  }).matches[0];
+  const chosen: NormalizedArmorItem[] = [];
+  for (const slot of SLOTS) {
+    const candidate = pool.find(
+      (i) =>
+        i.slotName === slot &&
+        (best
+          ? best.ids.includes(i.id)
+          : missingSlots.length &&
+            (i.rarity !== "Exotic" ||
+              !chosen.some((v) => v.rarity === "Exotic"))),
+    );
+    if (candidate) chosen.push(candidate);
   }
-
-  const statTotals = sumStats(selectedItems);
-  const minimumPenalty = meetsMinimumStats(statTotals, goal.minimumStats) ? 0 : 500;
-
   return {
-    items: selectedItems,
+    items: chosen,
     missingSlots,
-    score:
-      selectedItems.reduce(
-        (total, item) => total + getGoalScore(item, goal.preferredStats),
-        0,
-      ) - minimumPenalty,
-    statTotals,
+    score: best ? best.stats[priority] - best.missing : 0,
+    statTotals: getItemStatTotals(chosen),
   };
 }

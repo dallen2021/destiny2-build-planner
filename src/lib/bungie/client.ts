@@ -11,14 +11,10 @@ export const DESTINY_PROFILE_COMPONENTS = [
   "CharacterInventories",
   "CharacterEquipment",
   "CharacterRenderData",
-  "ItemCommonData",
   "ItemInstances",
-  "ItemObjectives",
   "ItemPerks",
-  "ItemRenderData",
   "ItemReusablePlugs",
   "ItemSockets",
-  "ItemPlugObjectives",
   "ItemPlugStates",
   "ItemStats",
 ] as const;
@@ -41,6 +37,7 @@ export type BungieFetchOptions = {
 type BungiePlatformEnvelope<T> = {
   ErrorCode?: number;
   Message?: string;
+  ThrottleSeconds?: number;
   Response?: T;
 };
 
@@ -66,6 +63,7 @@ export class BungieApiError extends Error {
     message: string,
     readonly status: number,
     readonly errorCode?: number,
+    readonly retryAfter?: number,
   ) {
     super(message);
     this.name = "BungieApiError";
@@ -145,6 +143,7 @@ export async function bungieFetch<T = unknown>({
       `Bungie HTTP ${response.status}: ${envelope.Message ?? response.statusText}`,
       response.status,
       envelope.ErrorCode,
+      envelope.ThrottleSeconds,
     );
   }
 
@@ -153,6 +152,7 @@ export async function bungieFetch<T = unknown>({
       `Bungie API error ${envelope.ErrorCode}: ${envelope.Message ?? "Unknown error"}`,
       response.status,
       envelope.ErrorCode,
+      envelope.ThrottleSeconds,
     );
   }
 

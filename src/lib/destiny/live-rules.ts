@@ -1,7 +1,11 @@
 export const DESTINY_RULE_SOURCE_VERSION = {
-  generatedAt: "2026-06-05",
-  label: "Monument of Triumph pre-release baseline",
+  generatedAt: "2026-12-26",
+  label: "Monument of Triumph through update 9.7.0.6",
   sources: [
+    {title:"Destiny 2 Update 9.7.0.6",url:"https://www.bungie.net/7/en/News/Article/destiny_2_update_9_7_0_6"},
+    {title:"Destiny 2 Update 9.7.0",url:"https://www.bungie.net/7/en/News/Article/destiny_update_9_7_0"},
+    {title:"Destiny 2 Update 9.0.0.1",url:"https://www.bungie.net/7/en/News/Article/destiny_update_9_0_0_1"},
+    // Historical previews only. Released notes take precedence.
     {
       publishedAt: "2026-06-04T18:00:00Z",
       title: "This Week In Destiny - 06/04/2026",

@@ -8,7 +8,7 @@ describe("bungieFetch", () => {
   });
 
   it("sends Bungie API key, bearer token, and query params", async () => {
-    const fetchMock = vi.fn(async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => {
       return new Response(
         JSON.stringify({
           ErrorCode: 1,

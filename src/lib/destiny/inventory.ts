@@ -52,6 +52,7 @@ export type DestinyItemDefinition = {
   itemTypeAndTierDisplayName?: string;
   itemTypeDisplayName?: string;
   plug?: {
+    energyCost?: { energyCost?: number };
     plugCategoryHash?: number;
     plugCategoryIdentifier?: string;
   };
@@ -156,7 +157,7 @@ type DestinyItemSocketComponent = {
 };
 
 type DestinyItemReusablePlugComponent = {
-  plugs?: Record<string, { plugItemHash?: number }[]>;
+  plugs?: Record<string, { plugItemHash?: number; canInsert?: boolean; enabled?: boolean }[]>;
 };
 
 export type DestinyProfileResponse = {
@@ -286,6 +287,9 @@ export type NormalizedIconLayers = {
 };
 
 export type NormalizedPlug = {
+  cost?: number;
+  changes?: Record<string, number>;
+  canInsert?: boolean;
   category: string | null;
   description: string | null;
   icon: string | null;
@@ -321,6 +325,8 @@ export type NormalizedItemState = {
 };
 
 export type NormalizedDestinyItem = {
+  renderHash?: number;
+  appliedDyes?: number[];
   bucket: NormalizedBucket;
   bucketHash: number | null;
   characterId: string | null;
@@ -422,6 +428,7 @@ export type DestinyInventoryApiPayload = NormalizedDestinyInventory & {
   membershipId: string;
   membershipType: number;
   requiresMoveEquipReauth: boolean;
+  partial?: boolean;
 };
 
 export const ARMOR_SLOT_BY_BUCKET_HASH: Record<number, string> = {
@@ -461,7 +468,7 @@ const CLASS_NAME_BY_TYPE: Record<number, string> = {
   3: "Any",
 };
 
-const ARMOR_3_STAT_NAME_BY_HASH: Record<string, string> = {
+export const ARMOR_3_STAT_NAME_BY_HASH: Record<string, string> = {
   "2996146975": "Weapons",
   "392767087": "Health",
   "1943323491": "Class",
@@ -837,7 +844,7 @@ function normalizeRawStats({
         value,
       };
     })
-    .filter((stat) => stat.value > 0)
+    .filter((stat) => stat.value > 0 || (isArmor && stat.value < 0))
     .sort((first, second) => first.sortOrder - second.sortOrder);
 }
 
@@ -852,7 +859,14 @@ function normalizePlug(
 ): NormalizedPlug {
   const plugDefinition = getInventoryDefinition(definitions, plugHash);
 
+  const changes: Record<string,number> = {};
+  for (const stat of plugDefinition?.investmentStats ?? []) {
+    const name = ARMOR_3_STAT_NAME_BY_HASH[String(stat.statTypeHash)];
+    if (name && !stat.isConditionallyActive && stat.value != null) changes[name] = stat.value;
+  }
   return {
+    ...(Object.keys(changes).length ? {changes} : {}),
+    cost: plugDefinition?.plug?.energyCost?.energyCost,
     category: plugDefinition?.plug?.plugCategoryIdentifier ?? null,
     description: plugDefinition?.displayProperties?.description ?? null,
     icon: plugDefinition?.displayProperties?.icon ?? null,
@@ -889,16 +903,18 @@ function normalizeSockets({
       return [];
     }
 
-    const reusablePlugHashes = (reusablePlugGroups[String(index)] ?? [])
+    const candidates = reusablePlugGroups[String(index)] ?? [];
+    const reusablePlugHashes = candidates
       .map((plug) => plug.plugItemHash)
       .filter((plugHash): plugHash is number => plugHash != null);
 
     return {
       ...normalizePlug(definitions, socket.plugHash, index, socket),
       reusablePlugHashes,
-      reusablePlugs: reusablePlugHashes.map((plugHash) =>
-        normalizePlug(definitions, plugHash, index),
-      ),
+      reusablePlugs: candidates.flatMap(plug => plug.plugItemHash == null ? [] : [{
+        ...normalizePlug(definitions, plug.plugItemHash, index, {isEnabled:plug.enabled}),
+        canInsert: plug.canInsert === true && plug.enabled !== false,
+      }]),
     };
   });
 }
@@ -1124,7 +1140,7 @@ function buildInspectorExtras({
   }
 
   const energy = instance?.energy;
-  if (energy && (energy.energyCapacity ?? 0) > 0) {
+  if (energy?.energyUsed != null && (energy.energyCapacity ?? 0) > 0) {
     extras.energy = {
       capacity: energy.energyCapacity ?? 0,
       used: energy.energyUsed ?? 0,
@@ -1132,7 +1148,11 @@ function buildInspectorExtras({
   }
 
   if (kind === "armor") {
-    const intrinsic = findPlugByCategory(sockets, /intrinsic|archetype/);
+    const intrinsic = findPlugByCategory(sockets, /armor_archetypes/) ?? findPlugByCategory(sockets, /archetype/);
+    const shader = findPlugByCategory(sockets, /shader/);
+    if (shader) extras.shader = { name:shader.name, icon:shader.icon };
+    const ornament = findPlugByCategory(sockets, /ornament|skin/);
+    if (ornament) extras.ornament = {name:ornament.name, icon:ornament.icon};
     if (intrinsic) {
       const ranked = stats
         .filter((stat) => stat.value > 0)
@@ -1186,7 +1206,8 @@ function normalizeItem({
   const bucketHash = getBucketHash(item, definition);
   const bucket = normalizeBucket(bucketHash, definitions);
   const kind = getItemKind({ bucket, bucketHash, definition });
-  const slot = normalizeSlot(bucketHash, bucket, kind, definitions);
+  const slotHash = definition.equippingBlock?.equipmentSlotTypeHash ?? definition.inventory?.bucketTypeHash;
+  const slot = normalizeSlot(isGearBucketHash(slotHash) ? slotHash! : bucketHash, bucket, kind, definitions);
   const itemInstanceId = item.itemInstanceId;
   const instance = itemInstanceId
     ? profile.itemComponents?.instances?.data?.[itemInstanceId]
@@ -1218,6 +1239,11 @@ function normalizeItem({
       definition.flavorText ??
       null,
     gearTier,
+    renderHash: item.overrideStyleItemHash || item.itemHash,
+    appliedDyes: isEquipped && characterId && kind==="armor" ?
+      profile.characterRenderData?.data?.[characterId]?.peerView?.equipment
+        ?.find(e=>e.itemHash===item.itemHash || (item.overrideStyleItemHash && e.itemHash===item.overrideStyleItemHash))
+        ?.dyes?.flatMap(d=>d.dyeHash ? [d.dyeHash] : []) : undefined,
     icon:
       styleOverrideDefinition?.displayProperties?.icon ??
       definition.displayProperties?.icon ??
@@ -1332,7 +1358,7 @@ function applySetBonuses(
   }
 
   for (const item of items) {
-    if (item.kind !== "armor" || !item.isEquipped || !item.characterId) {
+    if (item.kind !== "armor") {
       continue;
     }
     const setDefinition = setByItemHash.get(item.itemHash);
@@ -1340,7 +1366,7 @@ function applySetBonuses(
       continue;
     }
 
-    const equipped = equippedByCharacter.get(item.characterId) ?? new Set<number>();
+    const equipped = equippedByCharacter.get(item.characterId ?? "") ?? new Set<number>();
     const equippedCount = (setDefinition.setItems ?? []).filter((hash) =>
       equipped.has(hash),
     ).length;
