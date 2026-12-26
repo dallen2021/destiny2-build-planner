@@ -28,7 +28,7 @@ Rules and contracts
 
 The planning canvas opens directly on the draft's 3D armor, framed by the
 equipment and its consequences. Preserve every inventory, optimizer, comparison
-and save action. Use a wide landscape, orbital markings, a class emblem and
+and save action. Use a quiet pixel landscape, a class emblem and
 a warm metal palette. On touch devices keep rotation separate from scrolling.
 
 Resolve one body index set per model, honor appearance overrides and decode
@@ -40,11 +40,12 @@ production credentials separate.
 
 ### Rendering and motion
 
-Run `npm run render:horizon` to regenerate the full 4096 × 1920 landscape
-and 1280 × 1280 phone crop. The renderer uses seeded noise, projected terrain,
-atmospheric scattering approximations and a tone curve. The browser composites
-the light and dust separately at up to 30 frames per second while visible.
-Motion follows the device preference until the viewer sets an override.
+Run `npm run render:horizon` to draw four lossless 512 × 224 pixel scenes.
+The stage keeps the Guardian and controls at their native resolution. Keep
+the center quiet and the important landmarks within the phone crop. The
+Themes menu previews each scene and remembers the choice in this browser.
+A shared `?theme=` link can preview a scene without changing the saved choice.
+Use still backgrounds by default, with optional subtle starlight.
 
 The three sample posters are transparent captures of the default model,
 without scenery or interface layers. Recapture them if the sample gear changes.

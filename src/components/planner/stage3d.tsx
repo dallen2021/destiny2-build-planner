@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import dynamic from "next/dynamic";
-import { Horizon, useSkyMotion, rememberMotion } from "./horizon";
+import { Horizon, useSkyMotion, type Theme } from "./horizon";
 import {
   Pause,
   Play,
@@ -34,54 +34,18 @@ const shaders = [
   [1284563767, "Midnight Talons"],
 ] as const;
 
-function Orbit() {
-  return (
-    <svg
-      aria-hidden="true"
-      className="orbit"
-      viewBox="-300 -300 600 600"
-      fill="none"
-    >
-      <g stroke="currentColor" strokeWidth=".8">
-        <circle r="251" opacity=".46" strokeDasharray="72 5 16 185 8 20" />
-        <circle r="239" opacity=".32" />
-        <circle r="209" opacity=".25" strokeDasharray="2 6" />
-        <path d="M-267 0h39M228 0h39M0 -267v39M0 228v39" />
-        {[0, 90, 180, 270].map((n) => (
-          <g key={n} transform={"rotate(" + n + ")"}>
-            <path d="M0 -259l5 8 -5 8 -5-8z" fill="#c99b5d" />
-            <path d="M-170 -170l-11 -11M-181 -177v-4h4" />
-          </g>
-        ))}
-        {Array.from({ length: 120 }, (_, i) => (
-          <path
-            key={i}
-            opacity={i % 5 === 0 ? ".76" : ".42"}
-            transform={"rotate(" + i * 3 + ")"}
-            d={i % 5 === 0 ? "M0 -232v-7" : "M0 -236v-3"}
-          />
-        ))}
-      </g>
-    </svg>
-  );
-}
-
 export function Stage3D({
   armor,
+  theme,
   female,
   poster,
 }: {
   armor: Item[];
+  theme: Theme;
   female: boolean;
   poster?: string;
 }) {
-  const defaultMotion = useSkyMotion();
-  const [override, setOverride] = useState<boolean>();
-  const moving = override ?? defaultMotion;
-  const toggleMotion = () => {
-    rememberMotion(!moving);
-    setOverride(!moving);
-  };
+  const { moving, toggleMotion } = useSkyMotion();
   const [pose, setPose] = useState<Pose>("relaxed");
   const [zoom, setZoom] = useState(false);
   const [reset, setReset] = useState(0);
@@ -103,9 +67,8 @@ export function Stage3D({
   );
   return (
     <>
-      <Horizon moving={moving} />
+      <Horizon theme={theme} moving={moving} />
       <section className="showcase" aria-label="Guardian in 3D">
-        <Orbit />
         <div className="ground-shadow" />
         <div className="guardian">
           {!showPoster && (

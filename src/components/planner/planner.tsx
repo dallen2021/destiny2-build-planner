@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { Stage3D } from "./stage3d";
+import { Themes, useBackground } from "./horizon";
 import "@fontsource/barlow-condensed/latin-500.css";
 import "@fontsource/barlow-condensed/latin-600.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -60,6 +61,7 @@ type Account = {
   signedIn: boolean;
   auth?: string;
   view?: string;
+  theme?: string;
   membership?: string;
   accounts: DestinyMembership[];
 };
@@ -166,6 +168,7 @@ export function Planner(account: Account) {
           signedIn={account.signedIn}
           data={live ?? SAMPLE}
           initial={account.view}
+          theme={account.theme}
           sample={!live}
           busy={busy}
           reload={reload}
@@ -188,6 +191,7 @@ type Props = {
   busy: boolean;
   reload: () => void;
   initial?: string;
+  theme?: string;
   signedIn: boolean;
 };
 type Panel =
@@ -203,7 +207,16 @@ type Panel =
   | "delete"
   | null;
 
-function Workbench({ data, sample, busy, reload, initial, signedIn }: Props) {
+function Workbench({
+  data,
+  sample,
+  busy,
+  reload,
+  initial,
+  signedIn,
+  theme,
+}: Props) {
+  const background = useBackground(theme);
   const { items, characters } = data;
   const [hero, selectHero] = useState(characters[0].id);
   const character = characters.find((c) => c.id === hero) ?? characters[0];
@@ -583,6 +596,7 @@ function Workbench({ data, sample, busy, reload, initial, signedIn }: Props) {
                     })}
                   </span>
                 )}
+                {view === "planner" && <Themes {...background} />}
               </div>
               <button
                 className="project-name"
@@ -667,6 +681,7 @@ function Workbench({ data, sample, busy, reload, initial, signedIn }: Props) {
               </section>
               <Stage3D
                 key={hero}
+                theme={background.active}
                 armor={armor}
                 female={character.genderType === 1}
                 poster={

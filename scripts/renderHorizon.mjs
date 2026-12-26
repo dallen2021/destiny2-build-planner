@@ -1,311 +1,537 @@
-// Offline renderer for the planner. Run with Node 22 from the repository root.
-// No input textures. Coordinates are in image heights relative to the top center.
+// Run with npm run render:horizon. All coordinates are integer art pixels.
+// The Guardian stands at x = 256. Keep landmarks inside the central 150px
+// so the narrow phone crop still shows the character's surroundings.
 import sharp from "sharp";
 
-const height = 1920;
-const width = 4096;
-const rgb = new Float32Array(width * height * 3);
-let seed = 42921;
+const W = 512,
+  H = 224,
+  mid = W / 2;
+const pixels = new Uint8ClampedArray(W * H * 3);
+let seed;
 function random() {
-  seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
-  return seed / 4294967296;
-}
-const values = Float32Array.from(
-  { length: 1024 * 1024 },
-  () => random() * 2 - 1,
-);
-const lerp = (a, b, t) => a + (b - a) * t;
-const smooth = (t) => t * t * (3 - 2 * t);
-const clamp = (x) => Math.min(1, Math.max(0, x));
-const step = (a, b, x) => smooth(clamp((x - a) / (b - a)));
-const bell = (x) => Math.exp(-x * x);
-
-function noise(x, y) {
-  const u = Math.floor(x),
-    v = Math.floor(y);
-  const i = u & 1023,
-    j = (u + 1) & 1023,
-    k = (v & 1023) * 1024,
-    l = ((v + 1) & 1023) * 1024;
-  const f = smooth(x - u);
-  return lerp(
-    lerp(values[k + i], values[k + j], f),
-    lerp(values[l + i], values[l + j], f),
-    smooth(y - v),
-  );
+  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+  return seed / 2 ** 32;
 }
 
-// Rotate each octave to break up axis-aligned patterns.
-function fbm(x, y, n = 7, decay = 0.54) {
-  let sum = 0,
-    weight = 0.56;
-  for (let i = 0; i < n; i++) {
-    sum += noise(x, y) * weight;
-    const oldX = x;
-    x = x * 1.64 - y * 1.21 + 19.54;
-    y = oldX * 1.21 + y * 1.64 - 5.23;
-    weight *= decay;
-  }
-  return sum;
+const int = (lo, hi) => lo + Math.floor(random() * (hi - lo + 1));
+const blend = (a, b, t) => a.map((c, k) => c + (b[k] - c) * t);
+const color = (hex) => [hex >> 16, (hex >> 8) & 255, hex & 255];
+function dot(x, y, rgb, alpha = 1) {
+  x = Math.round(x);
+  y = Math.round(y);
+  if (x < 0 || x >= W || y < 0 || y >= H) return;
+  const start = (x + y * W) * 3;
+  for (let k = 0; k < 3; k++)
+    pixels[start + k] += (rgb[k] - pixels[start + k]) * alpha;
 }
-function mix(p, r, g, b, t) {
-  rgb[p] = lerp(rgb[p], r, t);
-  rgb[p + 1] = lerp(rgb[p + 1], g, t);
-  rgb[p + 2] = lerp(rgb[p + 2], b, t);
-}
-function light(p, r, g, b, t) {
-  rgb[p] += r * t;
-  rgb[p + 1] += g * t;
-  rgb[p + 2] += b * t;
+function rect(x, y, w, h, rgb, opacity = 1) {
+  for (let i = 0; i < h; i++)
+    for (let j = 0; j < w; j++) dot(x + j, y + i, rgb, opacity);
 }
 
-const cy = 0.405,
-  radius = 0.324;
-function stars() {
-  for (let n = 0; n < 11200; n++) {
-    const x = random() * width,
-      y = random() * height * 0.72;
-    if (Math.hypot(x - width / 2, y - cy * height) < radius * height) continue;
-    const f = Math.pow(random(), 9),
-      s = 0.5 + 0.94 * f,
-      a = (0.17 + f) * (1 - y / height);
-    const size = f > 0.9 ? 24 : 4;
-    const tint = random();
-    for (let j = -size; j <= size; j++)
-      for (let i = -size; i <= size; i++) {
-        const u = Math.round(x) + i,
-          v = Math.round(y) + j;
-        if (u < 0 || v < 0 || u >= width || v >= height) continue;
-        const dx = u - x,
-          dy = v - y,
-          d2 = dx * dx + dy * dy;
-        let sparkle = Math.exp(-d2 / s);
-        if (size > 4)
-          sparkle +=
-            0.09 * Math.exp(-d2 / 64) +
-            0.3 * Math.exp(-Math.abs(dx * dy) - d2 / 126);
-        light(
-          (v * width + u) * 3,
-          177 + 78 * tint,
-          218,
-          290 - 85 * tint,
-          a * sparkle,
-        );
-      }
+// Horizontal color bands with a one-pixel dither along each seam.
+function gradient(stops) {
+  for (let i = 1; i < stops.length; i++) {
+    const [y0, first] = stops[i - 1],
+      [y1, last] = stops[i];
+    for (let y = y0; y < y1; y++) {
+      const band = y - (y % 3);
+      const a = color(first),
+        b = color(last);
+      const shade = (s) =>
+        blend(a, b, Math.max(0, Math.min(1, (s - y0) / (y1 - y0))));
+      const main = shade(band + 1),
+        rim = shade(band - 1);
+      for (let x = 0; x < W; x++)
+        dot(x, y, y % 3 === 0 && (x + y) % 2 ? rim : main);
+    }
   }
 }
-
-function sky(x, y, p) {
-  const r = Math.sqrt(x * x + (y - cy) ** 2);
-  const d = r - radius;
-  const a = Math.atan2(y - cy, x);
-  const u = x * 4.8,
-    v = (y + x * 0.38) * 6;
-  const warp = fbm(u + 42, v - 13, 5);
-  const cloud = fbm(u + warp, v + warp * 1.9, 9, 0.62);
-  const grain = fbm(u * 4 + cloud * 2, v * 4 + cloud * 3, 6, 0.64);
-  const lane = bell((y - 0.305 + 0.42 * x + warp * 0.175) / 0.148);
-  const gas = clamp(0.43 + 0.68 * cloud + 0.29 * grain + 0.25 * warp);
-  const dust = lane * gas * gas + 0.12 * gas;
-  const dusk = step(-0.05, 0.75, y);
-  mix(p, 5 + 17 * dusk, 11 + 28 * dusk, 22 + 42 * dusk, 1);
-  light(p, 57, 113, 178, dust);
-  light(p, 95, 48, 18, dust * step(0.86, 0.24, Math.abs(x)));
-  // Ray/sphere intersection and cool penumbra inside the eclipse.
-  const z = Math.sqrt(Math.max(0, 1 - (r / radius) ** 2));
-  if (d < 0) {
-    const edge = (1 - z) ** 2;
-    const band = fbm(
-      x * 8 + warp * 0.17,
-      16 * y + z * 0.88 + cloud * 0.2,
-      8,
-      0.59,
+function stars(count, limit) {
+  for (let i = 0; i < count; i++) {
+    const x = int(0, W - 1),
+      y = int(3, limit);
+    const tint = random() > 0.72 ? color(0xfed9b6) : color(0xc5e4fc);
+    const strength = 0.13 + random() ** 3 * 0.57;
+    dot(x, y, tint, strength);
+    if (strength > 0.63 && random() > 0.5) {
+      rect(x - 1, y, 3, 1, tint, 0.22);
+      rect(x, y - 1, 1, 3, tint, 0.22);
+    }
+  }
+}
+function moon(cx, cy, radius, shade, cutout = 0) {
+  const rgb = color(shade);
+  for (let y = -radius * 2; y <= radius * 2; y++)
+    for (let x = -radius * 2; x <= radius * 2; x++) {
+      const r = Math.hypot(x, y);
+      if (
+        r <= radius &&
+        (!cutout || Math.hypot(x - cutout, y + cutout * 0.56) > radius - 0.4)
+      ) {
+        dot(cx + x, cy + y, rgb);
+      } else if (r < radius * 2)
+        dot(cx + x, cy + y, rgb, (1 - r / (radius * 2)) ** 2 * 0.12);
+    }
+}
+function clouds(count, top, bottom, shade) {
+  const rgb = color(shade);
+  for (let i = 0; i < count; i++) {
+    const x = int(0, W),
+      y = int(top, bottom);
+    const length = int(9, 42);
+    const strength = 0.05 + random() * 0.14;
+    rect(x, y, length, 1, rgb, strength);
+    rect(
+      x + int(1, 9),
+      y - 1,
+      Math.round(length * 0.52),
+      1,
+      rgb,
+      strength * 0.85,
     );
-    const haze = clamp(
-      (0.22 + grain * 0.13 + band * 0.28 + edge * 0.65) * (0.38 + y),
-    );
-    mix(p, 7 + 23 * haze, 12 + 38 * haze, 24 + 66 * haze, 1);
-    light(p, 43, 35, 28, haze * (cloud + 0.52));
+    rect(x + int(4, 18), y + 2, int(3, 16), 1, rgb, strength * 0.7);
   }
-  const delta = Math.abs(d);
-  const backlight =
-    0.42 +
-    0.42 * bell((a + 2.25) / 0.55) +
-    0.3 * bell((a + 0.5) / 0.35) +
-    0.24 * (y + 0.44);
-  const angular =
-    noise(Math.cos(a) * 15, Math.sin(a) * 15) +
-    0.5 * noise(103 * a, 1) +
-    0.3 * noise(380 * a, 4);
-  const rays = clamp(0.53 + 0.22 * angular + 0.28 * grain);
-  const plume = clamp(0.52 + 0.65 * cloud + 0.35 * grain + 0.24 * angular);
-  const outer = d > 0 ? 1 : 0.38;
-  light(
-    p,
-    181,
-    84,
-    26,
-    outer * backlight * bell(delta / (0.086 + 0.09 * plume)) * (0.24 + plume),
+}
+function lineProfile(points, roughness = 0) {
+  let i = 1,
+    err = 0;
+  return Array.from({ length: W }, (_, x) => {
+    while (x > points[i][0]) i++;
+    const [x0, y0] = points[i - 1],
+      [x1, y1] = points[i];
+    err = err * 0.74 + (random() - 0.5) * roughness;
+    return Math.round(y0 + ((x - x0) * (y1 - y0)) / (x1 - x0) + err);
+  });
+}
+function ridge(profile, shade, edge) {
+  const rgb = color(shade);
+  profile.forEach((y, x) => {
+    rect(x, y, 1, H - y, rgb);
+    if (edge) dot(x, y, color(edge));
+  });
+}
+function pine(x, y, h, shade) {
+  const ink = color(shade);
+  rect(x, y - h, 1, h, ink);
+  for (let j = 2; j < h - 1; j++) {
+    const halfWidth = Math.floor(
+      (j / h) * h * 0.25 * (0.74 + 0.26 * Math.sin(j * 1.9)),
+    );
+    rect(x - halfWidth, y - h + j, 1 + 2 * halfWidth, 1, ink);
+  }
+}
+function blueHour() {
+  gradient([
+    [0, 0x070f21],
+    [50, 0x162955],
+    [97, 0x366594],
+    [140, 0x91bfd1],
+    [H, 0x142039],
+  ]);
+  stars(148, 88);
+  moon(310, 50, 10, 0xc8e3f4, 5);
+  clouds(26, 68, 112, 0xbed6f3);
+
+  // Light catches the western faces of a sawtooth snow line.
+  const peaks = lineProfile(
+    [
+      [0, 84],
+      [82, 104],
+      [107, 88],
+      [144, 118],
+      [182, 91],
+      [193, 103],
+      [202, 96],
+      [229, 116],
+      [246, 110],
+      [269, 127],
+      [287, 106],
+      [296, 111],
+      [315, 92],
+      [327, 104],
+      [334, 97],
+      [364, 121],
+      [445, 86],
+      [512, 103],
+    ],
+    2.3,
   );
-  light(
-    p,
-    165,
-    77,
-    15,
-    outer * backlight * bell(delta / 0.13) * rays * rays * 0.48,
+  ridge(peaks, 0x305078);
+  peaks.forEach((y, x) => {
+    const snowline = 105 + 3 * Math.sin(0.19 * x) + int(-2, 2);
+    for (let i = 0; i < snowline - y; i++) {
+      // Follow the ridgeline to shade each face consistently.
+      const j = x + Math.round(i * 0.55);
+      const slope = peaks[j - 2] - peaks[j + 2];
+      const lit = slope > 1 ? 0x9ec6df : slope > -1 ? 0x7499c2 : 0x436690;
+      dot(x, y + i, color(lit), 0.94 - i * 0.023);
+    }
+  });
+  ridge(
+    lineProfile(
+      [
+        [0, 97],
+        [90, 121],
+        [137, 92],
+        [174, 110],
+        [210, 132],
+        [232, 127],
+        [262, 140],
+        [319, 117],
+        [369, 115],
+        [410, 98],
+        [512, 113],
+      ],
+      1.55,
+    ),
+    0x203c62,
+    0x3b5a7b,
   );
-  light(
-    p,
-    238,
-    139,
-    41,
-    backlight * Math.exp(-delta / (0.007 + 0.009 * plume)) * (0.46 + plume),
+  const shore = lineProfile(
+    [
+      [0, 122],
+      [107, 116],
+      [157, 123],
+      [222, 144],
+      [255, 148],
+      [300, 140],
+      [347, 122],
+      [416, 133],
+      [512, 106],
+    ],
+    0.8,
   );
-  light(p, 255, 203, 114, backlight * Math.exp(-delta / 0.0016) * 1.48);
-  // Glare and sunlit vapor among the distant peaks.
-  const vapor = fbm(4 * x + 8, y * 16 + cloud * 0.63, 8, 0.6);
-  const line = bell((y - 0.68 + 0.095 * vapor) / 0.157);
-  light(
-    p,
-    231,
-    127,
-    56,
-    Math.max(0, 0.86 + 0.74 * vapor + 0.3 * cloud + 0.1 * grain) *
-      line *
-      bell(x / 0.52),
+  ridge(shore, 0x122c48);
+  for (let i = 0; i < 210; i++) {
+    const x = int(0, W - 1);
+    pine(x, shore[x] + 1, int(3, 11), 0x122c48);
+  }
+  // Reflections use displaced scanlines so the water stays flat.
+  const lake = 148;
+  for (let y = lake; y < 188; y++) {
+    const tint = blend(color(0x6297ac), color(0x152a49), (y - lake) / 38);
+    const offset = int(-3, 3);
+    for (let x = 0; x < W; x++) {
+      const sample =
+        3 *
+        ((lake - 1 - Math.floor((y - lake) * 1.4)) * W +
+          Math.max(0, Math.min(W - 1, x + offset)));
+      dot(x, y, blend(tint, pixels.subarray(sample, sample + 3), 0.49));
+    }
+    for (let i = 0; i < 20; i++)
+      rect(int(0, W), y, int(2, 9), 1, color(0x93c2d5), random() * 0.23);
+  }
+  for (let i = 0; i < 23; i++)
+    rect(
+      309 + int(-7, 7),
+      int(149, 178),
+      int(1, 5),
+      1,
+      color(0xb3dce5),
+      random() * 0.46,
+    );
+  const bank = lineProfile(
+    [
+      [0, 134],
+      [121, 143],
+      [169, 149],
+      [202, 166],
+      [231, 184],
+      [275, 191],
+      [330, 170],
+      [386, 139],
+      [450, 129],
+      [512, 140],
+    ],
+    1.2,
   );
-  light(p, 255, 194, 129, bell((y - 0.713) / 0.069) * bell(x / 0.38) * 1.28);
+  ridge(bank, 0x0a1a2c);
+  for (let i = 0; i < 120; i++) {
+    const x = int(0, W - 1);
+    if (Math.abs(x - mid) > 53) pine(x, bank[x] + 1, int(5, 30), 0x0a1a2c);
+  }
+  ridge(
+    lineProfile(
+      [
+        [0, 149],
+        [167, 175],
+        [208, 182],
+        [232, 189],
+        [281, 188],
+        [332, 181],
+        [433, 156],
+        [512, 164],
+      ],
+      0.72,
+    ),
+    0x081420,
+    0x1a3142,
+  );
 }
 
-// Opaque ridges projected back to front. Surface slopes are sampled from the
-// same height field as the silhouette, giving the snow and scree their relief.
-function terrain(layer) {
-  const shift = 15 * layer + 3;
-  const base = 0.737 + layer * 0.046;
-  const relief = 0.156 - layer * 0.013;
-  const columns = new Float32Array(width);
-  const prev = new Float32Array(width);
-  const crest = new Float32Array(width).fill(1);
-  const depth = 330;
-  for (let row = 0; row <= depth; row++) {
-    const z = row / depth;
-    for (let i = 0; i < width; i++) {
-      const x = (i - width / 2) / height;
-      const u = x * (5 + layer * 0.7) + shift;
-      const v = z * 1.29 + shift + 0.19 * x;
-      const scale = step(0.04, 0.5, Math.abs(x) + 0.056 * noise(u * 3, shift));
-      let h = 0,
-        f = 1,
-        w = 0.65;
-      for (let k = 0; k < 8; k++) {
-        const n =
-          1 -
-          Math.abs(
-            noise((u + 0.27 * z + 0.19 * noise(u * 0.85, v)) * f, v * f),
+function redSands() {
+  gradient([
+    [0, 0x100f23],
+    [51, 0x382140],
+    [91, 0x97505a],
+    [125, 0xe9925c],
+    [153, 0xe9aa70],
+    [H, 0x401f32],
+  ]);
+  stars(65, 66);
+  const sx = 205,
+    sy = 91,
+    r = 16;
+  for (let y = -r; y <= r; y++) {
+    if ([4, 9, 13, 16].includes(y)) continue;
+    const half = Math.floor(Math.sqrt(r * r - y * y));
+    rect(
+      sx - half,
+      sy + y,
+      1 + 2 * half,
+      1,
+      blend(color(0xffdb94), color(0xffac64), (y + r) / (r * 2)),
+    );
+  }
+  clouds(23, 60, 110, 0xfab078);
+  const mesa = lineProfile(
+    [
+      [0, 87],
+      [138, 112],
+      [152, 107],
+      [158, 92],
+      [172, 92],
+      [176, 109],
+      [194, 118],
+      [215, 121],
+      [223, 114],
+      [224, 106],
+      [230, 106],
+      [231, 112],
+      [234, 114],
+      [236, 119],
+      [254, 124],
+      [299, 116],
+      [305, 108],
+      [308, 87],
+      [313, 87],
+      [314, 95],
+      [326, 95],
+      [328, 106],
+      [343, 114],
+      [376, 106],
+      [400, 88],
+      [423, 89],
+      [430, 114],
+      [512, 98],
+    ],
+    0.85,
+  );
+  ridge(mesa, 0x9c5051);
+  mesa.forEach((y, x) => {
+    if (x % 6 < 3 && y < 112) rect(x, y, 1, int(5, 19), color(0x642f43), 0.36);
+    if (mesa[x - 1] > y) rect(x, y, 1, int(2, 11), color(0xffb574), 0.32);
+  });
+  ridge(
+    lineProfile(
+      [
+        [0, 95],
+        [137, 103],
+        [164, 118],
+        [177, 120],
+        [185, 129],
+        [222, 135],
+        [267, 129],
+        [289, 124],
+        [295, 121],
+        [300, 111],
+        [305, 110],
+        [307, 117],
+        [337, 125],
+        [355, 119],
+        [359, 99],
+        [397, 105],
+        [405, 123],
+        [512, 104],
+      ],
+      0.85,
+    ),
+    0x70374b,
+  );
+  // Rounded dunes with a warm crest and a sharply shaded slip face.
+  for (let i = 0; i < 5; i++) {
+    const y0 = 140 + i * 11;
+    const phase = i * 1.97;
+    const dune = Array.from({ length: W }, (_, x) =>
+      Math.round(
+        y0 + 7 * Math.sin(x / 35 + phase) + 4 * Math.sin(x / 21 + phase * 1.37),
+      ),
+    );
+    const sand = [0xb25b49, 0x7c3a42, 0x59283a, 0x331f32, 0x171425][i];
+    ridge(dune, sand);
+    for (let x = 0; x < W; x++) {
+      const slope = dune[x] - dune[x - 8];
+      if (slope >= 0) rect(x, dune[x], 1, 1 + slope, color(0x210e23), 0.32);
+      else dot(x, dune[x], color(0xffbc70), 0.44 - i * 0.08);
+    }
+  }
+  ridge(
+    lineProfile(
+      [
+        [0, 170],
+        [150, 183],
+        [219, 189],
+        [268, 187],
+        [327, 184],
+        [381, 177],
+        [512, 172],
+      ],
+      0.66,
+    ),
+    0x0e101d,
+    0x492637,
+  );
+}
+
+function cityLights() {
+  gradient([
+    [0, 0x0e1023],
+    [48, 0x2d2349],
+    [97, 0x715185],
+    [135, 0xcd7795],
+    [165, 0x704370],
+    [H, 0x101225],
+  ]);
+  stars(120, 85);
+  clouds(29, 70, 118, 0xf9a5ac);
+  // Distant districts lose contrast with each layer of atmospheric haze.
+  for (let layer = 0; layer < 4; layer++) {
+    const base = 119 + layer * 16;
+    const palette = [0x77537d, 0x4d3966, 0x282044, 0x13162e];
+    const ink = color(palette[layer]);
+    for (let x = 0; x < W;) {
+      const w = int(4 + layer, 11 + layer * 3);
+      const y = base + int(-14, 14) + Math.round(8 * Math.cos((x - mid) / 37));
+      rect(x, y, w, H - y, ink);
+      rect(x + 2, y - int(1, 4), Math.floor(w / 2), 7, ink);
+      if (random() < 0.35) rect(x + 2, y - int(5, 17), 1, 18, ink);
+      rect(x, y, w, 1, color(0xf5b5c4), 0.2);
+      for (let i = x + 1; i < x + w - 1; i += 3)
+        for (let j = y + 3; j < y + 31; j += 4) {
+          if (random() > 0.26) continue;
+          rect(
+            i,
+            j,
+            int(1, 2),
+            1,
+            color(random() > 0.62 ? 0x89dadd : 0xffb582),
+            0.18 + 0.14 * layer,
           );
-        h += w * n * n;
-        f *= 2.08;
-        w *= 0.49;
-      }
-      const y =
-        base +
-        z * 0.177 -
-        relief * (0.18 + 1.1 * scale) * (0.17 + h) +
-        0.027 * noise(u * 0.74, 8);
-      columns[i] = y;
-      crest[i] = Math.min(crest[i], y);
-      const top = Math.floor((row ? Math.min(y, prev[i]) : y) * height),
-        bottom = row ? Math.ceil(Math.max(prev[i], y) * height) : height;
-      if (top >= bottom) continue;
-      const slope = (y - (columns[i - 1] ?? y)) * height;
-      const fall = ((row ? y - prev[i] : 0) * depth) / 0.18;
-      const lighting = clamp(
-        (Math.sign(x) * slope + 0.09 * fall) /
-          Math.sqrt(1 + slope * slope + fall * fall * 0.1),
-      );
-      const rim = step(0.022, 0, y - crest[i]);
-      const snow = clamp((base - y) * 8 - 0.28) * lighting;
-      const fog = (1 - layer * 0.21) * (0.2 + 0.7 * bell(x / 0.57));
-      const key = lighting * (0.32 + 0.35 * rim) + snow * 0.8;
-      const reflected = bell(x / 0.44);
-      const red = 10 + fog * 139 + key * (47 + 74 * reflected);
-      const green = 17 + fog * 103 + key * (59 + 35 * reflected);
-      const blue = 29 + fog * 81 + key * 71;
-      for (let j = top; j < bottom && j < height; j++) {
-        mix((j * width + i) * 3, red, green, blue, 1);
-      }
-    }
-    prev.set(columns);
-  }
-  for (let j = Math.floor(0.42 * height); j < height; j++) {
-    for (let i = 0; i < width; i++) {
-      const x = (i - width / 2) / height,
-        y = j / height;
-      if (y < crest[i]) continue;
-      const fog = fbm(6 * x + shift, 45 * y, 6, 0.64);
-      const mist =
-        clamp(0.47 + 0.77 * fog) * step(crest[i] - 0.02, base + 0.01, y);
-      light(
-        (j * width + i) * 3,
-        218,
-        137,
-        80,
-        mist * bell(x / 0.59) * (1 - layer * 0.19),
-      );
+        }
+      x += w + int(0, 2);
     }
   }
-}
-
-function floor(x, y, p) {
-  const depth = y - 0.87;
-  if (depth < -0.02) return;
-  const ripple = fbm(x * 11, depth * 63, 6, 0.64);
-  if (depth < -0.006 + 0.008 * ripple) return;
-  const perspective = 1 / (0.29 + depth * 3);
-  const u = x * perspective,
-    v = perspective;
-  const rock = fbm(u * 13, v * 13, 6, 0.65);
-  const crack = Math.abs(fbm(u * 5 + rock * 0.41, v * 5, 5));
-  const reflection = bell(x / 0.36) * Math.exp(-Math.max(0, depth) * 19);
-  const ridges =
-    clamp(0.18 + rock * 0.75 + 0.32 * ripple) * step(0, 0.05, crack);
-  mix(p, 8 + 21 * ridges, 12 + 25 * ridges, 21 + 30 * ridges, 1);
-  light(p, 204, 126, 66, reflection * (0.12 + ridges * 1.36));
-  light(
-    p,
-    241,
-    170,
-    88,
-    reflection * step(0.009, 0.001, depth) * (0.76 + 0.42 * ripple),
+  // Tapered relay station with a narrow crown and two beacons.
+  const tower = (x, y, w) => {
+    const ink = color(0x211f3f);
+    rect(x, y, w, 159 - y, ink);
+    rect(x + 2, y - 6, w - 4, 9, ink);
+    rect(x + 3, y - 18, 1, 18, ink);
+    rect(x + w - 4, y - 11, 1, 11, ink);
+    dot(x + 3, y - 18, color(0xffb599));
+    rect(x, y + 2, w, 1, color(0xcc84b2));
+    rect(x + 2, y + 5, 1, 13, color(0x75cbd5), 0.72);
+    rect(x + 3, y + 21, 2, 10, color(0x68538b));
+    for (let j = y + 7; j < 151; j += 5)
+      if (random() > 0.24) rect(x + w - 3, j, 2, 1, color(0xffb7a6), 0.65);
+  };
+  tower(302, 83, 12);
+  tower(196, 99, 10);
+  const near = color(0x0c1024);
+  for (let x = 0; x < W; x++) {
+    const y = Math.round(159 + 8 * Math.cos((x - mid) / 46));
+    rect(x, y, 1, 4, near);
+    if (x % 17 === 0) dot(x, y, color(0x84dfed), 0.74);
+    if (x % 62 < 4) rect(x, y, 1, 43, near);
+  }
+  ridge(
+    lineProfile(
+      [
+        [0, 148],
+        [125, 162],
+        [212, 186],
+        [285, 187],
+        [381, 162],
+        [512, 170],
+      ],
+      0.35,
+    ),
+    0x090f1d,
+    0x463253,
   );
 }
-for (let j = 0; j < height; j++)
-  for (let i = 0; i < width; i++) {
-    sky((i - width / 2) / height, j / height, (j * width + i) * 3);
+
+function lowOrbit() {
+  gradient([
+    [0, 0x070d19],
+    [63, 0x101f30],
+    [123, 0x254353],
+    [H, 0x0b1625],
+  ]);
+  stars(106, 108);
+  moon(202, 57, 6, 0x8bb9bc);
+  moon(215, 50, 2, 0x53798c);
+  // The planet's tangent is the only bright contour. Limit the atmosphere
+  // to a handful of discrete bands, with broken coastlines on the night side.
+  const r = 350;
+  for (let x = 0; x < W; x++) {
+    const rim = Math.round(114 + r - Math.sqrt(r * r - (x - mid - 18) ** 2));
+    for (let y = rim - 51; y < H; y++) {
+      const d = y - rim;
+      if (d < 0) {
+        dot(x, y, color(0x6dc9bc), Math.floor(16 * Math.exp(d / 12)) / 16);
+      } else {
+        const base = blend(
+          color(0x275a64),
+          color(0x081220),
+          Math.min(1, d / 54),
+        );
+        dot(x, y, base);
+        if (d < 2) dot(x, y, color(d === 0 ? 0xa6dccd : 0x71a5aa));
+      }
+    }
   }
-stars();
-for (let k = 0; k < 4; k++) terrain(k);
-for (let j = Math.floor(height * 0.84); j < height; j++)
-  for (let i = 0; i < width; i++) {
-    floor((i - width / 2) / height, j / height, (j * width + i) * 3);
+  for (let i = 0; i < 460; i++) {
+    const x = int(0, W),
+      d = int(3, 52);
+    const y = Math.round(114 + r - Math.sqrt(r * r - (x - mid - 18) ** 2)) + d;
+    rect(x, y, int(2, 16), int(1, 2), color(0x0c2437), random() * 0.43);
+    if (d > 10 && random() > 0.73)
+      rect(x, y, int(1, 2), 1, color(0xefca93), random() * 0.63);
   }
-const pixels = Buffer.alloc(width * height * 3);
-for (let i = 0; i < rgb.length; i += 3) {
-  const dither = (random() + random() - 1) * 2.2;
-  for (let c = 0; c < 3; c++) {
-    const value = rgb[i + c];
-    const mapped =
-      value < 185 ? value : 255 - 70 * Math.exp((185 - value) / 70);
-    pixels[i + c] = Math.round(Math.max(0, Math.min(255, mapped + dither)));
-  }
+  ridge(
+    lineProfile([
+      [0, 182],
+      [183, 190],
+      [261, 189],
+      [351, 190],
+      [512, 180],
+    ]),
+    0x070f1c,
+    0x152331,
+  );
 }
-const frame = sharp(pixels, { raw: { width, height, channels: 3 } });
-await frame
-  .clone()
-  .webp({ quality: 90, effort: 6 })
-  .toFile("public/planner/eclipse.webp");
-await frame
-  .extract({ left: width / 2 - 960, top: 0, width: 1920, height: 1920 })
-  .resize(1280)
-  .webp({ quality: 88, effort: 6 })
-  .toFile("public/planner/eclipse-small.webp");
+
+for (const [name, draw] of Object.entries({
+  "blue-hour": blueHour,
+  "red-sands": redSands,
+  "city-lights": cityLights,
+  "low-orbit": lowOrbit,
+})) {
+  seed = 5991;
+  draw();
+  await sharp(pixels, { raw: { width: W, height: H, channels: 3 } })
+    .webp({ lossless: true, effort: 6 })
+    .toFile("public/planner/" + name + ".webp");
+}

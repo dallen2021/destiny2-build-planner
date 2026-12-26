@@ -743,7 +743,7 @@ body:has(.planner) main {
   }
 }
 
-/* The horizon spans both equipment rails, with the canvas centered on the sun. */
+/* The horizon spans both equipment rails. Only the scenery uses a pixel grid. */
 .planner {
   overflow-x: clip;
   --heading: "Barlow Condensed", sans-serif;
@@ -1208,21 +1208,11 @@ body:has(.planner) main {
   border: 1px solid #81541455;
 }
 
-/* The camera, light markings and boot shadow share one coordinate space. */
+/* The camera and boot shadow share one coordinate space. */
 .showcase {
   position: absolute;
   inset: 0 30.5%;
   isolation: isolate;
-  pointer-events: none;
-}
-.orbit {
-  position: absolute;
-  top: 45%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 115%;
-  color: #ffdc9c;
-  opacity: 0.65;
   pointer-events: none;
 }
 .showcase .guardian {
@@ -1389,77 +1379,189 @@ body:has(.planner) main {
   inset-block: 0;
   border-bottom: 1px solid #c1a97a4a;
 }
+
 .horizon-sky,
-.horizon:after {
-  position: absolute;
-  inset: 0;
+.theme-picker button span {
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+  image-rendering: pixelated;
 }
 .horizon-sky {
-  background: #0b1018 url("/planner/eclipse.webp") center / cover no-repeat;
-}
-.horizon-sky canvas {
-  width: 100%;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
   height: 100%;
-  mix-blend-mode: screen;
+  aspect-ratio: 512/224;
+}
+/* Slow, stationary pinpoints on the same pixel grid as the sky. */
+.horizon-sky i {
+  position: absolute;
+  width: calc(100% / 512);
+  height: calc(100% / 224);
+  top: 17%;
+  left: 39%;
+  background: #dcf0ff;
+  animation: star-light 7s steps(8) infinite alternate;
+}
+.horizon-sky i:nth-child(2) {
+  left: 65%;
+  top: 23%;
+  animation-delay: -5s;
+}
+.horizon-sky i:nth-child(3) {
+  left: 35%;
+  top: 31%;
+  animation-delay: -3s;
+}
+.horizon-sky i:nth-child(4) {
+  left: 59%;
+  top: 12%;
+  animation-delay: -9s;
+}
+@keyframes star-light {
+  from {
+    opacity: 0.07;
+  }
+  to {
+    opacity: 0.8;
+  }
 }
 .horizon:after {
   content: "";
+  position: absolute;
+  inset: 0;
   background:
     linear-gradient(
       90deg,
-      #070d16e8,
-      rgba(7, 12, 21, 0.79) 22%,
-      transparent 43%,
-      transparent 57%,
-      rgba(7, 12, 21, 0.81) 78%,
-      #070d16ed
+      #080d16 0%,
+      rgba(7, 12, 21, 0.8) 21%,
+      rgba(7, 12, 21, 0.68) 29%,
+      transparent 42%,
+      transparent 58%,
+      rgba(7, 12, 21, 0.68) 71%,
+      rgba(7, 12, 21, 0.82) 79%,
+      #080d16 100%
     ),
-    linear-gradient(0deg, #080d17a6, transparent 15%, #0d172512 85%, #0b101826);
+    linear-gradient(0deg, #080d1775, transparent 17%);
 }
-.horizon[data-moving="true"] .horizon-sky {
-  animation: sky-pan 27s ease-in-out infinite alternate;
-}
-.horizon[data-moving="true"] + .showcase .orbit circle:first-child {
-  animation: orbital-turn 100s linear infinite;
-}
-@keyframes sky-pan {
-  0% {
-    transform: scale(1.015) translateX(-0.45%);
-  }
-  100% {
-    transform: scale(1.045) translateX(0.5%);
-  }
-}
-@keyframes orbital-turn {
-  to {
-    transform: rotate(360deg);
-  }
-}
-.workspace:has(.subclass.arc) .horizon-sky {
-  filter: hue-rotate(177deg) saturate(1.14);
-}
-.workspace:has(.subclass.void) .horizon-sky {
-  filter: hue-rotate(244deg);
-}
-.workspace:has(.subclass.arc) .orbit {
-  color: #b5f0ff;
-}
-.workspace:has(.subclass.void) .orbit {
-  color: #dccdff;
-}
-@media (min-width: 1850px) {
-  .horizon-sky {
-    background-size: auto 100%;
-    background-color: #080d16;
-  }
+@media (min-width: 1730px) {
   .horizon:after {
     background: linear-gradient(
       90deg,
-      #080d16 calc(50% - 780px),
-      transparent calc(50% - 195px),
-      transparent calc(50% + 195px),
-      #080d16 calc(50% + 780px)
+      #080d16 calc(50% - 772px),
+      #080d16a6 calc(50% - 348px),
+      transparent calc(50% - 130px),
+      transparent calc(50% + 130px),
+      #080d16a6 calc(50% + 348px),
+      #080d16 calc(50% + 772px)
     );
+  }
+}
+.planner .meta {
+  position: relative;
+  width: max-content;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.theme-picker {
+  pointer-events: auto;
+}
+.theme-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  color: #d7dfeb;
+  font-size: 12px;
+  font-weight: 540;
+}
+.theme-toggle:hover,
+.theme-toggle[aria-expanded="true"] {
+  color: var(--accent);
+}
+.theme-toggle span {
+  display: block;
+  height: 19px;
+  width: 29px;
+  border-radius: 2px;
+  border: 1px solid #fff5;
+}
+.theme-toggle svg {
+  opacity: 0.8;
+}
+.theme-panel {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 5px);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(342px, 90vw);
+  padding: 12px;
+  gap: 12px;
+  background: #0d1420;
+  border: 1px solid #b4b7bd52;
+  box-shadow: 0 16px 40px #0009;
+  border-radius: 5px;
+  z-index: 2;
+}
+.theme-panel button {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: #e1e5ea;
+  font-size: 13px;
+  font-weight: 510;
+}
+.theme-panel button span {
+  flex-basis: 100%;
+  aspect-ratio: 1.85;
+  background-size: auto 100%;
+  border-radius: 2px;
+  outline: 1px solid #ffffff24;
+  outline-offset: 1px;
+}
+.theme-panel button:is(:hover, :focus-visible, [aria-pressed="true"]) span {
+  outline-color: var(--accent);
+}
+.theme-panel button[aria-pressed="true"] {
+  color: var(--accent);
+}
+.theme-panel button svg {
+  margin-left: auto;
+}
+@media (max-width: 1140px) and (min-width: 901px) {
+  .planner .meta {
+    gap: 8px;
+  }
+  .theme-panel {
+    max-width: 31vw;
+  }
+  .theme-toggle span {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  .planner .meta {
+    width: 100%;
+    gap: 9px;
+  }
+  .planner .theme-picker {
+    margin-left: auto;
+  }
+  .theme-panel {
+    left: auto;
+    right: 0;
+  }
+}
+@media (max-width: 389px) {
+  .theme-toggle span {
+    display: none;
+  }
+  .planner .meta {
+    gap: 6px;
+    font-size: 12px;
   }
 }
 @media (max-width: 1230px) {
@@ -1607,10 +1709,6 @@ body:has(.planner) main {
   .planner .observatory:has(.notice) .ground-shadow {
     inset: 82% 16% 11%;
   }
-  .showcase .orbit {
-    width: min(108%, var(--stage-height));
-    top: 44%;
-  }
   .planner .stage {
     grid-area: 1/1;
     flex-direction: row;
@@ -1704,9 +1802,6 @@ body:has(.planner) main {
   }
 }
 @media (max-width: 720px) {
-  .horizon-sky {
-    background-image: url("/planner/eclipse-small.webp");
-  }
   .planner .title-row {
     align-items: stretch;
     flex-direction: column;

@@ -6,9 +6,9 @@ import { Planner } from "@/components/planner/planner";
 export default async function Home({
   searchParams,
 }: {
-  searchParams: Promise<{ auth?: string; view?: string }>;
+  searchParams: Promise<{ auth?: string; view?: string; theme?: string }>;
 }) {
-  const { auth, view } = await searchParams;
+  const { auth, view, theme } = await searchParams;
   const token = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
   const session = token ? await unsealSession(token) : null;
   return (
@@ -16,6 +16,7 @@ export default async function Home({
       signedIn={!!session}
       auth={auth}
       view={view}
+      theme={theme}
       membership={session?.destinyMembership?.membershipId}
       accounts={session?.memberships ?? []}
     />
