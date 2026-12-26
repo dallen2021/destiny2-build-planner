@@ -45,7 +45,7 @@ export function Stage3D({
   female: boolean;
   poster?: string;
 }) {
-  const { moving, toggleMotion } = useSkyMotion();
+  const { moving, toggleMotion } = useSkyMotion(theme);
   const [pose, setPose] = useState<Pose>("relaxed");
   const [zoom, setZoom] = useState(false);
   const [reset, setReset] = useState(0);

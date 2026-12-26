@@ -28,8 +28,9 @@ Rules and contracts
 
 The planning canvas opens directly on the draft's 3D armor, framed by the
 equipment and its consequences. Preserve every inventory, optimizer, comparison
-and save action. Use a quiet pixel landscape, a class emblem and
-a warm metal palette. On touch devices keep rotation separate from scrolling.
+and save action. Frame the Guardian against a space backdrop, with a class
+emblem and a warm metal palette. On touch devices keep rotation separate
+from scrolling.
 
 Resolve one body index set per model, honor appearance overrides and decode
 single-pass skin data for static upper-body poses. Keep the authored pose
@@ -40,15 +41,16 @@ production credentials separate.
 
 ### Rendering and motion
 
-Run `npm run render:horizon` to draw eight lossless 512 × 224 pixel scenes.
-The seeded drawing routines in `scripts/landscapes` generate four original
-landscapes and four scenes inspired by Destiny 2 destinations. For example,
-`/?theme=europa` frames the Guardian between a pyramid and Jupiter.
-The stage keeps the Guardian and controls at their native resolution. Keep
-the center quiet and the important landmarks within the phone crop. The
-Themes menu previews each scene and remembers the choice in this browser.
-A shared `?theme=` link can preview a scene without changing the saved choice.
-Use still backgrounds by default, with optional subtle starlight.
+Run `npm run render:horizon` to regenerate the background assets. The
+default Starfall scene uses five procedural WebP layers and CSS animation.
+The generator calculates atmosphere, lighting and ring shadows offline.
+Only the 3D viewer needs WebGL. Pause holds the current frame and saves the
+motion preference. A reduced motion setting prevents autoplay.
+
+The Themes menu also includes eight 512 × 224 pixel landscapes with optional
+star shimmer. Keep the center quiet and landmarks within the phone crop.
+A shared link like `/?theme=starfall` shows the scene without changing a
+saved choice. Only selecting a tile writes the background preference.
 
 The three sample posters are transparent captures of the default model,
 without scenery or interface layers. Recapture them if the sample gear changes.

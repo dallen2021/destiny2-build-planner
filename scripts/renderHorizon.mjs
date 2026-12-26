@@ -1,5 +1,6 @@
 // Run with npm run render:horizon from the repository root.
 import sharp from "sharp";
+import { renderStarfall } from "./landscapes/starfall.mjs";
 import { W, H, pixels, begin } from "./landscapes/raster.mjs";
 import { blueHour, redSands, cityLights, lowOrbit } from "./landscapes/landscapes.mjs";
 import { lastCity, europa, dreamingCity, nessus } from "./landscapes/destinations.mjs";
@@ -20,3 +21,5 @@ for (const [name, draw] of Object.entries({
     .webp({ lossless: true, effort: 6 })
     .toFile("public/planner/" + name + ".webp");
 }
+
+await renderStarfall();

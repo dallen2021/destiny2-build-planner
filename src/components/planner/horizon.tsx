@@ -8,6 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import "./starfall.css";
 
 const destinations = [
   { id: "last-city", label: "The Last City" },
@@ -25,7 +26,8 @@ const groups = [
   { title: "Destiny 2", scenes: destinations },
   { title: "Landscapes", scenes: landscapes },
 ];
-const themes = [...destinations, ...landscapes];
+const starfall = { id: "starfall", label: "Starfall" } as const;
+const themes = [starfall, ...destinations, ...landscapes];
 export type Theme = (typeof themes)[number]["id"];
 
 const themeKey = "d2bp:theme";
@@ -55,8 +57,12 @@ function subscribe(update: () => void) {
 }
 const savedTheme = () => validTheme(read(themeKey));
 const reducedMotion = "(prefers-reduced-motion: reduce)";
-const savedMotion = () =>
-  read(motionKey) === "on" && !window.matchMedia(reducedMotion).matches;
+function savedMotion() {
+  if (window.matchMedia(reducedMotion).matches) return false;
+  const value = read(motionKey);
+  if (value === "on" || value === "off") return value === "on";
+  return undefined;
+}
 function subscribeMotion(update: () => void) {
   const media = window.matchMedia(reducedMotion);
   const unsubscribe = subscribe(update);
@@ -66,14 +72,14 @@ function subscribeMotion(update: () => void) {
     media.removeEventListener("change", update);
   };
 }
-export function useSkyMotion() {
+export function useSkyMotion(theme: Theme) {
   const preference = useSyncExternalStore(
     subscribeMotion,
     savedMotion,
     () => false,
   );
   const [override, setOverride] = useState<boolean>();
-  const moving = override ?? preference;
+  const moving = override ?? preference ?? theme === starfall.id;
   function toggleMotion() {
     save(motionKey, moving ? "off" : "on");
     setOverride(!moving);
@@ -87,7 +93,7 @@ export function useBackground(requested?: string) {
   const local = useSyncExternalStore(subscribe, savedTheme, () => undefined);
   const [choice, setChoice] = useState<Theme>();
   const [preview, setPreview] = useState<Theme>();
-  const selected = choice ?? validTheme(requested) ?? local ?? "blue-hour";
+  const selected = choice ?? validTheme(requested) ?? local ?? starfall.id;
   function choose(theme: Theme) {
     setChoice(theme);
     save(themeKey, theme);
@@ -122,6 +128,28 @@ export function Themes({
     setOpen(false);
     trigger.current?.focus({ preventScroll: true });
   }
+  function tile({ id, label }: (typeof themes)[number]) {
+    return (
+      <button
+        type="button"
+        key={id}
+        aria-pressed={selected === id}
+        onPointerEnter={(e) => {
+          if (e.pointerType === "mouse") setPreview(id);
+        }}
+        onFocus={() => setPreview(id)}
+        onClick={() => {
+          choose(id);
+          close();
+        }}
+      >
+        <span style={art(id)} aria-hidden="true" />
+        {label}
+        {id === starfall.id && <small aria-hidden="true">Animated</small>}
+        {id === selected && <Check size={14} aria-hidden="true" />}
+      </button>
+    );
+  }
   return (
     <div
       className="theme-picker"
@@ -155,6 +183,7 @@ export function Themes({
           aria-label="Background themes"
           onPointerLeave={() => setPreview(undefined)}
         >
+          {tile(starfall)}
           {groups.map(({ title, scenes }) => (
             <div
               key={title}
@@ -165,25 +194,7 @@ export function Themes({
               <span className="theme-heading" aria-hidden="true">
                 {title}
               </span>
-              {scenes.map(({ id, label }) => (
-                <button
-                  type="button"
-                  key={id}
-                  aria-pressed={selected === id}
-                  onPointerEnter={(e) => {
-                    if (e.pointerType === "mouse") setPreview(id);
-                  }}
-                  onFocus={() => setPreview(id)}
-                  onClick={() => {
-                    choose(id);
-                    close();
-                  }}
-                >
-                  <span style={art(id)} aria-hidden="true" />
-                  {label}
-                  {id === selected && <Check size={14} aria-hidden="true" />}
-                </button>
-              ))}
+              {scenes.map(tile)}
             </div>
           ))}
         </div>
@@ -195,16 +206,28 @@ export function Themes({
 export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
   return (
     <div className="horizon" aria-hidden="true" data-theme={theme}>
-      <div className="horizon-sky" style={art(theme)}>
-        {moving && (
-          <>
-            <i />
-            <i />
-            <i />
-            <i />
-          </>
-        )}
-      </div>
+      {theme === starfall.id ? (
+        <div className="starfall" data-moving={moving}>
+          <div className="starfall-galaxy" />
+          <div className="starfall-trail" />
+          <div className="starfall-trail starfall-distant" />
+          <div className="starfall-giant" />
+          <div className="starfall-moon" />
+          <div className="starfall-dawn" />
+          <div className="starfall-dust" />
+        </div>
+      ) : (
+        <div className="horizon-sky" style={art(theme)}>
+          {moving && (
+            <>
+              <i />
+              <i />
+              <i />
+              <i />
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }

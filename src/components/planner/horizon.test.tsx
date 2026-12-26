@@ -2,7 +2,13 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
-import { Themes, useBackground } from "./horizon";
+import {
+  Horizon,
+  Themes,
+  useBackground,
+  useSkyMotion,
+  type Theme,
+} from "./horizon";
 
 function Picker({ theme }: { theme?: string }) {
   const bg = useBackground(theme);
@@ -52,7 +58,7 @@ it("previews on focus, reverts on Escape and saves only a confirmed selection", 
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
     );
   });
-  expect(current()).toBe("blue-hour");
+  expect(current()).toBe("starfall");
   expect(document.activeElement).toBe(button("Themes"));
   expect(localStorage.getItem("d2bp:theme")).toBeNull();
   act(() => button("Themes").click());
@@ -89,3 +95,65 @@ it.each([
     expect(location.search).toBe("?theme=" + id);
   },
 );
+function AnimatedScene({ theme }: { theme: Theme }) {
+  const motion = useSkyMotion(theme);
+  return (
+    <>
+      <Horizon theme={theme} moving={motion.moving} />
+      <button onClick={motion.toggleMotion}>
+        {motion.moving ? "Pause" : "Play"}
+      </button>
+    </>
+  );
+}
+
+function mockMotion(reduced: boolean) {
+  const media = Object.assign(new EventTarget(), { matches: reduced });
+  vi.stubGlobal("matchMedia", () => media);
+  return media;
+}
+
+it("starts Starfall on a clean visit and honors a saved landscape", () => {
+  act(() => root.render(<Picker />));
+  expect(current()).toBe("starfall");
+  localStorage.setItem("d2bp:theme", "blue-hour");
+  act(() => {
+    window.dispatchEvent(new Event("storage"));
+  });
+  expect(current()).toBe("blue-hour");
+  act(() => root.render(<Picker theme="starfall" />));
+  expect(current()).toBe("starfall");
+  expect(localStorage.getItem("d2bp:theme")).toBe("blue-hour");
+});
+
+it("autoplays only Starfall by default and keeps its layers mounted through a pause", () => {
+  mockMotion(false);
+  act(() => root.render(<AnimatedScene theme="blue-hour" />));
+  expect(document.querySelector(".horizon-sky i")).toBeNull();
+  act(() => root.render(<AnimatedScene theme="starfall" />));
+  const scene = document.querySelector(".starfall");
+  expect(scene?.getAttribute("data-moving")).toBe("true");
+  act(() => button("Pause").click());
+  expect(scene?.getAttribute("data-moving")).toBe("false");
+  expect(localStorage.getItem("d2bp:motion")).toBe("off");
+  act(() => root.render(null));
+  act(() => root.render(<AnimatedScene theme="starfall" />));
+  expect(document.querySelector(".starfall")?.getAttribute("data-moving")).toBe(
+    "false",
+  );
+  act(() => button("Play").click());
+  expect(localStorage.getItem("d2bp:motion")).toBe("on");
+});
+
+it("respects reduced motion even with a saved play preference", () => {
+  const media = mockMotion(true);
+  localStorage.setItem("d2bp:motion", "on");
+  act(() => root.render(<AnimatedScene theme="starfall" />));
+  const scene = document.querySelector(".starfall");
+  expect(scene?.getAttribute("data-moving")).toBe("false");
+  act(() => {
+    media.matches = false;
+    media.dispatchEvent(new Event("change"));
+  });
+  expect(scene?.getAttribute("data-moving")).toBe("true");
+});

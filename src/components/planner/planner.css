@@ -1554,6 +1554,21 @@ body:has(.planner) main {
 .theme-panel button svg {
   margin-left: auto;
 }
+.theme-panel > button {
+  flex-wrap: nowrap;
+  gap: 10px;
+}
+.theme-panel > button span {
+  flex: 0 0 35%;
+  aspect-ratio: 2;
+  image-rendering: auto;
+}
+.theme-panel > button small {
+  text-transform: uppercase;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--soft);
+}
 @media (max-width: 1140px) and (min-width: 901px) {
   .planner .meta {
     gap: 8px;
