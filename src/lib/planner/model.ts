@@ -1,4 +1,4 @@
-import { validRoll } from "./gear";
+import { armorHashes, validRoll } from "./gear";
 import type {
   CharacterSummary,
   NormalizedDestinyItem,
@@ -73,11 +73,38 @@ export function baseDraft(
   };
 }
 
+// A missing row isn't an observed zero. Keep that distinction until we know
+// whether the caller needs a verified adjustment or just the known points.
+function normalizedStat(item: Pick<Item, "stats">, index: number) {
+  const name = STATS[index];
+  const hash = armorHashes[index];
+  let row: Item["stats"][number] | null = null;
+  for (const stat of item.stats) {
+    if (stat.hash !== hash && stat.name !== name) continue;
+    if (
+      row !== null ||
+      stat.name !== name ||
+      (stat.hash !== hash && armorHashes.some((h) => h === stat.hash)) ||
+      // Bungie reports both character and item stats as signed int32.
+      !Number.isInteger(stat.value) ||
+      stat.value < -0x80000000 ||
+      stat.value > 0x7fffffff
+    )
+      return null;
+    row = stat;
+  }
+  return row;
+}
+
+// The summary ranker supports legacy stats identified by normalized name.
+// Inferring a residual or simulating plugs also needs the exact stat hash.
+function reportedStat(item: Pick<Item, "stats">, index: number) {
+  const row = normalizedStat(item, index);
+  return row?.hash === armorHashes[index] ? row.value : null;
+}
+
 function completeStats(item: Item) {
-  return STATS.every((name) => {
-    const rows = item.stats.filter((stat) => stat.name === name);
-    return rows.length === 1 && Number.isFinite(rows[0].value);
-  });
+  return STATS.every((_, index) => reportedStat(item, index) !== null);
 }
 
 export function eligible(item: Item, cls: number | null) {
@@ -90,7 +117,7 @@ export function eligible(item: Item, cls: number | null) {
     (item.state.canEquip || item.isEquipped) &&
     (item.kind === "weapon" ||
       (item.kind === "armor" &&
-        item.stats.some((s) => STATS.some((n) => n === s.name))))
+        STATS.some((_, index) => normalizedStat(item, index) !== null)))
   );
 }
 
@@ -129,24 +156,104 @@ export function swapIssue(
 }
 
 export function values(item: Pick<Item, "stats">) {
-  return STATS.map(
-    (name) => item.stats.find((s) => s.name === name)?.value ?? 0,
-  );
+  return STATS.map((_, index) => normalizedStat(item, index)?.value ?? 0);
 }
 export function plus(a: number[], b: number[]) {
   return a.map((n, i) => n + b[i]);
 }
-export function adjustment(character: CharacterSummary, equipped: Item[]) {
-  const subtotal = equipped
-    .filter((i) => i.kind === "armor")
-    .reduce(
-      (a, i) => plus(a, values(i)),
-      STATS.map(() => 0),
-    );
-  return STATS.map((s, i) => {
-    const total = character.stats.find((v) => v.name === s)?.value;
-    return total == null ? 0 : total - subtotal[i];
+
+// Both equipped and preview totals require one unambiguous copy per slot.
+// Don't choose arbitrarily between conflicting sightings during a refresh.
+function armorBySlot(items: Item[]) {
+  const armor = items.filter((item) => item.kind === "armor");
+  return SLOTS.map((slot) => {
+    const matches = armor.filter((item) => item.slotName === slot);
+    if (matches.length !== 1) return;
+    const [piece] = matches;
+    if (!piece.id || piece.id !== piece.itemInstanceId) return;
+    if (
+      armor.some(
+        (other) =>
+          other !== piece &&
+          (other.id === piece.id || other.itemInstanceId === piece.id),
+      )
+    )
+      return;
+    return piece;
   });
+}
+
+export function equippedArmorStats(
+  characterId: string,
+  cls: number | null,
+  items: Item[],
+) {
+  const equipped = armorBySlot(
+    items.filter((item) => item.isEquipped && item.characterId === characterId),
+  ).map((item) =>
+    item &&
+    item.location === "equipped" &&
+    item.id !== "0" &&
+    (item.classType === cls || item.classType === 3)
+      ? item
+      : undefined,
+  );
+  return STATS.map((name, index) => {
+    const unverifiedSlots: string[] = [];
+    let subtotal = 0;
+    for (const [slot, item] of equipped.entries()) {
+      const value = item ? reportedStat(item, index) : null;
+      if (value === null) unverifiedSlots.push(SLOTS[slot]);
+      else subtotal += value;
+    }
+    return {
+      name,
+      armor: unverifiedSlots.length ? null : subtotal,
+      unverifiedSlots,
+    };
+  });
+}
+
+// Character stats include the equipped pieces. Subtracting a partial set
+// would carry a missing piece's points into every replacement and search.
+export function armorBaseline(character: CharacterSummary, items: Item[]) {
+  const rows = equippedArmorStats(character.id, character.classType, items).map(
+    (row, index) => {
+      const reported = reportedStat(character, index);
+      const adjustment =
+        row.armor === null || reported === null ? null : reported - row.armor;
+      return { ...row, reported, adjustment };
+    },
+  );
+  return {
+    rows,
+    complete: rows.every((row) => row.adjustment !== null),
+    offset: rows.map((row) => row.adjustment ?? 0),
+  };
+}
+
+export function adjustment(character: CharacterSummary, equipped: Item[]) {
+  return armorBaseline(character, equipped).offset;
+}
+
+// Call before reducing the character sheet to a numeric worker offset. The
+// priority can be unknown even when every requested minimum is verifiable.
+export function armorGoalStatus(
+  { rows }: ReturnType<typeof armorBaseline>,
+  { targets, priority }: Pick<Draft, "targets" | "priority">,
+) {
+  const unverifiedTargets = rows
+    .filter((row, i) => targets[i] > 0 && row.adjustment === null)
+    .map((row) => row.name);
+  const unverifiedPriority =
+    rows[priority].adjustment === null ? rows[priority].name : null;
+  const canVerifyTargets = unverifiedTargets.length === 0;
+  return {
+    canVerifyTargets,
+    canOptimize: canVerifyTargets && unverifiedPriority === null,
+    unverifiedTargets,
+    unverifiedPriority,
+  };
 }
 
 export type Option = { stats: number[]; mods: Mod[]; free: number | null };
@@ -290,8 +397,8 @@ export function bonuses(items: Item[]) {
   });
 }
 export function totals(items: Item[], draft: Draft, offset: number[]) {
-  return items
-    .filter((i) => i.kind === "armor")
+  return armorBySlot(items)
+    .filter((i) => i !== undefined)
     .reduce(
       (t, i) =>
         plus(t, selectedOption(i, draft.mods[i.id])?.stats ?? values(i)),

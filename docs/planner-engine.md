@@ -26,6 +26,22 @@ Use the existing distinction between a definition, an owned instance and a previ
 - Gear set thresholds count different slots. Draft previews recompute perk activity independently of equipped state.
 - Loading a build rechecks the saved instance, definition, slot, eligibility and outstanding changes. An installed choice contributes through ItemStats. Only the exact saved copy can return automatically. Another roll of the same weapon requires an explicit selection.
 
+## Character adjustments during a sync
+
+The character sheet includes the currently equipped armor. For each stat the planner estimates the contribution from other sources by subtracting the five equipped pieces. An incomplete subtraction would carry missing armor points into every replacement. For example, the sample Hunter has 100 Weapons including 34 from Celestial Nighthawk. Equipping Wormhusk Crown with 26 Weapons should project 92. Inferring an adjustment without the original helmet would predict 126.
+
+Call `armorBaseline(character, items)` from `src/lib/planner/model.ts` with the latest inventory, before applying draft swaps, filters or exclusions. It selects only that Guardian's equipped armor. It returns `{ rows, complete, offset }` in the existing Weapons-first order.
+
+- Each row contains `name`, `reported` (character total), `armor` (equipped sum), `adjustment` (signed difference) and `unverifiedSlots`. Missing or ambiguous values are null. A reported zero is valid. An absent character stat can give a null adjustment even with all five pieces present.
+- The existing `adjustment(character, equipped)` returns the same numeric `offset`. Unknown adjustments contribute zero for an armor-only estimate. A missing penalty can make that estimate too high. Use the row's nullable adjustment to distinguish unknown from zero. Recompute after each refresh.
+- For a saved build, compute the baseline from the active Guardian's equipment and use `totals(result.gear, result.active, baseline.offset)` for the verified draft. Keep the completeness of the baseline separate from saved-item availability. A saved replacement can be present while the equipped piece is missing.
+- Before rendering a target verdict or dispatching a search, call `armorGoalStatus(baseline, draft)`. Require `canVerifyTargets` for a verdict and `canOptimize` for a search, in addition to the existing gear and set checks. A missing priority alone can block ranking while leaving other minimums verifiable. Use `unverifiedTargets` and `unverifiedPriority` to explain what needs a refresh.
+- The worker receives numeric offsets and armor. It can detect missing equipped stats, but a missing character stat and a genuine zero adjustment look the same by that point. Preserve the full armor pool including equipped pieces when sending a request. Standalone solver calls with explicit offsets remain available.
+
+The [character stats](https://bungie-net.github.io/multi/schema_Destiny-Entities-Characters-DestinyCharacterComponent.html) and [item stats](https://bungie-net.github.io/multi/schema_Destiny-Entities-Items-DestinyItemStatsComponent.html) come from separate components. The difference is an estimate and does not attribute specific points to a fragment or effect.
+
+Run `npm test -- src/lib/planner/{armor-baseline,solver-baseline}.test.ts` to check partial inventories, normalized profile data and optimizer messages.
+
 ## Restoring a build during a sync
 
 Call `reconcileBuild(entry, inventory)` from `src/lib/planner/library.ts` when opening or previewing a build. Pass the latest inventory payload, including its characters and coverage flags. On subsequent refreshes call `reconcileBuild(entry, inventory, currentPlan)` with the edited plan so a retry preserves user changes. Keep the source entry available even when preparing a copy.
