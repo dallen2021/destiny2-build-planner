@@ -244,6 +244,13 @@ export function solve(
       return;
     }
     const last = matches.length === limit ? matches[limit - 1] : null;
+    // Once the cutoff meets every target, a stat-ranked build must at least
+    // tie its capped priority stat. Check this before scanning other subsets.
+    const minPriority =
+      last && last.missing === 0 && ranking === "stat"
+        ? Math.min(200, last.stats[priority])
+        : -Infinity;
+    if (stats[priority] + left.maxPoints[1 << priority] < minPriority) return;
     const leaf = !left.choices.length;
     let missing = 0;
     let overflow = 0;
@@ -254,10 +261,10 @@ export function solve(
       const high = stats[j] + left.maxPoints[1 << j];
       bestStats[j] = high;
       missing += Math.max(0, targets[j] - high);
+      if (last && missing > last.missing) return;
       overflow += Math.max(0, low - 200);
       if (targets[j] > low) mask |= 1 << j;
     }
-    if (last && missing > last.missing) return;
     // Different goals can compete for the same stat socket. Every subset of
     // outstanding goals gives a lower bound on how many points must be missed.
     // Use the largest bound, since adding overlapping deficits double-counts them.
@@ -274,6 +281,7 @@ export function solve(
             bestStats[priority],
             targets[priority] + last.missing - deficit,
           );
+          if (bestStats[priority] < minPriority) return;
         }
       }
     }
