@@ -90,6 +90,14 @@ export function lookupBundle(db: DatabaseSync, hashes: number[]) {
     buckets: rows("InventoryBucket"),
     damageTypes: rows("DamageType"),
   };
+  const groups = [
+    ...new Set(
+      Object.values(definitions.inventoryItems).flatMap((i) =>
+        i.stats?.statGroupHash ? [i.stats.statGroupHash] : [],
+      ),
+    ),
+  ];
+  if (groups.length) definitions.statGroups = rows("StatGroup", groups);
   const perks = Object.values(definitions.equipableItemSets ?? {}).flatMap(
     (set) =>
       set.setPerks?.flatMap((perk) =>

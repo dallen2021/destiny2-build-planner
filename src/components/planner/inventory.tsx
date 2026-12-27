@@ -1,41 +1,36 @@
-import { useState } from "react";
+import { useState, useMemo, type KeyboardEvent } from "react";
 import {
-  Archive,
-  Check,
-  ChevronsRight,
-  LockKeyhole,
-  Pin,
-  PinOff,
+  ArrowLeftRight,
+  LayoutGrid,
+  List,
   Search,
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { ITEM_TAGS, type ItemTag, type ItemTagMap } from "@/lib/destiny/tags";
-import { evaluateVaultItems } from "@/lib/destiny/vault-clean";
+import { ITEM_TAGS, type ItemTagMap } from "@/lib/destiny/tags";
+import { reviewVault } from "@/lib/destiny/vault-clean";
 import {
   SLOTS,
   WEAPONS,
-  STATS,
-  modLabel,
-  selectedOption,
   setName,
-  values,
   type Draft,
   type Item,
 } from "@/lib/planner/model";
-import { Icon, Select, StatIcon } from "./parts";
+import { itemStates, selectedRoll } from "@/lib/planner/gear";
+import { GameImage, Icon, Select } from "./parts";
 
-export const slots = [...SLOTS, ...WEAPONS];
-const labels = [
-  "Helmet",
-  "Gauntlets",
-  "Chest",
-  "Legs",
-  "Class item",
-  "Kinetic",
-  "Energy",
-  "Power",
-];
+export const slots = [...WEAPONS, ...SLOTS];
+export const defaults = {
+  query: "",
+  filters: [] as string[],
+  sort: "default",
+  group: "slot",
+  active: false,
+  list: false,
+  limit: 80,
+  pair: [] as string[],
+};
+export type Browse = typeof defaults;
 export function Inventory({
   items,
   selected,
@@ -46,65 +41,91 @@ export function Inventory({
   tags,
   draft,
   used,
-  vault = false,
-  fullscreen = false,
+  protectedBy,
+  incomplete,
+  vault,
+  fullscreen,
+  browse,
+  update,
+  identify,
+  find,
 }: {
   items: Item[];
   selected: Item[];
   slot: string;
-  choose: (s: string) => void;
-  inspect: (item: Item) => void;
+  choose: (slot: string) => void;
+  inspect: (item: Item, other?: string) => void;
   peek: (item?: Item) => void;
   tags: ItemTagMap;
   draft: Draft;
   used: Set<string>;
-  vault?: boolean;
-  fullscreen?: boolean;
+  protectedBy: Map<string, string[]>;
+  incomplete: boolean;
+  vault: boolean;
+  fullscreen: boolean;
+  browse: Browse;
+  update: (patch: Partial<Browse>) => void;
+  identify: (i: Item) => string;
+  find: (query: string) => void;
 }) {
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState("");
-  const [sort, setSort] = useState("default");
-  const [expanded, expand] = useState(false);
-  const equipped = new Set(selected.map((i) => i.id));
-  const recs = new Map(
-    (vault ? evaluateVaultItems(items, tags) : []).map((r) => [r.itemId, r]),
+  const { query, filters, sort, active, group, pair } = browse;
+  const list = vault || browse.list;
+  const [pairing, start] = useState(false);
+  const [tip, showTip] = useState("");
+  const reports = useMemo(
+    () =>
+      vault
+        ? reviewVault(items, tags, protectedBy, incomplete)
+        : new Map<string, { group: string; reasons: string[] }>(),
+    [items, tags, protectedBy, vault, incomplete],
   );
-  const status = (item: Item) =>
-    used.has(item.id) || equipped.has(item.id)
-      ? "save"
-      : recs.get(item.id)?.action;
-  const filtered = items.filter(
-    (i) =>
-      (!slot || i.slotName === slot) &&
-      (!vault || i.location === "vault") &&
-      (!filter ||
-        (filter === "Used"
-          ? used.has(i.id)
-          : filter === "Pinned"
-            ? draft.pins.includes(i.id)
-            : filter === "Excluded"
-              ? draft.excluded.includes(i.id)
-              : [
-                  i.rarity,
-                  i.location,
-                  status(i),
-                  ...(tags[i.id] ?? []),
-                ].includes(filter))) &&
-      [
-        i.name,
-        i.slotName,
-        setName(i),
-        i.damageType.name,
-        ...(tags[i.id] ?? []),
-        ...i.sockets.flatMap((s) => [
-          s.name,
-          ...s.reusablePlugs.map((p) => p.name),
-        ]),
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.toLowerCase().trim()),
-  );
+  const copies = useMemo(() => {
+    const counts = new Map<number, Item[]>();
+    for (const i of items)
+      counts.set(i.itemHash, [...(counts.get(i.itemHash) ?? []), i]);
+    return counts;
+  }, [items]);
+  const ids = new Set(selected.map((i) => i.id));
+  const filtered = items.filter((i) => {
+    if (slot && i.slotName !== slot) return false;
+    const facets = [
+      i.rarity,
+      i.location,
+      reports.get(i.id)?.group,
+      ...(tags[i.id] ?? []),
+      used.has(i.id) && "Used",
+      draft.pins.includes(i.id) && "Pinned",
+      draft.excluded.includes(i.id) && "Excluded",
+      i.state.masterworked && "Masterwork",
+      i.state.locked && "Locked",
+      ids.has(i.id) && "Draft",
+      (copies.get(i.itemHash)?.length ?? 0) > 1 && "Duplicates",
+      i.damageType.name,
+    ];
+    if (!filters.every((f) => facets.includes(f))) return false;
+    if (!query.trim()) return true;
+    const text = [
+      i.name,
+      i.slotName,
+      i.family,
+      i.className,
+      i.itemHash,
+      setName(i),
+      identify(i),
+      ...facets,
+      ...i.sockets.flatMap((s) => [
+        s.name,
+        ...(!active ? s.reusablePlugs.map((p) => p.name) : []),
+      ]),
+    ]
+      .join(" ")
+      .toLowerCase();
+    return query
+      .toLowerCase()
+      .trim()
+      .split(/\s+/)
+      .every((q) => text.includes(q));
+  });
   filtered.sort((a, b) =>
     sort === "name"
       ? a.name.localeCompare(b.name)
@@ -112,379 +133,413 @@ export function Inventory({
         ? b.statTotal - a.statTotal
         : sort === "tier"
           ? (b.gearTier ?? 0) - (a.gearTier ?? 0)
-          : Number(equipped.has(b.id)) - Number(equipped.has(a.id)) ||
-            Number(b.rarity === "Exotic") - Number(a.rarity === "Exotic") ||
-            (b.gearTier ?? 0) - (a.gearTier ?? 0),
+          : sort === "power"
+            ? (b.power ?? 0) - (a.power ?? 0)
+            : Number(ids.has(b.id)) - Number(ids.has(a.id)) ||
+              Number(b.rarity === "Exotic") - Number(a.rarity === "Exotic") ||
+              (b.gearTier ?? 0) - (a.gearTier ?? 0),
   );
-  const shown = expanded ? filtered : filtered.slice(0, fullscreen ? 60 : 10);
+  const limit = fullscreen ? browse.limit : browse.limit - 68;
+  const shown = filtered.slice(0, limit);
+  const section = (i: Item) =>
+    !fullscreen
+      ? ""
+      : vault
+        ? (reports.get(i.id)?.group ?? "Verify")
+        : group === "owner"
+          ? identify(i).split(" · ")[0]
+          : group === "slot"
+            ? i.slotName
+            : "All gear";
+  const headings = Array.from(new Set(shown.map(section))).sort((a, b) => {
+    const order = vault ? ["Review", "Verify", "Keep", "Protected"] : slots;
+    return order.indexOf(a) - order.indexOf(b);
+  });
+  const chosen = pair
+    .map((id) => items.find((i) => i.id === id))
+    .filter((i): i is Item => !!i);
+  function filter(v: string) {
+    if (v)
+      update({
+        filters: filters.includes(v)
+          ? filters.filter((f) => f !== v)
+          : [...filters, v],
+      });
+  }
+  function clear() {
+    update({ query: "", filters: [], active: false });
+    choose("");
+  }
+  function move(e: KeyboardEvent<HTMLElement>) {
+    if (e.key === "Escape") {
+      peek();
+      showTip("");
+      return;
+    }
+    if (!e.key.startsWith("Arrow")) return;
+    const tiles = Array.from(
+      e.currentTarget.querySelectorAll<HTMLButtonElement>(".open-gear"),
+    );
+    const index = tiles.indexOf(e.target as HTMLButtonElement);
+    if (index < 0) return;
+    const cols = tiles.findIndex((el) => el.offsetTop !== tiles[0].offsetTop);
+    const shift =
+      e.key === "ArrowDown" || e.key === "ArrowUp" ? Math.max(1, cols) : 1;
+    e.preventDefault();
+    tiles[
+      index + (e.key === "ArrowLeft" || e.key === "ArrowUp" ? -shift : shift)
+    ]?.focus();
+  }
+  const picking = pairing || chosen.length > 0;
+  function tile(i: Item) {
+    const report = reports.get(i.id);
+    const dupes = copies.get(i.itemHash) ?? [];
+    const pos = pair.indexOf(i.id);
+    const app = [
+      ids.has(i.id) && "In draft",
+      draft.pins.includes(i.id) && "Pinned",
+      draft.excluded.includes(i.id) && "Excluded",
+      used.has(i.id) && "Saved",
+      ...(tags[i.id] ?? []),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const label = [i.name, identify(i), itemStates(i), app, report?.group]
+      .filter(Boolean)
+      .join(" · ");
+    const roll = selectedRoll(i).slice(-3);
+    const blocked =
+      pos < 0 &&
+      chosen.length > 0 &&
+      (chosen.length >= 2 || chosen[0].slotName !== i.slotName);
+    return (
+      <article
+        key={i.id}
+        className={
+          "gear-cell" +
+          (ids.has(i.id) ? " drafted" : "") +
+          (pos >= 0 ? " paired-gear" : "")
+        }
+      >
+        <button
+          className="open-gear"
+          aria-label={label}
+          onClick={() => {
+            showTip("");
+            inspect(i);
+          }}
+          onPointerEnter={(e) => {
+            if (e.pointerType === "mouse") {
+              peek(i);
+              showTip(i.id);
+            }
+          }}
+          onPointerLeave={() => {
+            peek();
+            showTip("");
+          }}
+          onFocus={() => {
+            peek(i);
+            showTip(i.id);
+          }}
+          onBlur={() => {
+            peek();
+            showTip("");
+          }}
+        >
+          <Icon item={i} />
+          <span className="cell-info">
+            <strong>{i.name}</strong>
+            <small>
+              {identify(i)}
+              {i.kind === "armor" ? " · " + i.statTotal + " total" : ""}
+            </small>
+            {list && (
+              <small>
+                {itemStates(i)}
+                {app ? " · " + app : ""}
+              </small>
+            )}
+          </span>
+          {list && (
+            <span className="cell-sockets">
+              {roll.map((p) => (
+                <GameImage key={p.index} path={p.icon} alt={p.name} />
+              ))}
+            </span>
+          )}
+          {report && (
+            <span className="reasons">{report.reasons.join(" · ")}</span>
+          )}
+        </button>
+        {tip === i.id && !list && (
+          <span className="tile-tip" role="tooltip">
+            <strong>{i.name}</strong>
+            {identify(i)} · {itemStates(i)}
+            {app ? " · " + app : ""}
+            <span>{roll.map((p) => p.name).join(" · ") || setName(i)}</span>
+          </span>
+        )}
+        {picking && (
+          <button
+            className="pick-copy"
+            disabled={blocked}
+            aria-pressed={pos >= 0}
+            aria-label={"Compare " + i.name + " · " + identify(i)}
+            onClick={() =>
+              update({
+                pair:
+                  pos >= 0 ? pair.filter((id) => id !== i.id) : [...pair, i.id],
+              })
+            }
+          >
+            {pos < 0 ? "+" : pos ? "B" : "A"}
+          </button>
+        )}
+        {vault && !picking && dupes.length > 1 && (
+          <button
+            className="outline"
+            onClick={() => inspect(i, dupes.find((d) => d !== i)?.id)}
+          >
+            Compare copies
+          </button>
+        )}
+      </article>
+    );
+  }
   return (
     <section
-      className="inventory"
+      className={
+        "inventory arsenal" +
+        (fullscreen ? " full" : " tray") +
+        (list ? " as-list" : "") +
+        (picking ? " picking" : "")
+      }
       aria-label={vault ? "Vault Clean" : "Available gear"}
     >
-      <div className="inv-heading">
-        <h2>
-          {vault ? "Vault Clean" : fullscreen ? "Inventory" : "Gear inventory"}{" "}
-          <span>{filtered.length}</span>
-        </h2>
-        <div className="filters">
+      {vault && (
+        <div className="vault-summary" role="status">
+          <p>Advisory only · Nothing will be dismantled or moved.</p>
+          {incomplete && (
+            <p>
+              Some protections are unavailable. Review suggestions are paused.
+            </p>
+          )}
+          {["Review", "Verify", "Keep", "Protected"].map((g) => (
+            <button
+              key={g}
+              onClick={() => filter(g)}
+              aria-pressed={filters.includes(g)}
+            >
+              {g}{" "}
+              <strong>
+                {
+                  Array.from(reports.values()).filter((r) => r.group === g)
+                    .length
+                }
+              </strong>
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="browser-tools">
+        <div className="search-row">
+          <h2>
+            {fullscreen ? "Gear" : slot || "All gear"}{" "}
+            <span aria-live="polite">{filtered.length}</span>
+          </h2>
           <label className="finder">
-            <Search size={16} />
+            <Search size={17} />
             <input
+              aria-label="Search gear and perks"
+              placeholder="Search gear, perks, sets…"
               type="search"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search gear, perks…"
-              aria-label="Search gear and perks"
+              onChange={(e) => update({ query: e.target.value })}
             />
           </label>
           <Select
             label="Filter gear"
-            value={filter}
-            onChange={setFilter}
+            value=""
+            onChange={filter}
             icon={<SlidersHorizontal size={15} />}
           >
             <option value="">Filter</option>
-            {vault ? (
-              <>
-                <option value="save">Protected / keep</option>
-                <option value="review">Review</option>
-                <option value="delete-candidate">Check manually</option>
-              </>
-            ) : (
-              <>
-                <option value="vault">Vault</option>
-                <option value="equipped">Equipped</option>
-                <option value="carried">Carried</option>
-                <option value="Pinned">Pinned</option>
-                <option value="Excluded">Excluded</option>
-              </>
-            )}
-            <option value="Exotic">Exotic</option>
-            <option value="Legendary">Legendary</option>
-            <option value="Used">Used in a build</option>
-            {ITEM_TAGS.map((tag) => (
-              <option key={tag} value={tag}>
-                Tag · {tag}
+            {[
+              ...(vault ? ["Review", "Verify", "Keep", "Protected"] : []),
+              "vault",
+              "equipped",
+              "carried",
+              "Draft",
+              "Duplicates",
+              "Masterwork",
+              "Locked",
+              "Pinned",
+              "Excluded",
+              "Exotic",
+              "Legendary",
+              "Used",
+              "Arc",
+              "Solar",
+              "Void",
+              "Stasis",
+              "Strand",
+              "Kinetic",
+              ...ITEM_TAGS,
+            ].map((f) => (
+              <option key={f} value={f}>
+                {ITEM_TAGS.some((t) => t === f) ? "Tag · " : ""}
+                {f === "Used"
+                  ? "Used in a build"
+                  : f[0].toUpperCase() + f.slice(1)}
               </option>
             ))}
           </Select>
-          <Select label="Sort gear" value={sort} onChange={setSort}>
-            <option value="default">Recommended</option>
-            <option value="name">Name</option>
-            <option value="total">Stat total</option>
-            <option value="tier">Tier</option>
+          <Select
+            label="Sort gear"
+            value={sort}
+            onChange={(sort) => update({ sort })}
+          >
+            {["Recommended", "Name", "Stat total", "Tier", "Power"].map(
+              (s, i) => (
+                <option
+                  key={s}
+                  value={["default", "name", "total", "tier", "power"][i]}
+                >
+                  {s}
+                </option>
+              ),
+            )}
           </Select>
-        </div>
-      </div>
-      {vault && (
-        <p className="muted">
-          Advisory only. Equipped, locked and saved items stay protected, as do
-          Peak, Keep and Build tags. Review suggestions in-game.
-        </p>
-      )}
-      <div className="slot-tabs">
-        {["", ...slots].map((s, i) => (
+          {fullscreen && !vault && (
+            <Select
+              label="Group gear"
+              value={group}
+              onChange={(group) => update({ group })}
+            >
+              <option value="slot">By slot</option>
+              <option value="owner">By owner</option>
+              <option value="all">Ungrouped</option>
+            </Select>
+          )}
+          {!vault && (
+            <button
+              className="square subtle"
+              onClick={() => update({ list: !list })}
+              aria-label={list ? "Grid view" : "List view"}
+            >
+              {list ? <LayoutGrid size={18} /> : <List size={18} />}
+            </button>
+          )}
           <button
-            aria-pressed={slot === s}
-            key={s}
+            className="outline"
+            aria-pressed={picking}
             onClick={() => {
-              choose(s);
-              expand(false);
+              start(!picking);
+              update({ pair: [] });
             }}
           >
-            {i ? labels[i - 1] : "All gear"}
+            <ArrowLeftRight size={16} />
+            {picking ? "Cancel" : "Compare gear"}
           </button>
-        ))}
-      </div>
-      <div className="inventory-grid">
-        {shown.map((item) => {
-          const active = equipped.has(item.id);
-          const rec = recs.get(item.id);
-          return (
-            <button
-              className={"candidate" + (active ? " current" : "")}
-              key={item.id}
-              onClick={() => inspect(item)}
-              onMouseEnter={() => peek(item)}
-              onMouseLeave={() => peek()}
-              onFocus={() => peek(item)}
-              onBlur={() => peek()}
-              title={item.name + " · " + item.location}
-            >
-              <Icon item={item} />
-              <span className="candidate-body">
-                <b className={item.rarity === "Exotic" ? "gold" : ""}>
-                  {item.name}
-                </b>
-                <small>
-                  {item.rarity} ·{" "}
-                  {item.kind === "armor"
-                    ? item.statTotal + " stats"
-                    : (item.damageType.name ?? item.slotName)}
-                </small>
-                <small className={active ? "positive" : ""}>
-                  {active ? (
-                    <>
-                      <Check size={12} /> In build
-                    </>
-                  ) : (
-                    <>
-                      <Archive size={12} />
-                      {item.location}
-                    </>
-                  )}
-                  {item.state.locked && <LockKeyhole size={11} />}
-                  {draft.pins.includes(item.id) && <Pin size={12} />}
-                  {draft.excluded.includes(item.id) && " · Excluded"}
-                  {(tags[item.id] ?? []).length > 0 &&
-                    " · " + tags[item.id].join(", ")}
-                </small>
-              </span>
-              {vault && (
-                <span className="advice">
-                  {used.has(item.id) || active
-                    ? "Protected by build"
-                    : rec?.reasons[0]}
-                </span>
-              )}
+        </div>
+        <div className="slot-list">
+          <button aria-pressed={!slot} onClick={() => choose("")}>
+            All
+          </button>
+          {slots.map((s) => {
+            const example =
+              selected.find((i) => i.slotName === s) ??
+              items.find((i) => i.slotName === s);
+            return (
+              <button
+                key={s}
+                aria-pressed={slot === s}
+                onClick={() => choose(slot === s ? "" : s)}
+              >
+                <GameImage path={example?.icon} />
+                {s.replace(" Weapons", "")}
+              </button>
+            );
+          })}
+        </div>
+        {(query || filters.length > 0 || active) && (
+          <div className="chips">
+            <label>
+              <input
+                type="checkbox"
+                checked={active}
+                onChange={() => update({ active: !active })}
+              />{" "}
+              Installed perks only
+            </label>
+            {filters.map((f) => (
+              <button key={f} onClick={() => filter(f)}>
+                {f}
+                <X size={14} />
+              </button>
+            ))}
+            <button className="text-link" onClick={clear}>
+              Clear filters
             </button>
-          );
-        })}
+          </div>
+        )}
       </div>
+      {picking && (
+        <div className="pair-rail">
+          {chosen.length
+            ? chosen.map((i, k) => (
+                <button
+                  key={i.id}
+                  onClick={() =>
+                    update({ pair: pair.filter((id) => id !== i.id) })
+                  }
+                >
+                  {k ? "B" : "A"} · {i.name} · {identify(i)} <X size={14} />
+                </button>
+              ))
+            : "Choose two items in the same slot using +."}
+          {chosen.length === 2 && (
+            <button
+              className="primary"
+              onClick={() => inspect(chosen[0], chosen[1].id)}
+            >
+              Compare A/B
+            </button>
+          )}
+        </div>
+      )}
       {!shown.length && (
         <div className="blank">
-          No matching gear.{" "}
-          <button
-            className="text-link"
-            onClick={() => {
-              setFilter("");
-              setQuery("");
-              choose("");
-            }}
-          >
+          No gear matches your search.{" "}
+          <button className="text-link" onClick={clear}>
             Clear filters
+          </button>
+          <button className="outline" onClick={() => find(query)}>
+            Search Armory
           </button>
         </div>
       )}
-      {filtered.length > shown.length && (
-        <button className="outline show-more" onClick={() => expand(true)}>
-          Show all {filtered.length} items
+      {headings.map((h) => (
+        <section key={h} className="slot-section">
+          {h && (
+            <h3>
+              {h} <small>{shown.filter((i) => section(i) === h).length}</small>
+            </h3>
+          )}
+          <div className="gear-matrix" onKeyDown={move}>
+            {shown.filter((i) => section(i) === h).map(tile)}
+          </div>
+        </section>
+      ))}
+      {shown.length < filtered.length && (
+        <button
+          className="outline more-gear"
+          onClick={() => update({ limit: browse.limit + 60 })}
+        >
+          Show more · {shown.length} / {filtered.length}
         </button>
       )}
     </section>
-  );
-}
-
-export function Inspector({
-  item,
-  current,
-  issue,
-  tags,
-  toggle,
-  draft,
-  swap,
-  pin,
-  exclude,
-  tryPiece,
-  used,
-  all,
-}: {
-  item: Item;
-  current?: Item;
-  issue: string | null;
-  tags: ItemTag[];
-  toggle: (tag: ItemTag) => void;
-  draft: Draft;
-  swap: () => void;
-  pin: () => void;
-  exclude: () => void;
-  tryPiece: () => void;
-  used: string[];
-  all: Item[];
-}) {
-  const isArmor = item.kind === "armor";
-  const selected = current?.id === item.id;
-  const [compareId, compare] = useState(selected ? "" : (current?.id ?? ""));
-  const other = all.find((i) => i.id === compareId);
-  const pinned = draft.pins.includes(item.id);
-  const banned = draft.excluded.includes(item.id);
-  const set = item.inspector?.setBonus;
-  const option = selectedOption(item, draft.mods[item.id]);
-  const currentStats = other
-    ? (selectedOption(other, draft.mods[other.id])?.stats ?? values(other))
-    : [];
-  const sameSlot = all.filter(
-    (i) => i.slotName === item.slotName && i.id !== item.id,
-  );
-  const stats = isArmor
-    ? STATS.map((name, i) => ({
-        name,
-        value: option?.stats[i] ?? values(item)[i],
-      }))
-    : item.stats;
-  return (
-    <>
-      <div className="item-title">
-        <Icon item={item} />
-        <div>
-          <h3>{item.name}</h3>
-          <small>
-            {item.rarity} · {item.slotName} · {item.location}
-            {item.gearTier ? " · Tier " + item.gearTier : ""}
-          </small>
-          {used.length > 0 && <small>Saved in {used.join(", ")}</small>}
-        </div>
-      </div>
-      <div className="buttons left">
-        {!selected && (
-          <button className="primary" disabled={!!issue} onClick={swap}>
-            Use in draft
-          </button>
-        )}
-        {isArmor && (
-          <>
-            <button className="outline" onClick={tryPiece}>
-              <ChevronsRight size={15} />
-              Try this piece
-            </button>
-            <button
-              className="outline"
-              disabled={!pinned && !!issue}
-              onClick={pin}
-            >
-              {pinned ? <PinOff size={14} /> : <Pin size={14} />}
-              {pinned ? "Unpin" : "Pin"}
-            </button>
-            <button className="subtle" onClick={exclude}>
-              {banned ? "Include" : "Exclude"}
-            </button>
-          </>
-        )}
-        {selected && !isArmor && <span className="positive">In draft</span>}
-      </div>
-      {issue && !selected && <p className="gold">{issue}</p>}
-      {isArmor && (
-        <p className="muted">
-          Try this piece searches for the strongest sets with and without this
-          copy. Pins and exclusions still apply.
-        </p>
-      )}
-      {sameSlot.length > 0 && (
-        <div className="pref-row">
-          <span>Compare to</span>
-          <Select label="Comparison gear" value={compareId} onChange={compare}>
-            <option value="">None</option>
-            {sameSlot.map((i) => (
-              <option key={i.id} value={i.id}>
-                {i.name} · {i.location} · {i.id.slice(-4)}
-              </option>
-            ))}
-          </Select>
-        </div>
-      )}
-      <div className="inspect-stats">
-        {stats.map((s, i) => {
-          const prev = isArmor
-            ? currentStats[i]
-            : other?.stats.find((v) => v.name === s.name)?.value;
-          return (
-            <div key={s.name + i}>
-              {isArmor && <StatIcon index={i} />}
-              {s.name}
-              <strong>{s.value}</strong>
-              {prev != null && (
-                <span
-                  className={
-                    s.value > prev
-                      ? "positive"
-                      : s.value === prev
-                        ? "muted"
-                        : "negative"
-                  }
-                >
-                  {s.value > prev ? "+" : ""}
-                  {s.value - prev}
-                </span>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      {item.inspector?.shader && <p>Shader · {item.inspector.shader.name}</p>}
-      {item.inspector?.ornament && (
-        <p>Ornament · {item.inspector.ornament.name}</p>
-      )}
-      {item.inspector?.archetype && (
-        <p>
-          {item.inspector.archetype.name} ·{" "}
-          {item.inspector.archetype.primaryStat} /{" "}
-          {item.inspector.archetype.secondaryStat}
-        </p>
-      )}
-      {option?.free != null && (
-        <p>
-          {option.free} / {item.inspector?.energy?.capacity} energy free
-        </p>
-      )}
-      {set && (
-        <details>
-          <summary>{set.name} set bonuses</summary>
-          {set.perks.map((p) => (
-            <p key={p.requiredCount}>
-              {p.requiredCount} pieces · {p.name} — {p.description}
-            </p>
-          ))}
-        </details>
-      )}
-      {[item, ...(other ? [other] : [])].map((it) => (
-        <details key={it.id} open={!isArmor}>
-          <summary>
-            {it.name} ·{" "}
-            {isArmor ? "Mods and appearance" : "Perks and alternatives"}
-          </summary>
-          {it.sockets
-            .filter((s) => s.isVisible)
-            .map((s) => {
-              const change = draft.mods[it.id]?.find(
-                (m) => m.index === s.index,
-              );
-              const choices = s.reusablePlugs
-                .filter(
-                  (p) =>
-                    p.plugHash !== s.plugHash &&
-                    p.isEnabled &&
-                    (isArmor ? p.canInsert : true),
-                )
-                .map((p) => p.name);
-              return (
-                <div
-                  key={s.index}
-                  className="plug-line"
-                  title={s.description ?? ""}
-                >
-                  <strong>{change ? modLabel(it, change) : s.name}</strong>
-                  {choices.length > 0 && (
-                    <small>Alternatives · {choices.join(", ")}</small>
-                  )}
-                </div>
-              );
-            })}
-        </details>
-      ))}
-      <h4>Personal tags</h4>
-      <div className="tags">
-        {ITEM_TAGS.map((t) => (
-          <button
-            key={t}
-            aria-pressed={tags.includes(t)}
-            onClick={() => toggle(t)}
-          >
-            {t}
-            {tags.includes(t) && <X size={12} />}
-          </button>
-        ))}
-      </div>
-    </>
   );
 }

@@ -9,6 +9,7 @@ import {
   Trash2,
   TriangleAlert,
 } from "lucide-react";
+import type { SavedBuildsProps } from "./saved-builds-props";
 import type { CharacterSummary } from "@/lib/destiny/inventory";
 import {
   SLOTS,
@@ -19,21 +20,6 @@ import {
 import { ClassIcon, Icon } from "./parts";
 import styles from "./saved-builds.module.css";
 
-// Matches SavedBuildsProps in saved-builds-props.ts. Import that type instead
-// once the file is on this branch.
-type SavedBuildsProps = {
-  entries: LibraryEntry[];
-  items: Item[];
-  characters: CharacterSummary[];
-  activeId: string;
-  sample: boolean;
-  readOnly: boolean;
-  onOpen: (entry: LibraryEntry) => void;
-  onDelete: (entry: LibraryEntry) => void;
-  onExport: (entry: LibraryEntry) => void;
-  onPlanner: () => void;
-};
-
 type Gear = { slot: string; name: string; item?: Item; missing: boolean };
 
 // Preview only. Opening a build still runs the full restore and validation.
@@ -43,7 +29,7 @@ function gearFor(entry: LibraryEntry, items: Map<string, Item>): Gear[] {
     if (!id) return { slot, name: "Empty", missing: false };
     const found = items.get(id);
     const item =
-      found?.itemHash === entry.hashes[id] && found.slotName === slot
+      found && found.itemHash === entry.hashes[id] && found.slotName === slot
         ? found
         : undefined;
     return {

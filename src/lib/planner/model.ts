@@ -1,3 +1,4 @@
+import { validRoll } from "./gear";
 import type {
   CharacterSummary,
   NormalizedDestinyItem,
@@ -201,6 +202,10 @@ export function options(item: Item, allowMods: boolean): Option[] {
   return variants;
 }
 export function selectedOption(item: Item, mods: Mod[] = []) {
+  if (item.kind === "weapon")
+    return validRoll(item, mods)
+      ? { stats: values(item), free: null, mods }
+      : undefined;
   const choices = options(item, mods.length > 0);
   return choices.find(
     (v) =>

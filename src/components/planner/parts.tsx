@@ -1,47 +1,119 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import Image from "next/image";
+/* eslint-disable @next/next/no-img-element -- Bungie PNG layers are already sized and served from their CDN. */
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
-  Box,
   Check,
   ChevronDown,
-  Crosshair,
-  Flame,
-  Grip,
-  HeartPulse,
-  Orbit,
+  LockKeyhole,
   Pin,
-  Shield,
-  Sparkle,
-  Swords,
   X,
-  Zap,
+  ArrowLeftRight,
 } from "lucide-react";
 import { STATS, type Item } from "@/lib/planner/model";
+import {
+  asset,
+  armorHashes,
+  game,
+  itemStates,
+  order,
+} from "@/lib/planner/gear";
 
+export function GameImage({
+  path,
+  alt = "",
+  className = "",
+  fallback = null,
+}: {
+  path?: string | null;
+  alt?: string;
+  className?: string;
+  fallback?: ReactNode;
+}) {
+  const [failed, setFailed] = useState("");
+  const src = asset(path);
+  return src && failed !== src ? (
+    <img
+      alt={alt}
+      draggable={false}
+      className={className}
+      src={src}
+      onError={() => setFailed(src)}
+    />
+  ) : (
+    <>{fallback}</>
+  );
+}
 export function Icon({ item }: { item: Item }) {
-  const [failed, setFailed] = useState(false);
+  const layers = item.iconLayers;
   return (
     <span
       className={
-        "item-icon " + (item.rarity === "Exotic" ? "exotic" : "legendary")
+        "item-icon " +
+        item.rarity?.toLowerCase() +
+        (item.state.masterworked ? " mw" : "")
       }
+      title={itemStates(item)}
     >
-      {item.icon && !failed ? (
-        <Image
-          unoptimized
-          width={64}
-          height={64}
-          alt=""
-          src={"https://www.bungie.net" + item.icon}
-          onError={() => setFailed(true)}
-        />
-      ) : item.kind === "armor" ? (
-        <Shield />
-      ) : (
-        <Crosshair />
+      <GameImage
+        path={item.icon}
+        className="item-face"
+        fallback={<small>{item.name}</small>}
+      />
+      <GameImage path={layers?.overlay} className="overlay-icon" />
+      <GameImage
+        path={
+          layers?.ornamentWatermark ??
+          layers?.watermark ??
+          layers?.featuredWatermark
+        }
+        className="watermark"
+      />
+      {item.state.masterworked && (
+        <span className="mw-flag" aria-label="Masterwork">
+          MW
+        </span>
+      )}
+      {item.state.locked && (
+        <span className="lock-flag" aria-label="Locked">
+          <LockKeyhole size={12} />
+        </span>
+      )}
+      {item.isEquipped && (
+        <span className="equipped-flag" aria-label="Equipped">
+          <Check size={12} strokeWidth={3} />
+        </span>
       )}
     </span>
   );
+}
+export function StatIcon({
+  index,
+  hash,
+  icon,
+}: {
+  index?: number;
+  hash?: number;
+  icon?: string | null;
+}) {
+  const stat = game.stats[hash ?? armorHashes[index ?? -1]];
+  return (
+    <span className="stat-glyph" title={stat?.description}>
+      <GameImage path={asset(icon) ? icon : stat?.icon} />
+    </span>
+  );
+}
+export function useDialog() {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    const origin = document.activeElement;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (origin instanceof HTMLElement && origin.isConnected)
+        origin.focus({ preventScroll: true });
+    };
+  }, []);
+  return ref;
 }
 export function Modal({
   title,
@@ -54,18 +126,16 @@ export function Modal({
   close: () => void;
   wide?: boolean;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = ref.current!;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
+  const ref = useDialog();
   return (
     <dialog
       ref={ref}
       className={"planner-modal" + (wide ? " wide" : "")}
       aria-labelledby="planner-dialog"
-      onCancel={close}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
       onClick={(e) => {
         if (e.target === ref.current) close();
       }}
@@ -83,7 +153,6 @@ export function Modal({
   );
 }
 
-const statIcons = [Crosshair, HeartPulse, Shield, Orbit, Sparkle, Swords];
 const statHelp = [
   "Handling, reload and enemy damage. Above 100, ammo and boss or Guardian damage.",
   "Orb healing and flinch resistance. Above 100, shield recovery and capacity against combatants.",
@@ -92,10 +161,6 @@ const statHelp = [
   "Super energy gains. Above 100, Super damage.",
   "Melee cooldown and energy. Above 100, melee damage.",
 ];
-export function StatIcon({ index }: { index: number }) {
-  const Glyph = statIcons[index];
-  return <Glyph size={17} strokeWidth={1.8} />;
-}
 export function StatBar({
   stats,
   base,
@@ -109,7 +174,8 @@ export function StatBar({
 }) {
   return (
     <div className="stat-lines">
-      {STATS.map((name, i) => {
+      {order.map((i) => {
+        const name = STATS[i];
         const n = stats[i];
         const diff = n - base[i];
         return (
@@ -129,7 +195,7 @@ export function StatBar({
           >
             <StatIcon index={i} />
             <span>{name}</span>
-            <span className="meter">
+            <span className={"meter" + (n > 100 ? " over" : "")}>
               <span
                 style={{ width: Math.max(0, Math.min(100, n / 2)) + "%" }}
               />
@@ -149,54 +215,65 @@ export function StatBar({
     </div>
   );
 }
+
 export function GearSlot({
   item,
   slot,
   active,
   onPick,
+  onInspect,
   pinned,
 }: {
   item?: Item;
   slot: string;
   active: boolean;
   onPick: () => void;
+  onInspect: () => void;
   pinned: boolean;
 }) {
+  const label = slot.replace(" Weapons", "");
   return (
-    <button
-      onClick={onPick}
-      aria-pressed={active}
-      className={"gear-slot" + (active ? " active" : "")}
-      aria-label={
-        slot +
-        " · " +
-        (item?.name ?? "Select gear") +
-        (pinned ? " · Pinned" : "")
-      }
-      title={slot + " · " + (item?.name ?? "Select gear")}
-    >
-      {item ? (
-        <Icon key={item.id} item={item} />
-      ) : (
-        <span className="empty-gear">
-          <Box />
+    <div className={"slot-group" + (active ? " active" : "")}>
+      <button
+        className="slot-item"
+        onClick={item ? onInspect : onPick}
+        aria-label={
+          slot +
+          " · " +
+          (item?.name ?? "Choose gear") +
+          (item ? " · " + itemStates(item) : "") +
+          (pinned ? " · Pinned" : "")
+        }
+        title={item ? "Inspect " + item.name : "Select " + slot}
+      >
+        {item ? <Icon item={item} /> : <span className="empty-gear">+</span>}
+        {pinned && (
+          <span className="pin-mark">
+            <Pin size={12} />
+          </span>
+        )}
+        <span className="gear-label">
+          <small>
+            <GameImage path={item?.damageType.icon} />
+            {label}
+          </small>
+          <strong className={item?.rarity === "Exotic" ? "gold" : ""}>
+            {item?.name ?? "Choose gear"}
+          </strong>
         </span>
-      )}
-      {pinned && (
-        <span className="pin-mark">
-          <Pin size={11} fill="currentColor" />
-        </span>
-      )}
-      <span className="gear-label">
-        <small>{slot.replace(" Weapons", "")}</small>
-        <strong className={item?.rarity === "Exotic" ? "gold" : ""}>
-          {item?.name ?? "Choose gear"}
-        </strong>
-      </span>
-    </button>
+      </button>
+      <button
+        className="slot-browse"
+        onClick={onPick}
+        aria-pressed={active}
+        aria-label={"Browse " + slot}
+        title={"Change " + label}
+      >
+        <ArrowLeftRight size={15} />
+      </button>
+    </div>
   );
 }
-
 export function ClassIcon({ cls }: { cls: number | null }) {
   return (
     <svg
@@ -216,6 +293,7 @@ export function ClassIcon({ cls }: { cls: number | null }) {
     </svg>
   );
 }
+
 export function Subclass({
   item,
   onPick,
@@ -223,22 +301,16 @@ export function Subclass({
   item?: Item;
   onPick: () => void;
 }) {
-  const n = item?.name ?? "Subclass";
-  const solar = /gunslinger|sunbreaker|dawnblade/i.test(n);
-  const arc = /striker|stormcaller|arcstrider/i.test(n);
-  const Glyph = solar ? Flame : arc ? Zap : Grip;
   return (
     <button
-      className={"subclass " + (solar ? "solar" : arc ? "arc" : "void")}
+      className="discipline"
       onClick={onPick}
-      aria-label={"Subclass · " + n}
+      aria-label={"Subclass · " + (item?.name ?? "Unavailable")}
     >
-      <span className="element">
-        <Glyph fill="currentColor" size={27} />
-      </span>
+      <GameImage path={item?.icon} />
       <span className="gear-label">
         <small>Subclass</small>
-        <strong>{n}</strong>
+        <strong>{item?.name ?? "Unavailable"}</strong>
       </span>
     </button>
   );

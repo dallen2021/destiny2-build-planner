@@ -53,7 +53,7 @@ export function isItemMasterworked(
     state: Pick<NormalizedItemState, "masterworked">;
   },
 ) {
-  return item.state.masterworked || Boolean(item.masterwork);
+  return item.state.masterworked;
 }
 
 function plugSearchText(plug: Pick<NormalizedPlug, "category" | "name">) {

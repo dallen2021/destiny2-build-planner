@@ -1,3 +1,4 @@
+import { order } from "@/lib/planner/gear";
 import { useEffect, useState } from "react";
 import { Check, Sparkles } from "lucide-react";
 import type { Request, Result, Match } from "@/lib/planner/search";
@@ -33,7 +34,8 @@ export function Goals({
         starts above 100.
       </p>
       <div className="goal-rows">
-        {STATS.map((s, i) => {
+        {order.map((i) => {
+          const s = STATS[i];
           const value = goal.targets[i];
           const update = (n: number) =>
             set({
@@ -288,9 +290,10 @@ export function Results({
               </button>
             </div>
             <div className="summary">
-              {STATS.map((s, i) => (
-                <span key={s}>
-                  {s}
+              {order.map((i) => (
+                <span key={i}>
+                  <StatIcon index={i} />
+                  {STATS[i]}
                   <b>{m.stats[i]}</b>
                 </span>
               ))}

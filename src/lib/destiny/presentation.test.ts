@@ -53,7 +53,7 @@ describe("destiny presentation helpers", () => {
     ).toBe("/base-icon.png");
   });
 
-  it("treats either state or plug data as a masterwork signal", () => {
+  it("requires the completion flag rather than an upgrade socket", () => {
     expect(
       isItemMasterworked({
         masterwork: null,
@@ -74,7 +74,7 @@ describe("destiny presentation helpers", () => {
         },
         state: { masterworked: false },
       }),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("uses Destiny tier data for item tile pips", () => {

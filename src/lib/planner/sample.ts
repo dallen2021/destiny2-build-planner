@@ -1,8 +1,8 @@
+import { game, socket, ammo, scaledStats, armorHashes } from "./gear";
 import manifest from "./sample-manifest.json";
 import {
   ARMOR_SLOT_BY_BUCKET_HASH,
   WEAPON_SLOT_BY_BUCKET_HASH,
-  type NormalizedPlug,
   type CharacterSummary,
 } from "../destiny/inventory";
 import { SLOTS, STATS, values, plus, type Item } from "./model";
@@ -33,34 +33,17 @@ const rolls = [
   [5, 17, 5, 5, 28, 33],
   [18, 5, 5, 23, 34, 5],
 ];
-const plug = (
-  name: string,
-  index: number,
-  category: string,
-  hash: number,
-): NormalizedPlug => ({
-  name,
-  index,
-  category,
-  plugHash: hash,
-  description: null,
-  icon: null,
-  isVisible: true,
-  isEnabled: true,
-  canInsert: true,
-});
-const mods = STATS.flatMap((name, i) =>
-  [5, 10].map((n) => ({
-    ...plug(
-      (n === 5 ? "Minor " : "") + name + " Mod",
-      0,
-      "enhancements.v2_general",
-      1000 + i * 20 + n,
+const mods = Object.values(game.plugs)
+  .filter((p) => p.category === "enhancements.v2_general" && p.cost != null)
+  .map((p) => ({
+    ...p,
+    changes: Object.fromEntries(
+      Object.entries(p.investments ?? {}).map(([h, n]) => [
+        game.stats[+h].name,
+        n,
+      ]),
     ),
-    changes: { [name]: n },
-    cost: n === 5 ? 1 : 3,
-  })),
-);
+  }));
 const items: Item[] = [];
 for (const raw of manifest.items) {
   const isWeapon = raw.kind === 3;
@@ -90,12 +73,17 @@ for (const raw of manifest.items) {
     rolls[
       worn ? index : (Math.max(setIndex, 0) * 3 + index + 3) % rolls.length
     ];
+  const meta = game.samples[raw.hash];
   const stats = armor
-    ? STATS.map((name, i) => ({ name, value: roll[i] }))
-    : Object.entries(raw.stats ?? {}).map(([name, value]) => ({
+    ? STATS.map((name, i) => ({
         name,
-        value: value as number,
-      }));
+        value: roll[i],
+        hash: armorHashes[i],
+        sortOrder: i,
+        display: "bar" as const,
+        maximum: 45,
+      }))
+    : scaledStats(meta?.scales ?? [], meta?.values ?? []);
   const id = "sample-" + raw.hash;
   const held = worn || setIndex === 2;
   const item: Item = {
@@ -112,6 +100,9 @@ for (const raw of manifest.items) {
     quantity: 1,
     power: 400,
     description: raw.label,
+    family: raw.label,
+    art: meta?.art,
+    flavor: meta?.flavor,
     classType: raw.cls as 0 | 1 | 2 | 3,
     className: heroes[raw.cls] ?? "Any",
     isEquipped: worn,
@@ -137,52 +128,55 @@ for (const raw of manifest.items) {
       ornamentWatermark: null,
       overlay: null,
       shelvedWatermark: null,
-      watermark: null,
+      watermark: meta?.watermark ?? null,
     },
     damageType: {
       name: raw.damage ?? null,
       hash: null,
       color: null,
-      icon: null,
+      icon: game.damage[raw.damage ?? ""]?.icon ?? null,
     },
     masterwork: null,
     ornament: null,
     setData: null,
     perks: [],
     inspector: {
+      ammoType: ammo[meta?.ammo ?? 0],
       energy: armor ? { capacity: 10, used: 7 + (raw.hash % 3) } : null,
       setBonus: set
         ? {
             name: set.name,
             requiredForFull: 4,
             equippedCount: 0,
-            perks: set.perks.map((p) => ({ ...p, active: false })),
+            perks: set.perks.map((p) => ({
+              ...p,
+              icon: game.setIcons[p.name],
+              active: false,
+            })),
           }
         : null,
     },
-    stats: stats.map((s, i) => ({
-      ...s,
-      hash: i + 1,
-      sortOrder: i,
-      display: "bar",
-    })),
-    statTotal: stats.reduce((s, v) => s + v.value, 0),
-    sockets: armor
-      ? [
-          {
-            ...plug("Empty Mod Socket", 0, "enhancements.v2_general", 999),
-            cost: 0,
-            reusablePlugHashes: mods.map((m) => m.plugHash),
-            reusablePlugs: mods,
-          },
-        ]
-      : (raw.traits ?? []).map((t, i) => ({
-          ...plug(t.name, i, t.category, 200 + i),
-          reusablePlugHashes: t.choices.map((_, j) => 300 + i + j),
-          reusablePlugs: t.choices.map((n, j) =>
-            plug(n, i, t.category, 300 + i + j),
-          ),
-        })),
+    stats,
+    statTotal: armor ? roll.reduce((s, n) => s + n, 0) : 0,
+    sockets: [
+      ...(armor
+        ? [
+            socket(
+              0,
+              { ...game.plugs[1980618587], cost: 0 },
+              mods,
+              "General mod",
+            ),
+          ]
+        : []),
+      ...(meta?.traits ?? []).map((t) =>
+        socket(
+          t.index,
+          game.plugs[t.hashes[0]],
+          t.hashes.slice(1).map((h) => game.plugs[h]),
+        ),
+      ),
+    ],
   };
   items.push(item);
   if (raw.hash === 2171478765) {
@@ -191,9 +185,7 @@ for (const raw of manifest.items) {
       return alt
         ? {
             ...alt,
-            reusablePlugs: [
-              plug(s.name, s.index, s.category ?? "", s.plugHash),
-            ],
+            reusablePlugs: [{ ...s, canInsert: true }],
             reusablePlugHashes: [s.plugHash],
           }
         : s;
@@ -229,7 +221,7 @@ for (const c of characters) {
   );
   c.stats = STATS.map((name, i) => ({
     name,
-    hash: i + 1,
+    hash: armorHashes[i],
     value: total[i],
     sortOrder: i,
     display: "bar",
@@ -238,7 +230,7 @@ for (const c of characters) {
 export const SAMPLE = {
   characters,
   items,
-  manifestVersion: manifest.version,
+  manifestVersion: game.version,
   membershipType: 0,
   membershipId: "sample",
   fetchedAt: "",

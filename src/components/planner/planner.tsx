@@ -5,17 +5,22 @@ import { Stage3D } from "./stage3d";
 import { Themes, useBackground } from "./horizon";
 import "@fontsource/barlow-condensed/latin-500.css";
 import "@fontsource/barlow-condensed/latin-600.css";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Archive,
-  ArrowRight,
+  BookOpen,
   Bookmark,
   Check,
   ChevronDown,
   Copy,
-  Download,
   Eye,
-  FolderOpen,
   Grid2X2,
   Layers,
   Link2,
@@ -26,7 +31,6 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
-  Trash2,
   Undo2,
 } from "lucide-react";
 import type { DestinyInventoryApiPayload } from "@/lib/destiny/inventory";
@@ -50,12 +54,33 @@ import {
   type Item,
   type LibraryEntry,
 } from "@/lib/planner/model";
-import { loadLibrary, snapshot, restore } from "@/lib/planner/library";
+import {
+  loadLibrary,
+  snapshot,
+  restore,
+  sameDraft,
+} from "@/lib/planner/library";
 import type { Request, Match } from "@/lib/planner/search";
-import { Modal, ClassIcon, GearSlot, Select, StatBar, Subclass } from "./parts";
-import { Inventory, Inspector } from "./inventory";
+import {
+  GameImage,
+  StatIcon,
+  Modal,
+  ClassIcon,
+  GearSlot,
+  Select,
+  StatBar,
+  Subclass,
+} from "./parts";
+import { Inventory, defaults, type Browse } from "./inventory";
+import { Inspector } from "./inspection";
+import { SavedBuilds } from "./saved-builds";
+import { Armory } from "./armory";
+import { readLocal } from "@/lib/planner/storage";
+import { order } from "@/lib/planner/gear";
 import { Goals, Results } from "./optimize";
 import "./planner.css";
+import "./arsenal.css";
+import "./inspection.css";
 
 type Account = {
   signedIn: boolean;
@@ -74,6 +99,7 @@ type Data = Pick<
   | "manifestVersion"
   | "manifestMissingDefinitionCount"
   | "partial"
+  | "loadoutItems"
   | "fetchedAt"
 >;
 const authErrors: Record<string, string> = {
@@ -181,10 +207,11 @@ export function Planner(account: Account) {
 const views = [
   ["planner", "Planner"],
   ["inventory", "Inventory"],
+  ["catalog", "Armory"],
   ["library", "Saved builds"],
   ["vault-clean", "Vault Clean"],
 ];
-const viewIcons = [Grid2X2, Layers, Bookmark, Archive];
+const viewIcons = [Grid2X2, Layers, BookOpen, Bookmark, Archive];
 type Props = {
   data: Data;
   sample: boolean;
@@ -237,9 +264,23 @@ function Workbench({
     initial === "optimizer" ? "goals" : null,
   );
   const [mobile, setMobile] = useState(false);
-  const [slot, setSlot] = useState(
-    initial === "inventory" || initial === "vault-clean" ? "" : "Helmet",
-  );
+  const [catalogQuery, searchCatalog] = useState("");
+  const [comparison, setComparison] = useState<string>();
+  const [browsers, setBrowsers] = useState<
+    Record<string, Browse & { slot: string }>
+  >({});
+  const browserKey = view + ":" + hero;
+  const browse = browsers[browserKey] ?? {
+    ...defaults,
+    slot: view === "planner" ? "Helmet" : "",
+  };
+  const slot = browse.slot;
+  function updateBrowser(change: Partial<typeof browse>) {
+    setBrowsers((all) => ({ ...all, [browserKey]: { ...browse, ...change } }));
+  }
+  function setSlot(slot: string) {
+    updateBrowser({ slot });
+  }
   const [focus, focusItem] = useState<Item>();
   const [preview, peek] = useState<Item>();
   const [request, setRequest] = useState<Request>();
@@ -247,26 +288,69 @@ function Workbench({
   const [note, notify] = useState("");
   const [warning, warn] = useState("");
   const [library, setLibrary] = useState<LibraryEntry[]>([]);
+  const [ready, libraryReady] = useState(false);
   const [savingDisabled, disableSave] = useState(false);
+  const [cachedDrafts, cacheDrafts] = useState<Record<string, Draft>>({});
+  const local = useRef<ReturnType<typeof readLocal> | null>(null);
   const [removeId, remove] = useState("");
   const [openId, open] = useState("");
 
-  const stash = useRef(new Map<string, { draft: Draft; id: string }>());
+  const stash = useRef(
+    new Map<string, { draft: Draft; id: string; history: Draft[] }>(),
+  );
   const storage =
     "d2bp:builds:v1:" + data.membershipType + ":" + data.membershipId;
-  const { tagMap, toggleTag, storageError: tagError } = useItemTags(data);
-  useEffect(() => {
-    const id = setTimeout(() => {
-      try {
-        setLibrary(loadLibrary(localStorage.getItem(storage)));
-      } catch {
-        disableSave(true);
-        warn(
-          "Local saves are unavailable. Existing data has been left intact.",
+  const {
+    tagMap,
+    toggleTag,
+    ready: tagsReady,
+    storageError: tagError,
+  } = useItemTags(data);
+  // A library refresh never replaces a draft in progress. Detach a changed
+  // or deleted entry so the next save cannot recreate or overwrite it.
+  const refreshLibrary = useEffectEvent((external: boolean) => {
+    if (external)
+      setPanel((current) =>
+        current === "delete" || current === "save" ? null : current,
+      );
+    try {
+      local.current = readLocal(localStorage, storage);
+      const latest = loadLibrary(local.current.initial);
+      if (external) {
+        const altered = (id: string) =>
+          !!id &&
+          JSON.stringify(library.find((e) => e.id === id)) !==
+            JSON.stringify(latest.find((e) => e.id === id));
+        if (altered(openId)) open("");
+        for (const cached of stash.current.values())
+          if (altered(cached.id)) cached.id = "";
+        notify(
+          "Saved builds updated from another tab. Your draft is unchanged.",
         );
       }
-    }, 0);
-    return () => clearTimeout(id);
+      setLibrary(latest);
+      disableSave(false);
+      libraryReady(true);
+    } catch {
+      disableSave(true);
+      warn("Local saves are unavailable. Existing data has been left intact.");
+    }
+  });
+  useEffect(() => {
+    const timer = setTimeout(() => refreshLibrary(false), 0);
+    function changed(e: StorageEvent) {
+      if (
+        !e.key ||
+        e.key === storage ||
+        e.key === storage.replace(":v1:", ":v2:")
+      )
+        refreshLibrary(true);
+    }
+    window.addEventListener("storage", changed);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("storage", changed);
+    };
   }, [storage]);
   useEffect(() => {
     if (!note) return;
@@ -313,16 +397,18 @@ function Workbench({
   const changes = selected.filter(
     (i) => baseline.selected[i.slotName] !== i.id || draft.mods[i.id]?.length,
   );
-  const staleMods = armor.some((i) => !selectedOption(i, draft.mods[i.id]));
+  const staleMods = selected.some((i) => !selectedOption(i, draft.mods[i.id]));
   const storageError =
     "Couldn’t write local storage. Check available space and browser settings.";
   function persist(entries: LibraryEntry[]) {
     try {
-      localStorage.setItem(storage, JSON.stringify(entries));
+      if (!ready || savingDisabled || !local.current) return false;
+      local.current.save(loadLibrary(JSON.stringify(entries)));
       setLibrary(entries);
       return true;
     } catch {
-      warn(storageError);
+      disableSave(true);
+      warn(storageError + " Reload if another tab changed your builds.");
       return false;
     }
   }
@@ -331,14 +417,29 @@ function Workbench({
     replace(next);
     peek(undefined);
   }
+  useEffect(() => {
+    const pop = () => {
+      const v = new URLSearchParams(location.search).get("view") || "planner";
+      setView(views.some(([k]) => k === v) ? v : "planner");
+      setMobile(false);
+      peek(undefined);
+      setPanel(null);
+    };
+    window.addEventListener("popstate", pop);
+    return () => window.removeEventListener("popstate", pop);
+  }, []);
   function nav(id: string) {
     setView(id);
-    setSlot(id === "planner" ? "Helmet" : "");
+
     setMobile(false);
     peek(undefined);
     setPanel(null);
-    window.history.replaceState(
-      null,
+    window.history[
+      window.history.state?.gearDetail || view === id
+        ? "replaceState"
+        : "pushState"
+    ](
+      { ...window.history.state, gearDetail: false, armory: false },
       "",
       id === "planner" ? "/" : "/?view=" + id,
     );
@@ -346,7 +447,8 @@ function Workbench({
   }
   function switchHero(id: string) {
     if (id === hero) return;
-    stash.current.set(hero, { draft, id: openId });
+    stash.current.set(hero, { draft, id: openId, history });
+    cacheDrafts((map) => ({ ...map, [hero]: draft }));
     selectHero(id);
     const cached = stash.current.get(id);
     replace(
@@ -358,25 +460,24 @@ function Workbench({
         ),
     );
     open(cached?.id ?? "");
-    setHistory([]);
+    setHistory(cached?.history ?? []);
     warn("");
     peek(undefined);
-    setSlot("Helmet");
+
     setPanel(null);
   }
-  function inspect(i: Item) {
+  function inspect(i: Item, other?: string) {
+    window.history.pushState(
+      { ...window.history.state, gearDetail: true },
+      "",
+      location.href,
+    );
+    setComparison(other);
     peek(undefined);
     focusItem(i);
     setPanel("inspect");
   }
   function pick(s: string) {
-    if (s === slot) {
-      const item = selected.find((i) => i.slotName === s);
-      if (item) {
-        inspect(item);
-        return;
-      }
-    }
     setSlot(s);
     peek(undefined);
     const inventory = document.querySelector(".inventory");
@@ -406,11 +507,16 @@ function Workbench({
     });
     setPanel("results");
   }
+  const weaponMods = Object.fromEntries(
+    selected
+      .filter((i) => i.kind === "weapon" && draft.mods[i.id]?.length)
+      .map((i) => [i.id, draft.mods[i.id]]),
+  );
   function apply(m: Match) {
     const picked = pool.filter((i) => m.ids.includes(i.id));
     update({
       ...draft,
-      mods: m.mods,
+      mods: { ...weaponMods, ...m.mods },
       selected: {
         ...draft.selected,
         ...Object.fromEntries(picked.map((i) => [i.slotName, i.id])),
@@ -421,7 +527,10 @@ function Workbench({
   }
   function save(copy = false) {
     if (!name.trim()) return;
-    const id = copy || !openId ? crypto.randomUUID() : openId;
+    const current = library.find(
+      (e) => e.id === openId && e.character === hero,
+    );
+    const id = copy || !current ? crypto.randomUUID() : current.id;
     const next = { ...draft, name: name.trim() };
     const entry = snapshot(
       id,
@@ -438,12 +547,37 @@ function Workbench({
       setPanel(null);
     } else setPanel(null);
   }
+  function exportFile(text: string, file: string) {
+    const url = URL.createObjectURL(
+      new Blob([text], { type: "application/json" }),
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = file;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
   function load(entry: LibraryEntry) {
     const c = characters.find((c) => c.id === entry.character);
     if (!c) {
       warn("This Guardian isn’t available.");
       return;
     }
+    const previous = c.id === hero ? draft : stash.current.get(c.id)?.draft;
+    const source =
+      library.find(
+        (e) => e.id === (c.id === hero ? openId : stash.current.get(c.id)?.id),
+      )?.draft ?? baseDraft(items, c, sample);
+    if (
+      previous &&
+      !sameDraft(previous, source) &&
+      !window.confirm(
+        "Open this saved build and replace the unsaved draft for " +
+          c.className +
+          "?",
+      )
+    )
+      return;
     switchHero(c.id);
     const { draft: next, missing } = restore(entry, items);
     const changed =
@@ -466,7 +600,7 @@ function Workbench({
     );
     setHistory([]);
     replace(next);
-    open(entry.id);
+    open(missing.length ? "" : entry.id);
     nav("planner");
   }
   function renderSlot(s: string) {
@@ -478,6 +612,7 @@ function Workbench({
         slot={s}
         active={slot === s}
         pinned={!!item && draft.pins.includes(item.id)}
+        onInspect={() => item && inspect(item)}
         onPick={() => pick(s)}
       />
     );
@@ -491,6 +626,32 @@ function Workbench({
     ([n, count]) => (sets.find((s) => s.name === n)?.count ?? 0) < count,
   );
   const focused = focus && selected.find((i) => i.slotName === focus.slotName);
+  const protectedBy = new Map<string, string[]>();
+  function protect(id: string, why: string) {
+    protectedBy.set(id, [...(protectedBy.get(id) ?? []), why]);
+  }
+  for (const id of data.loadoutItems ?? []) protect(id, "In-game loadout");
+  for (const e of library)
+    for (const id of Object.values(e.draft.selected))
+      protect(id, "Saved · " + e.draft.name);
+  for (const [owner, d] of Object.entries({ ...cachedDrafts, [hero]: draft })) {
+    for (const id of Object.values(d.selected))
+      protect(id, owner === hero ? "In draft" : "Other draft");
+    for (const id of d.pins) protect(id, "Pinned");
+  }
+  const copies = new Map<number, Item[]>();
+  for (const i of pool)
+    copies.set(i.itemHash, [...(copies.get(i.itemHash) ?? []), i]);
+  function identify(i: Item) {
+    const owner =
+      characters.find((c) => c.id === i.characterId)?.className ??
+      (i.location === "vault" ? "Vault" : i.className);
+    const siblings = copies.get(i.itemHash) ?? [];
+    return (
+      owner +
+      (siblings.length > 1 ? " · Copy " + (siblings.indexOf(i) + 1) : "")
+    );
+  }
   const gear = (
     <Inventory
       key={view + hero}
@@ -503,6 +664,22 @@ function Workbench({
       draft={draft}
       peek={peek}
       used={used}
+      identify={identify}
+      protectedBy={protectedBy}
+      incomplete={
+        (!sample && !data.loadoutItems) ||
+        !!data.partial ||
+        data.manifestMissingDefinitionCount > 0 ||
+        !ready ||
+        savingDisabled ||
+        !tagsReady
+      }
+      browse={browse}
+      update={updateBrowser}
+      find={(q) => {
+        searchCatalog(q);
+        nav("catalog");
+      }}
       vault={isVault}
       fullscreen={view !== "planner"}
     />
@@ -567,87 +744,99 @@ function Workbench({
           </div>
         </div>
       </header>
-      <div className="planner-wrap planner-body">
+      <div className="planner-wrap planner-body" data-view={view}>
         <div className={view === "planner" ? "observatory" : "desk"}>
-          <div className="title-row">
-            <div className="title-block">
-              <div className="meta">
-                <Select
-                  icon={<ClassIcon cls={character.classType} />}
-                  label="Guardian"
-                  value={hero}
-                  onChange={switchHero}
-                >
-                  {characters.map((c) => (
-                    <option value={c.id} key={c.id}>
-                      {c.className}
-                    </option>
-                  ))}
-                </Select>
-                <span className="meta-divider" />
-                {sample ? (
-                  <span className="sample-label">Sample build</span>
+          {view !== "library" && (
+            <div className="title-row">
+              <div className="title-block">
+                <div className="meta">
+                  <Select
+                    icon={<ClassIcon cls={character.classType} />}
+                    label="Guardian"
+                    value={hero}
+                    onChange={switchHero}
+                  >
+                    {characters.map((c) => (
+                      <option value={c.id} key={c.id}>
+                        {c.className}
+                      </option>
+                    ))}
+                  </Select>
+                  <span className="meta-divider" />
+                  {sample ? (
+                    <span className="sample-label">Sample build</span>
+                  ) : (
+                    <span>
+                      Synced{" "}
+                      {new Date(data.fetchedAt).toLocaleTimeString([], {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  )}
+                  {view === "planner" && <Themes {...background} />}
+                </div>
+                {view === "planner" ? (
+                  <button
+                    className="project-name"
+                    onClick={() => {
+                      edit(draft.name);
+                      setPanel("rename");
+                    }}
+                  >
+                    <h1>{draft.name}</h1>
+                    <Pencil size={16} />
+                  </button>
                 ) : (
-                  <span>
-                    Synced{" "}
-                    {new Date(data.fetchedAt).toLocaleTimeString([], {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                  </span>
+                  <h1>{views.find(([id]) => id === view)?.[1]}</h1>
                 )}
-                {view === "planner" && <Themes {...background} />}
               </div>
-              <button
-                className="project-name"
-                onClick={() => {
-                  edit(draft.name);
-                  setPanel("rename");
-                }}
-              >
-                <h1>{draft.name}</h1>
-                <Pencil size={16} />
-              </button>
+              {view === "planner" && (
+                <div className="title-actions">
+                  <button
+                    className="subtle square"
+                    title="Undo"
+                    aria-label="Undo"
+                    disabled={!history.length}
+                    onClick={() => {
+                      replace(history[history.length - 1]);
+                      setHistory(history.slice(0, -1));
+                    }}
+                  >
+                    <Undo2 size={17} />
+                  </button>
+                  <button
+                    className="subtle square"
+                    title="Reset build"
+                    aria-label="Reset build"
+                    onClick={() => setPanel("reset")}
+                  >
+                    <RotateCcw size={16} />
+                  </button>
+                  <span className="meta-divider" />
+                  <button
+                    className="outline"
+                    onClick={() => setPanel("compare")}
+                  >
+                    <Eye size={17} />
+                    Compare
+                    {changes.length > 0 ? " (" + changes.length + ")" : ""}
+                  </button>
+                  <button
+                    className="primary"
+                    disabled={!ready || savingDisabled || problem}
+                    onClick={() => {
+                      edit(draft.name);
+                      setPanel("save");
+                    }}
+                  >
+                    <Bookmark size={16} />
+                    Save build
+                  </button>
+                </div>
+              )}
             </div>
-            <div className="title-actions">
-              <button
-                className="subtle square"
-                title="Undo"
-                aria-label="Undo"
-                disabled={!history.length}
-                onClick={() => {
-                  replace(history[history.length - 1]);
-                  setHistory(history.slice(0, -1));
-                }}
-              >
-                <Undo2 size={17} />
-              </button>
-              <button
-                className="subtle square"
-                title="Reset build"
-                aria-label="Reset build"
-                onClick={() => setPanel("reset")}
-              >
-                <RotateCcw size={16} />
-              </button>
-              <span className="meta-divider" />
-              <button className="outline" onClick={() => setPanel("compare")}>
-                <Eye size={17} />
-                Compare{changes.length > 0 ? " (" + changes.length + ")" : ""}
-              </button>
-              <button
-                className="primary"
-                disabled={savingDisabled || problem}
-                onClick={() => {
-                  edit(draft.name);
-                  setPanel("save");
-                }}
-              >
-                <Bookmark size={16} />
-                Save build
-              </button>
-            </div>
-          </div>
+          )}
           {tagError && (
             <div className="notice">Tags cannot be saved on this device.</div>
           )}
@@ -660,6 +849,16 @@ function Workbench({
                 (problem
                   ? "Incomplete gear or unavailable mods. Select replacement pieces or reset."
                   : "Partial inventory or stale definitions. Check Bungie before relying on these results.")}
+              {savingDisabled && (
+                <button
+                  onClick={() => {
+                    const raw = local.current?.initial;
+                    if (raw != null) exportFile(raw, "builds-recovery.json");
+                  }}
+                >
+                  Export original
+                </button>
+              )}
               {warning && <button onClick={() => warn("")}>Dismiss</button>}
             </div>
           )}
@@ -742,7 +941,7 @@ function Workbench({
                     activeSets.map((s) => (
                       <button key={s.name} onClick={() => setPanel("sets")}>
                         <span className="set-mark">
-                          <Layers size={17} />
+                          <GameImage path={s.perks[0]?.icon} />
                         </span>
                         <span>
                           {s.name}
@@ -768,73 +967,40 @@ function Workbench({
             </div>
           )}
         </div>
-        {view === "library" ? (
-          <section className="inventory">
-            <h2>Saved builds</h2>
-            <p className="muted">
-              {sample ? "Sample library" : "Account library"} · Saved on this
-              device
-            </p>
-            {library.length === 0 ? (
-              <div className="blank">
-                <FolderOpen /> No saved builds yet.{" "}
-                <button className="text-link" onClick={() => nav("planner")}>
-                  Back to planner
-                </button>
-              </div>
-            ) : (
-              library.map((entry) => (
-                <div className="library-row" key={entry.id}>
-                  <button onClick={() => load(entry)}>
-                    <Bookmark size={17} />
-                    <span>
-                      <b>{entry.draft.name}</b>
-                      <small>
-                        {
-                          characters.find((c) => c.id === entry.character)
-                            ?.className
-                        }{" "}
-                        · {new Date(entry.saved).toLocaleDateString()}
-                      </small>
-                    </span>
-                  </button>
-                  <button
-                    className="subtle square"
-                    aria-label="Export build"
-                    title="Export build"
-                    onClick={() => {
-                      const url = URL.createObjectURL(
-                        new Blob([JSON.stringify(entry, null, 2)], {
-                          type: "application/json",
-                        }),
-                      );
-                      const a = document.createElement("a");
-                      a.href = url;
-                      a.download = "d2-build.json";
-                      a.click();
-                      setTimeout(() => URL.revokeObjectURL(url), 1000);
-                    }}
-                  >
-                    <Download size={16} />
-                  </button>
-                  <button
-                    className="subtle square"
-                    aria-label="Delete saved build"
-                    onClick={() => {
-                      remove(entry.id);
-                      setPanel("delete");
-                    }}
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                  <button className="outline" onClick={() => load(entry)}>
-                    Open
-                    <ArrowRight size={15} />
-                  </button>
-                </div>
-              ))
-            )}
-          </section>
+        {view === "catalog" ? (
+          <Armory
+            key={catalogQuery}
+            draft={draft}
+            items={pool}
+            identify={identify}
+            initial={catalogQuery}
+            owned={(i) => {
+              nav("inventory");
+              inspect(i);
+            }}
+          />
+        ) : view === "library" ? (
+          ready || savingDisabled ? (
+            <SavedBuilds
+              entries={library}
+              items={items}
+              characters={characters}
+              activeId={openId}
+              sample={sample}
+              readOnly={savingDisabled}
+              onOpen={load}
+              onExport={(entry) =>
+                exportFile(JSON.stringify(entry, null, 2), "d2-build.json")
+              }
+              onDelete={(entry) => {
+                remove(entry.id);
+                setPanel("delete");
+              }}
+              onPlanner={() => nav("planner")}
+            />
+          ) : (
+            <p role="status">Reading saved builds…</p>
+          )
         ) : (
           gear
         )}
@@ -853,7 +1019,63 @@ function Workbench({
           {note}
         </div>
       )}
-      {panel && (
+      {panel === "inspect" && focus && (
+        <Inspector
+          key={focus.id}
+          item={focus}
+          compareId={comparison}
+          identify={identify}
+          offset={offset}
+          close={() => {
+            if (window.history.state?.gearDetail) window.history.back();
+            else setPanel(null);
+          }}
+          current={focused}
+          issue={swapIssue(focus, selected, character.classType, draft)}
+          draft={draft}
+          all={pool}
+          tags={tagMap[focus.id] ?? []}
+          toggle={tagsReady ? (t) => toggleTag(focus.id, t) : undefined}
+          used={library
+            .filter((e) => Object.values(e.draft.selected).includes(focus.id))
+            .map((e) => e.draft.name)}
+          swap={(mods) => {
+            const next = applyItem(draft, focus);
+            if (mods.length) next.mods[focus.id] = mods;
+            update(next);
+            nav("planner");
+            setSlot(focus.slotName);
+            notify(focus.name + " added to draft");
+          }}
+          pin={() => {
+            const pinned = draft.pins.includes(focus.id);
+            update({
+              ...(!pinned && focus !== focused
+                ? applyItem(draft, focus)
+                : draft),
+              pins: pinned
+                ? draft.pins.filter((id) => id !== focus.id)
+                : [...draft.pins, focus.id],
+              excluded: draft.excluded.filter((id) => id !== focus.id),
+            });
+            setPanel(null);
+            notify(pinned ? "Item unpinned" : "Item pinned");
+          }}
+          exclude={() => {
+            update({
+              ...draft,
+              excluded: draft.excluded.includes(focus.id)
+                ? draft.excluded.filter((id) => id !== focus.id)
+                : [...draft.excluded, focus.id],
+              pins: draft.pins.filter((id) => id !== focus.id),
+            });
+            setPanel(null);
+            notify("Optimizer exclusions updated");
+          }}
+          tryPiece={() => run(draft, focus.id)}
+        />
+      )}
+      {panel && panel !== "inspect" && (
         <Modal
           key={panel}
           title={
@@ -862,7 +1084,7 @@ function Workbench({
               results: request?.tryId ? "Try this piece" : "Armor combinations",
               save: "Save build",
               rename: "Rename build",
-              inspect: "Item details",
+
               compare: "Equipped vs draft",
 
               subclass: "Active subclass",
@@ -924,8 +1146,8 @@ function Workbench({
           {panel === "delete" && (
             <>
               <p>
-                Remove this local copy? This leaves your in-game loadouts
-                untouched.
+                Remove “{library.find((e) => e.id === removeId)?.draft.name}”
+                from this device? Your in-game loadouts stay unchanged.
               </p>
               <div className="buttons">
                 <button className="outline" onClick={() => setPanel(null)}>
@@ -935,10 +1157,14 @@ function Workbench({
                   className="primary"
                   onClick={() => {
                     if (
-                      persist(library.filter((e) => e.id !== removeId)) &&
-                      removeId === openId
-                    )
-                      open("");
+                      library.some((e) => e.id === removeId) &&
+                      persist(library.filter((e) => e.id !== removeId))
+                    ) {
+                      if (removeId === openId) open("");
+                      for (const cached of stash.current.values())
+                        if (cached.id === removeId) cached.id = "";
+                      notify("Local copy removed");
+                    }
                     setPanel(null);
                   }}
                 >
@@ -976,7 +1202,7 @@ function Workbench({
               draft={draft}
               items={pool}
               onSave={(d, search) => {
-                const next = d.allowMods ? d : { ...d, mods: {} };
+                const next = d.allowMods ? d : { ...d, mods: weaponMods };
                 update(next);
                 if (search) run(next);
                 else setPanel(null);
@@ -990,54 +1216,6 @@ function Workbench({
               apply={apply}
             />
           )}
-          {panel === "inspect" && focus && (
-            <Inspector
-              item={focus}
-              current={focused}
-              issue={swapIssue(focus, selected, character.classType, draft)}
-              draft={draft}
-              all={pool}
-              tags={tagMap[focus.id] ?? []}
-              toggle={(t) => toggleTag(focus.id, t)}
-              used={library
-                .filter((e) =>
-                  Object.values(e.draft.selected).includes(focus.id),
-                )
-                .map((e) => e.draft.name)}
-              swap={() => {
-                update(applyItem(draft, focus));
-                nav("planner");
-                setSlot(focus.slotName);
-                notify(focus.name + " added to draft");
-              }}
-              pin={() => {
-                const pinned = draft.pins.includes(focus.id);
-                update({
-                  ...(!pinned && focus !== focused
-                    ? applyItem(draft, focus)
-                    : draft),
-                  pins: pinned
-                    ? draft.pins.filter((id) => id !== focus.id)
-                    : [...draft.pins, focus.id],
-                  excluded: draft.excluded.filter((id) => id !== focus.id),
-                });
-                setPanel(null);
-                notify(pinned ? "Item unpinned" : "Item pinned");
-              }}
-              exclude={() => {
-                update({
-                  ...draft,
-                  excluded: draft.excluded.includes(focus.id)
-                    ? draft.excluded.filter((id) => id !== focus.id)
-                    : [...draft.excluded, focus.id],
-                  pins: draft.pins.filter((id) => id !== focus.id),
-                });
-                setPanel(null);
-                notify("Optimizer exclusions updated");
-              }}
-              tryPiece={() => run(draft, focus.id)}
-            />
-          )}
           {panel === "subclass" && (
             <>
               <h3>{subclass?.name ?? "Unknown subclass"}</h3>
@@ -1046,20 +1224,27 @@ function Workbench({
                 difference between equipped armor and character totals.
               </p>
               <div className="summary">
-                {STATS.map((s, i) => (
-                  <span key={s}>
-                    {s}
-                    <b>
-                      {offset[i] > 0 ? "+" : ""}
-                      {offset[i]}
-                    </b>
-                  </span>
-                ))}
+                {order.map((i) => {
+                  const s = STATS[i];
+                  return (
+                    <span key={s}>
+                      <StatIcon index={i} />
+                      {s}
+                      <b>
+                        {offset[i] > 0 ? "+" : ""}
+                        {offset[i]}
+                      </b>
+                    </span>
+                  );
+                })}
               </div>
               {subclass?.sockets
                 .filter((s) => s.isVisible && s.isEnabled)
                 .map((s) => (
-                  <p key={s.index}>{s.name}</p>
+                  <p className="sub-plug" key={s.index}>
+                    <GameImage path={s.icon} />
+                    {s.name}
+                  </p>
                 ))}
             </>
           )}
@@ -1071,21 +1256,27 @@ function Workbench({
                 <span>Draft</span>
                 <span>Change</span>
               </div>
-              {STATS.map((s, i) => (
-                <div key={s} className="diff-row">
-                  <span>{s}</span>
-                  <span>{original[i]}</span>
-                  <b>{points[i]}</b>
-                  <span
-                    className={
-                      points[i] >= original[i] ? "positive" : "negative"
-                    }
-                  >
-                    {points[i] > original[i] ? "+" : ""}
-                    {points[i] - original[i]}
-                  </span>
-                </div>
-              ))}
+              {order.map((i) => {
+                const s = STATS[i];
+                return (
+                  <div key={s} className="diff-row">
+                    <span>
+                      <StatIcon index={i} />
+                      {s}
+                    </span>
+                    <span>{original[i]}</span>
+                    <b>{points[i]}</b>
+                    <span
+                      className={
+                        points[i] >= original[i] ? "positive" : "negative"
+                      }
+                    >
+                      {points[i] > original[i] ? "+" : ""}
+                      {points[i] - original[i]}
+                    </span>
+                  </div>
+                );
+              })}
               <h4>Changes to make</h4>
               {!changes.length ? (
                 <p className="muted">Your draft matches your equipped gear.</p>
@@ -1120,6 +1311,7 @@ function Workbench({
                           s.count >= p.requiredCount ? "positive" : "muted"
                         }
                       >
+                        <GameImage className="bonus-icon" path={p.icon} />
                         {p.requiredCount} pieces · {p.name}
                       </b>
                       <p>{p.description}</p>
