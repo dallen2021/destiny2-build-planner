@@ -126,6 +126,9 @@ function Preview({
   const noMods = named("mods");
   const unusable = gear.filter((g) => g.state === "unusable");
   const away = named("moved");
+  const empty = gear
+    .filter((g) => g.state === "empty")
+    .map((g) => g.slot.replace(" Weapons", ""));
   const short = SLOTS.some((s) => !draft.selected[s]);
   const inserts = pieces.reduce(
     (n, i) => n + (draft.mods[i.id]?.length ?? 0),
@@ -163,7 +166,10 @@ function Preview({
               )
               .join(", ") +
             ".",
-        !missing.length && !noMods.length && short && "Armor is incomplete.",
+        empty.length &&
+          "This build is incomplete. Nothing saved for " +
+            empty.join(", ") +
+            ".",
       ].filter((s) => typeof s === "string");
   const notes = !character
     ? []

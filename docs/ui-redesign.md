@@ -42,7 +42,8 @@ These replace `planner.css`, `arsenal.css` and `inspection.css`. `horizon.css` r
 
 - A selected item missing from the latest inventory keeps its reference in the draft. Saving is off until it returns or is replaced, because a saved build needs the item's name and hash to find it again.
 - Applying an optimizer result replaces only armor. Weapon choices stay, and pins the result cannot keep are removed after the dialog says so. Undo restores the whole draft.
-- A planned mod that is now inserted in game stops counting as a change. `settle` hides it before the model checks the draft, because the model lists only mods that are not installed. The draft and the saved build keep the plan, so it counts again if the mod is taken out.
+- A planned mod that is now inserted in game stops counting as a change. `settle` hides it before the model checks the draft, because the model lists only mods that are not installed. The draft and the saved build keep the plan, so it counts again if the mod is taken out. Every edit starts from that full plan, not from the settled draft, or it would lose weapon perks that are already in game. Only a visible, enabled socket holding that exact plug counts as inserted.
 - Saving is also off while the draft holds two Exotic weapons or two Exotic armor pieces.
 - Reset closes the saved build and Undo opens it again, unless it was changed or deleted elsewhere.
+- A draft or saved build with an empty weapon or armor slot is called incomplete. It never reads as matching your equipped gear.
 - A preview says "Ready" only when every piece is found and usable and nothing around the build changed. `eligible` in `src/lib/planner/model.ts` decides what is usable.

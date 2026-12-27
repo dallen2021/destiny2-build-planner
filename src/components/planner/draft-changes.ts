@@ -34,8 +34,16 @@ export function unresolved(
 
 // A planned mod stops being a change once it is inserted in game. The model has
 // no option for "already installed", so it would call the whole piece invalid.
+// A hidden, disabled or empty socket (hash 0) proves nothing.
 const installed = (item: Item | undefined, mod: Mod) =>
-  !!item?.sockets.some((s) => s.index === mod.index && s.plugHash === mod.hash);
+  !!item?.sockets.some(
+    (s) =>
+      s.isVisible &&
+      s.isEnabled &&
+      s.plugHash > 0 &&
+      s.index === mod.index &&
+      s.plugHash === mod.hash,
+  );
 export function settle(draft: Draft, items: Item[]): Draft {
   let changed = false;
   const mods = Object.fromEntries(
@@ -49,18 +57,24 @@ export function settle(draft: Draft, items: Item[]): Draft {
   return changed ? { ...draft, mods } : draft;
 }
 // The planner keeps the whole plan and settles it on each sync, so a mod that is
-// taken out in game counts as a change again.
+// taken out in game counts as a change again. A newer choice for the same socket
+// wins over the plan.
 export function unsettle(settled: Draft, plan: Draft, items: Item[]): Draft {
   const mods = { ...settled.mods };
   for (const id of Object.values(settled.selected)) {
     const item = items.find((i) => i.id === id);
     const planned = plan.mods[id] ?? [];
-    if (!planned.some((m) => installed(item, m))) continue;
-    // Same order as the plan, so the two still compare as equal.
-    const rest = [...(settled.mods[id] ?? [])];
-    mods[id] = planned.flatMap((m) =>
-      installed(item, m) ? [m] : rest.splice(0, 1),
+    const now = settled.mods[id] ?? [];
+    const kept = planned.filter(
+      (m) => installed(item, m) && !now.some((n) => n.index === m.index),
     );
+    if (!kept.length) continue;
+    // Same order as the plan, so the two still compare as equal.
+    const place = (m: Mod) => {
+      const at = planned.findIndex((p) => p.index === m.index);
+      return at < 0 ? planned.length : at;
+    };
+    mods[id] = [...now, ...kept].sort((a, b) => place(a) - place(b));
   }
   return { ...settled, mods };
 }
@@ -128,6 +142,8 @@ export function brokenPins(draft: Draft, match: Match, armor: Item[]) {
   );
 }
 
+// Pass the whole plan, not the settled draft. Weapon mods that are already in
+// game are hidden from the settled one and would be lost.
 export function applyMatch(draft: Draft, match: Match, armor: Item[]): Draft {
   const picked = match.ids.map((id) => armor.find((i) => i.id === id));
   if (!picked.every((i) => !!i)) throw Error("A piece left the inventory");

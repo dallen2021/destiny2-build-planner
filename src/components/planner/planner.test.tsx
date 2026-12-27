@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Item } from "@/lib/planner/model";
 import { baseDraft, options, SLOTS } from "@/lib/planner/model";
 import { snapshot } from "@/lib/planner/library";
@@ -203,6 +203,107 @@ it("does not call a mod removed that was inserted while targets were open", asyn
   await wait();
   expect(text("dialog")).toContain(nighthawk.name);
   expect(text("dialog")).not.toContain("your draft mod");
+});
+
+describe("weapon perks that are planned and already in game", () => {
+  const weapon = SAMPLE.items.find(
+    (i) => i.id === draft.selected["Energy Weapons"],
+  )!;
+  const perk = (index: number) => {
+    const socket = weapon.sockets.find((s) => s.index === index)!;
+    const plug = socket.reusablePlugs.find(
+      (p) => p.canInsert && p.isEnabled && p.plugHash !== socket.plugHash,
+    )!;
+    return { index, hash: plug.plugHash };
+  };
+  const [done, todo] = [perk(2), perk(3)];
+  const plan = { [weapon.id]: [done, todo] };
+  const inserted = SAMPLE.items.map((i) =>
+    i.id === weapon.id
+      ? {
+          ...i,
+          sockets: i.sockets.map((s) =>
+            s.index === done.index ? { ...s, plugHash: done.hash } : s,
+          ),
+        }
+      : i,
+  );
+  async function saved() {
+    await press(/^Save build/);
+    await press("Update build");
+    return library()[0].draft.mods;
+  }
+  const inDialog = (selector: string) =>
+    act(async () =>
+      document.querySelector<HTMLElement>("dialog " + selector)!.click(),
+    );
+
+  it("stay after an optimizer result is used", async () => {
+    items = inserted;
+    await open(entry("a", { mods: plan }));
+    await press("Optimize armor");
+    await wait();
+    await press("Use in draft");
+    expect(await saved()).toMatchObject(plan);
+    // Taken out in game, both perks are changes to make again.
+    await refresh(SAMPLE.items);
+    await press(/^Compare build/);
+    expect(text("dialog")?.match(/Insert /g)).toHaveLength(2);
+  });
+
+  it("stay when armor mod changes are turned off", async () => {
+    items = inserted;
+    const mods = {
+      ...plan,
+      [nighthawk.id]: options(nighthawk, true).find((o) => o.mods.length)!.mods,
+    };
+    await open(entry("a", { mods, allowMods: true }));
+    await press("Edit targets");
+    await inDialog(".check-row input");
+    expect(text("dialog")).toContain("removes 1 armor mod from your draft");
+    await press("Set targets");
+    expect(await saved()).toEqual(plan);
+  });
+
+  it("stay when a refresh lands while targets are open", async () => {
+    items = inserted;
+    await open(entry("a", { mods: plan }));
+    await press("Edit targets");
+    await refresh(structuredClone(inserted));
+    await press("Set targets");
+    expect(await saved()).toEqual(plan);
+  });
+
+  it("stay when another perk of the same weapon changes", async () => {
+    items = inserted;
+    await open(entry("a", { mods: { [weapon.id]: [done] } }));
+    await press(/^Energy Weapons · CALUS/);
+    await press(/^Trait 1/);
+    await press(/^Threat Detector/);
+    if (find(/^Preview/)) await press(/^Preview/);
+    await press("Apply preview");
+    expect(await saved()).toEqual(plan);
+  });
+});
+
+it("never calls gear equipped while a slot is empty everywhere", async () => {
+  // Bungie left the kinetic weapon out of this sync and the build has none.
+  const selected = { ...draft.selected };
+  delete selected["Kinetic Weapons"];
+  items = items.filter((i) => i.id !== kinetic);
+  await open(entry("a", { selected }));
+  await press(/^Compare build/);
+  expect(text("dialog")).toContain("Nothing chosen for Kinetic");
+  expect(text("dialog")).toContain("Changes to make in gameUnknown");
+  expect(text("dialog")).not.toContain("matches your equipped gear");
+  await press("Close");
+  await press("Reset build");
+  await press("Reset draft");
+  expect(text(".draft-state")).toBe("Incomplete gear");
+  await press(/^Saved builds/);
+  await press("Preview Mine");
+  expect(text("dialog")).toContain("incomplete. Nothing saved for Kinetic");
+  expect(text("dialog")).not.toContain("already have this gear equipped");
 });
 
 it("explains a disabled Save next to an older notice", async () => {

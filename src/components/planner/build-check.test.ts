@@ -85,6 +85,16 @@ describe("saved build check", () => {
     expect(opened.selected.Helmet).toBe(helmet);
   });
 
+  it("names empty slots as incomplete, not equipped", () => {
+    const { "Kinetic Weapons": gone, ...selected } = draft.selected;
+    expect(gone).toBeTruthy();
+    const partial = { ...entry, draft: { ...draft, selected } };
+    const { gear } = checkBuild(partial, SAMPLE.items, hunter, "1");
+    expect(gear.filter((g) => g.state === "empty").map((g) => g.slot)).toEqual([
+      "Kinetic Weapons",
+    ]);
+  });
+
   it("treats a reused id with another item behind it as missing", () => {
     expect(state(edit(helmet, { itemHash: 1 }))).toBe("missing");
   });

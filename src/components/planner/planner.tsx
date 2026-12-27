@@ -80,6 +80,7 @@ import {
   detach,
   exoticClash,
   settle,
+  unsettle,
   undoStep,
   unresolved,
   weaponMods,
@@ -456,10 +457,9 @@ function Workbench({
   const changes = selected.filter(
     (i) => baseline.selected[i.slotName] !== i.id || draft.mods[i.id]?.length,
   );
+  const unfilled = [...WEAPONS, ...SLOTS].filter((s) => !draft.selected[s]);
   // Slots the draft leaves out, unlike the equipped gear.
-  const emptied = [...WEAPONS, ...SLOTS].filter(
-    (s) => baseline.selected[s] && !draft.selected[s],
-  );
+  const emptied = unfilled.filter((s) => baseline.selected[s]);
   const changeCount = changes.length + emptied.length;
   const clash = exoticClash(selected);
   const dirty = !sameDraft(
@@ -618,7 +618,7 @@ function Workbench({
       notify("Your inventory changed during the search. Optimize again.");
       return;
     }
-    update(applyMatch(draft, m, pool));
+    update(applyMatch(stored, m, pool));
     nav("planner");
     notify("Armor added to your draft");
   }
@@ -737,7 +737,8 @@ function Workbench({
       swap: (mods: Mod[]) => {
         const next = choose(stored, i, pool);
         if (mods.length) next.mods[i.id] = mods;
-        update(next);
+        // Perks of this copy that are in game already stay planned.
+        update(unsettle(next, stored, pool));
         notify(i.name + " added to draft" + (i === focus ? "" : discarded()));
         nav("planner");
         setSlot(i.slotName);
@@ -1045,7 +1046,9 @@ function Workbench({
                         ? "Unsaved draft"
                         : openId
                           ? "Saved"
-                          : "Equipped gear"}
+                          : unfilled.length > 0
+                            ? "Incomplete gear"
+                            : "Equipped gear"}
                   </span>
                 </div>
               ) : (
@@ -1462,10 +1465,15 @@ function Workbench({
               items={pool}
               onSave={(d, search) => {
                 // Only turning the option off clears mods. The form says so.
-                const next =
-                  draft.allowMods && !d.allowMods
-                    ? { ...d, mods: weaponMods(draft) }
-                    : d;
+                // The form copied the draft when it opened, so take mods from
+                // the current plan.
+                const next = {
+                  ...d,
+                  mods:
+                    draft.allowMods && !d.allowMods
+                      ? weaponMods(stored)
+                      : stored.mods,
+                };
                 update(next);
                 if (search) run(next);
                 else closePanel();
@@ -1526,7 +1534,8 @@ function Workbench({
               <div className="rule">
                 <h3>Changes to make in game</h3>
                 <span>
-                  {changeCount || (missing.length ? "Unknown" : "None")}
+                  {changeCount ||
+                    (missing.length || unfilled.length ? "Unknown" : "None")}
                 </span>
               </div>
               {missing.length > 0 && (
@@ -1535,16 +1544,16 @@ function Workbench({
                   these totals leave them out.
                 </p>
               )}
-              {emptied.length > 0 && (
+              {unfilled.length > 0 && (
                 <p className="negative">
                   Nothing chosen for{" "}
-                  {emptied.map((s) => s.replace(" Weapons", "")).join(", ")}.
-                  What you have equipped there isn’t part of this draft.
+                  {unfilled.map((s) => s.replace(" Weapons", "")).join(", ")}.
+                  This draft is incomplete.
                 </p>
               )}
               {!changes.length ? (
                 !missing.length &&
-                !emptied.length && (
+                !unfilled.length && (
                   <p className="quiet">
                     Your draft matches your equipped gear.
                   </p>

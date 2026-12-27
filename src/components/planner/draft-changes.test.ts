@@ -138,9 +138,10 @@ describe("a planned mod that was inserted in game", () => {
     expect(settle(draft, inserted).mods).toEqual({ elsewhere: [other] });
   });
   it("stays in the plan, in its place", () => {
-    const plan = { ...base, mods: { [piece.id]: [mod, other] } };
+    const second = { ...other, index: mod.index + 1 };
+    const plan = { ...base, mods: { [piece.id]: [mod, second] } };
     const settled = settle(plan, inserted);
-    expect(settled.mods).toEqual({ [piece.id]: [other] });
+    expect(settled.mods).toEqual({ [piece.id]: [second] });
     expect(unsettle(settled, plan, inserted)).toEqual(plan);
   });
   it("does not follow a piece that left the draft", () => {
@@ -150,6 +151,37 @@ describe("a planned mod that was inserted in game", () => {
     expect(
       unsettle({ ...plan, selected, mods: {} }, plan, inserted).mods,
     ).toEqual({});
+  });
+  it.each([
+    ["hidden", { isVisible: false }],
+    ["disabled", { isEnabled: false }],
+  ])("still counts when its socket is %s", (_, change) => {
+    const unsure = inserted.map((i) =>
+      i.id === piece.id
+        ? { ...i, sockets: i.sockets.map((s) => ({ ...s, ...change })) }
+        : i,
+    );
+    expect(settle(draft, unsure)).toBe(draft);
+  });
+  it("does not take an empty socket for an inserted mod", () => {
+    const plan = {
+      ...base,
+      mods: { [piece.id]: [{ index: mod.index, hash: 0 }] },
+    };
+    const empty = items.map((i) =>
+      i.id === piece.id
+        ? { ...i, sockets: i.sockets.map((s) => ({ ...s, plugHash: 0 })) }
+        : i,
+    );
+    expect(settle(plan, empty)).toBe(plan);
+  });
+  it("gives way to a newer choice for the same socket", () => {
+    const plan = { ...base, mods: { [piece.id]: [mod] } };
+    const newer = { index: mod.index, hash: mod.hash + 1 };
+    const next = { ...base, mods: { [piece.id]: [newer] } };
+    expect(unsettle(next, plan, inserted).mods).toEqual({
+      [piece.id]: [newer],
+    });
   });
   it("leaves every other plan alone", () => {
     expect(settle(draft, items)).toBe(draft);
