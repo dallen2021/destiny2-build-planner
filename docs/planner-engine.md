@@ -85,6 +85,20 @@ Review `game.json`, `catalog.json.gz` and `weapon-curves.json` together. The ful
 
 Bungie documents the [investment and display distinction](https://bungie-net.github.io/multi/schema_Destiny-Definitions-DestinyStatDefinition.html), [stat groups](https://bungie-net.github.io/multi/schema_Destiny-Definitions-DestinyStatGroupDefinition.html) and [limits of calculated stats](https://bungie-net.github.io/multi/schema_Destiny-Definitions-DestinyItemStatBlockDefinition.html). [DIM's stat calculations](https://github.com/DestinyItemManager/DIM/blob/e6f7ec0af14757faabf085ec2ed2cc936fddf206/src/app/inventory/store/stats.ts) provide a secondary reference for interpolation and rounding.
 
-## Integration boundary
+## Armor search
 
-Rerun the full suite when integrating the separate optimizer, Vault Clean or build intelligence branches. In particular, check a roll link, an owned copy with a planned stat mod, and a saved build after applying one change in game. The current draft fixes subclass and combat mods. A future subclass or artifact editor needs agreed selection, eligibility and saved-build semantics before its effects can be included in optimization.
+Character-bound searches resolve item identities before filtering. An ambiguous instance cannot be selected automatically or satisfy a pin. The search considers legal set and Exotic combinations and calculates a bound for each remaining subset of stats. This accounts for competing choices such as using one socket for either Health or Grenade. A zero target means the player has set no minimum, including when signed adjustments push an estimate below zero.
+
+A result contains at most three distinct gear combinations. Mod variants compete within each combination. Check `complete` before describing a result as exhaustive. Use `searchBlocked` for validation errors. A legal search can prove that the requirements are impossible with zero visits.
+
+## Vault Clean
+
+The profile request includes an independent Guardian roster. The API checks it against the returned characters, inventories and equipment, plus the vault and gear component coverage. An incomplete inventory marks the existing `partial` flag. Missing or malformed in-game loadout coverage returns `loadoutItems: null`. An explicitly empty list is valid. Keep IDs as strings throughout.
+
+Pass coverage failures to `reviewVault`. It preserves known protections and withholds advice on incomplete or conflicting copies. Such copies also stay out of duplicate scoring. The report is advisory and performs no item actions.
+
+## Subclass and artifact planning
+
+The [ability planning library](ability-planning.md) can evaluate a separate draft and suggest fragments. It shares the planner's definition version, stat order and rules for already installed gear choices. Use verified totals and only the selected gear to evaluate a plan. Load the library on demand.
+
+The current gear editor and optimizer keep the equipped subclass fixed. No subclass editor, artifact progression requests or changes to saved builds are included in this integration. A future UI should apply a verified fragment delta once and keep conditional or unknown sources separate.

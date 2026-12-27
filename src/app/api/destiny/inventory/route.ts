@@ -8,6 +8,7 @@ import {
   protectedLoadoutItems,
   type DestinyProfileResponse,
 } from "@/lib/destiny/inventory";
+import { hasInventoryCoverage } from "@/lib/destiny/profile-coverage";
 import { readSessionCookie, setSessionCookie } from "@/lib/session/cookies";
 import { freshSession } from "@/lib/session/refresh";
 import { sealSession, unsealSession } from "@/lib/session/session";
@@ -92,11 +93,7 @@ export async function GET(request: NextRequest) {
         manifestMissingDefinitionCount: hashes.filter(
           (h) => !definitions.inventoryItems[h],
         ).length,
-        partial:
-          stale ||
-          !profile.profileInventory?.data ||
-          !profile.characterInventories?.data ||
-          !profile.itemComponents?.stats?.data,
+        partial: stale || !hasInventoryCoverage(profile, data.items),
         membershipId: membership.membershipId,
         membershipType: membership.membershipType,
         membershipDisplayName: membership.displayName,
