@@ -34,22 +34,35 @@ export function unresolved(
 
 // A planned mod stops being a change once it is inserted in game. The model has
 // no option for "already installed", so it would call the whole piece invalid.
+const installed = (item: Item | undefined, mod: Mod) =>
+  !!item?.sockets.some((s) => s.index === mod.index && s.plugHash === mod.hash);
 export function settle(draft: Draft, items: Item[]): Draft {
   let changed = false;
   const mods = Object.fromEntries(
     Object.entries(draft.mods).flatMap(([id, list]) => {
       const item = items.find((i) => i.id === id);
-      const left = list.filter(
-        (m) =>
-          !item?.sockets.some(
-            (s) => s.index === m.index && s.plugHash === m.hash,
-          ),
-      );
+      const left = list.filter((m) => !installed(item, m));
       if (left.length !== list.length) changed = true;
       return left.length || left.length === list.length ? [[id, left]] : [];
     }),
   );
   return changed ? { ...draft, mods } : draft;
+}
+// The planner keeps the whole plan and settles it on each sync, so a mod that is
+// taken out in game counts as a change again.
+export function unsettle(settled: Draft, plan: Draft, items: Item[]): Draft {
+  const mods = { ...settled.mods };
+  for (const id of Object.values(settled.selected)) {
+    const item = items.find((i) => i.id === id);
+    const planned = plan.mods[id] ?? [];
+    if (!planned.some((m) => installed(item, m))) continue;
+    // Same order as the plan, so the two still compare as equal.
+    const rest = [...(settled.mods[id] ?? [])];
+    mods[id] = planned.flatMap((m) =>
+      installed(item, m) ? [m] : rest.splice(0, 1),
+    );
+  }
+  return { ...settled, mods };
 }
 
 // Armor or weapons that could never be equipped together. This can happen when

@@ -42,7 +42,13 @@ function button(name: string | RegExp) {
   if (!found) throw Error("No button " + name);
   return found;
 }
-const press = (name: string | RegExp) => act(async () => button(name).click());
+// A real press also moves focus.
+const press = (name: string | RegExp) =>
+  act(async () => {
+    const target = button(name);
+    target.focus();
+    target.click();
+  });
 const text = (selector: string) =>
   document.querySelector(selector)?.textContent?.replace(/\s+/g, " ");
 const saveButton = () => document.querySelector<HTMLButtonElement>(".save")!;
@@ -147,9 +153,37 @@ it("blocks an update when a refresh lands behind the save dialog", async () => {
   expect(library()[0].names[kinetic]).toBe("Ace of Spades");
 });
 
-it("opens a build whose planned mod is now inserted", async () => {
+it("keeps a planned mod through inserting it in game and taking it out", async () => {
   const mod = options(nighthawk, true).find((o) => o.mods.length)!.mods[0];
+  const inserted = SAMPLE.items.map((i) =>
+    i.id === nighthawk.id
+      ? {
+          ...i,
+          sockets: i.sockets.map((s) =>
+            s.index === mod.index ? { ...s, plugHash: mod.hash } : s,
+          ),
+        }
+      : i,
+  );
+  items = inserted;
   await open(entry("a", { mods: { [nighthawk.id]: [mod] } }));
+  expect(text(".draft-state")).toBe("Saved");
+  expect(text(".notice")).toBeUndefined();
+  expect(button(/^Compare build/).ariaLabel).not.toContain("changed");
+  await press(/^Save build/);
+  await press("Update build");
+  expect(library()[0].draft.mods).toEqual({ [nighthawk.id]: [mod] });
+  await refresh(SAMPLE.items);
+  expect(text(".draft-state")).toBe("Saved");
+  expect(button(/^Compare build/).ariaLabel).toContain("1 changed");
+});
+
+it("does not call a mod removed that was inserted while targets were open", async () => {
+  const mod = options(nighthawk, true).find((o) => o.mods.length)!.mods[0];
+  await open(
+    entry("a", { pins: [nighthawk.id], mods: { [nighthawk.id]: [mod] } }),
+  );
+  await press("Edit targets");
   await refresh(
     items.map((i) =>
       i.id === nighthawk.id
@@ -162,8 +196,33 @@ it("opens a build whose planned mod is now inserted", async () => {
         : i,
     ),
   );
-  expect(text(".draft-state")).toBe("Saved");
+  // The one in the dialog. The page has its own.
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("dialog .primary")!.click(),
+  );
+  await wait();
+  expect(text("dialog")).toContain(nighthawk.name);
+  expect(text("dialog")).not.toContain("your draft mod");
+});
+
+it("explains a disabled Save next to an older notice", async () => {
+  const mod = options(nighthawk, true).find((o) => o.mods.length)!.mods[0];
+  await open({
+    ...entry("a", { mods: { [nighthawk.id]: [mod] } }),
+    version: "older",
+  });
+  expect(text(".notice")).toContain("Game definitions changed");
   expect(saveButton().disabled).toBe(false);
+  await refresh(
+    items.map((i) =>
+      i.id === nighthawk.id
+        ? { ...i, sockets: i.sockets.map((s) => ({ ...s, reusablePlugs: [] })) }
+        : i,
+    ),
+  );
+  expect(saveButton().disabled).toBe(true);
+  expect(text(".notice")).toContain("Game definitions changed");
+  expect(text(".notice")).toContain("Incomplete gear or unavailable mods");
 });
 
 it("lists draft mods an optimizer result drops, and Undo restores them", async () => {
@@ -210,6 +269,10 @@ it("reconnects a saved build when a reset is undone", async () => {
   await open(entry("a"));
   await press("Reset build");
   await press("Reset draft");
+  expect(text(".draft-state")).toBe("Equipped gear");
+  await press(/^Save build/);
+  expect(find("Update build")).toBeUndefined();
+  await press("Close");
   await press("Undo");
   expect(text(".draft-state")).toBe("Saved");
   await press(/^Save build/);
@@ -230,6 +293,8 @@ it("keeps a build saved here open when another tab deletes a different one", asy
     window.dispatchEvent(new StorageEvent("storage", { key }));
   });
   expect(text(".draft-state")).not.toBe("Saved");
+  await press(/^Save build/);
+  expect(find("Update build")).toBeUndefined();
 });
 
 it("keeps an item's draft mod when it is pinned after a refresh", async () => {
@@ -244,12 +309,15 @@ it("keeps an item's draft mod when it is pinned after a refresh", async () => {
   expect(button(/^Compare build/).ariaLabel).toContain("1 changed");
 });
 
-it("does not call a draft with an empty weapon slot equipped gear", async () => {
-  const { "Kinetic Weapons": gone, ...selected } = draft.selected;
-  expect(gone).toBe(kinetic);
+it.each([
+  ["Kinetic Weapons", "Kinetic"],
+  ["Helmet", "Helmet"],
+])("does not call a draft without a %s equipped gear", async (slot, label) => {
+  const selected = { ...draft.selected };
+  delete selected[slot];
   await open(entry("a", { selected }));
   await press(/^Compare build/);
-  expect(text("dialog")).toContain("Nothing chosen for Kinetic");
+  expect(text("dialog")).toContain("Nothing chosen for " + label);
   expect(text("dialog")).not.toContain("matches your equipped gear");
 });
 
@@ -262,4 +330,58 @@ it("does not save two Exotic weapons", async () => {
   );
   expect(saveButton().disabled).toBe(true);
   expect(text(".notice")).toContain("Only one Exotic weapon");
+});
+
+it("does not offer to overwrite a build that another tab edited", async () => {
+  await open(entry("a"));
+  const edited = library();
+  edited[0].draft.targets = [1, 1, 1, 1, 1, 1];
+  localStorage.setItem(key, JSON.stringify(edited));
+  await act(async () => {
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  });
+  await press(/^Save build/);
+  expect(find("Update build")).toBeUndefined();
+});
+
+it("focuses the build when deleting it fails", async () => {
+  await open(entry("a"), { ...entry("b"), draft: { ...draft, name: "Other" } });
+  await press(/^Saved builds/);
+  button("Delete Other").focus();
+  await press("Delete Other");
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw Error("full");
+  });
+  await press("Delete copy");
+  expect(button("Delete Other").disabled).toBe(true);
+  expect(document.activeElement?.getAttribute("data-build")).toBe("b");
+});
+
+it("does not move focus to a build whose Guardian is gone", async () => {
+  const gone = { ...entry("b"), character: "gone" };
+  gone.draft = { ...draft, name: "Other" };
+  await open(entry("a"), gone);
+  await press(/^Saved builds/);
+  await press("Open Other");
+  await press("Open Other");
+  await press("Dismiss");
+  expect(document.activeElement).not.toBe(button("Delete Other"));
+});
+
+it("keeps the stats bar and its focus across the phone width", async () => {
+  const media = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal("matchMedia", () => media);
+  await open(entry("a"));
+  const optimize = button("Optimize");
+  const stage = document.querySelector(".stage");
+  optimize.focus();
+  for (const matches of [true, false]) {
+    await act(async () => {
+      media.matches = matches;
+      media.dispatchEvent(new Event("change"));
+    });
+    const bar = document.querySelector(".quickbar")!;
+    expect(matches ? bar.nextSibling : bar.previousSibling).toBe(stage);
+    expect(document.activeElement).toBe(optimize);
+  }
 });

@@ -483,7 +483,9 @@ export function SavedBuilds({
     if (!target || document.querySelector("dialog")) return;
     deleting.current = null;
     previewing.current = null;
-    if (document.activeElement !== document.body) return;
+    // A button that was just disabled can still be the active element.
+    const active = document.activeElement;
+    if (active !== document.body && !active?.matches(":disabled")) return;
     const cards = Array.from(
       root.current?.querySelectorAll<HTMLElement>("[data-build]") ?? [],
     );
@@ -548,7 +550,8 @@ export function SavedBuilds({
                 setPreview(entry.id);
               }}
               onOpen={() => {
-                previewing.current = { id: entry.id, index };
+                // Without its Guardian, a build opens no dialog to return from.
+                if (character) previewing.current = { id: entry.id, index };
                 onOpen(entry);
               }}
               onDelete={() => {

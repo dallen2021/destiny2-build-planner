@@ -262,6 +262,9 @@ type Panel =
   | "replace"
   | null;
 
+// Already says what to do, so the general notice is left out after it.
+const replacements = "Choose replacements for unavailable items or mods: ";
+
 // guardian.css puts the stats bar above the gear at this width. The markup
 // follows, so Tab moves down the page.
 const phoneWidth = "(max-width: 720px)";
@@ -453,8 +456,8 @@ function Workbench({
   const changes = selected.filter(
     (i) => baseline.selected[i.slotName] !== i.id || draft.mods[i.id]?.length,
   );
-  // Weapons the draft leaves out. Empty armor is reported as incomplete.
-  const emptied = WEAPONS.filter(
+  // Slots the draft leaves out, unlike the equipped gear.
+  const emptied = [...WEAPONS, ...SLOTS].filter(
     (s) => baseline.selected[s] && !draft.selected[s],
   );
   const changeCount = changes.length + emptied.length;
@@ -485,9 +488,10 @@ function Workbench({
   function update(next: Draft, id?: string) {
     setHistory((h) => [
       ...h.slice(-29),
-      id == null ? { draft } : { draft, id: openId },
+      { draft: stored, ...(id != null && { id: openId }) },
     ]);
-    replace(next);
+    // An edit that leaves mods alone keeps the whole plan.
+    replace(next.mods === draft.mods ? { ...next, mods: stored.mods } : next);
     if (id != null) open(id);
     peek(undefined);
   }
@@ -548,7 +552,7 @@ function Workbench({
   }
   function switchHero(id: string) {
     if (id === hero) return;
-    stash.current.set(hero, { draft, id: openId, history });
+    stash.current.set(hero, { draft: stored, id: openId, history });
     cacheDrafts((map) => ({ ...map, [hero]: draft }));
     selectHero(id);
     const cached = stash.current.get(id);
@@ -597,7 +601,7 @@ function Workbench({
   function run(d: Draft, tryId?: string) {
     setRequest({
       items: pool.filter((i) => i.kind === "armor"),
-      draft: d,
+      draft: settle(d, items),
       cls: character.classType,
       character: hero,
       offset,
@@ -625,7 +629,8 @@ function Workbench({
       (e) => e.id === openId && e.character === hero,
     );
     const id = copy || !current ? crypto.randomUUID() : current.id;
-    const next = { ...draft, name: name.trim() };
+    // The whole plan, including mods that are in game already.
+    const next = { ...stored, name: name.trim() };
     const entry = snapshot(
       id,
       next,
@@ -677,9 +682,7 @@ function Workbench({
     const changed = drift(entry, data.manifestVersion, now);
     warn(
       missing.length
-        ? "Choose replacements for unavailable items or mods: " +
-            missing.join(", ") +
-            "."
+        ? replacements + missing.join(", ") + "."
         : [
             changed.definitions &&
               "Game definitions changed since this build was saved.",
@@ -732,7 +735,7 @@ function Workbench({
         ? (t: Parameters<typeof toggleTag>[1]) => toggleTag(i.id, t)
         : undefined,
       swap: (mods: Mod[]) => {
-        const next = choose(draft, i, pool);
+        const next = choose(stored, i, pool);
         if (mods.length) next.mods[i.id] = mods;
         update(next);
         notify(i.name + " added to draft" + (i === focus ? "" : discarded()));
@@ -744,7 +747,7 @@ function Workbench({
         const next =
           pinned || draft.selected[i.slotName] === i.id
             ? draft
-            : choose(draft, i, pool);
+            : choose(stored, i, pool);
         update({
           ...next,
           pins: pinned
@@ -783,8 +786,35 @@ function Workbench({
       },
     };
   }
+  // Keyed, so crossing the phone width moves these and keeps focus.
+  const stage = (
+    <div key="stage" className="stage">
+      <Stage3D
+        key={hero}
+        theme={background.active}
+        armor={armor}
+        female={character.genderType === 1}
+        poster={
+          sample &&
+          armor.length === 5 &&
+          armor.every((i) => i.isEquipped && i.characterId === hero)
+            ? character.className.toLowerCase()
+            : undefined
+        }
+      />
+      <section className="rail weapons" aria-label="Weapons in draft">
+        <Subclass item={subclass} onPick={() => setPanel("subclass")} />
+        <h2>Weapons</h2>
+        {WEAPONS.map(renderSlot)}
+      </section>
+      <section className="rail armors" aria-label="Armor in draft">
+        <h2>Armor</h2>
+        {SLOTS.map(renderSlot)}
+      </section>
+    </div>
+  );
   const quickbar = (
-    <div className="quickbar">
+    <div key="quickbar" className="quickbar">
       <span className="quick-stats" aria-hidden="true">
         {order.map((i) => (
           <span key={i} data-short={points[i] < draft.targets[i] || undefined}>
@@ -1096,11 +1126,11 @@ function Workbench({
                       " can be equipped. Replace " +
                       clash.names.join(" or ") +
                       " before saving."
-                    : warning
-                      ? ""
-                      : problem
-                        ? "Incomplete gear or unavailable mods. Select replacement pieces or reset."
-                        : "Partial inventory or stale definitions. Check Bungie before relying on these results."}
+                    : problem
+                      ? !warning.startsWith(replacements) &&
+                        "Incomplete gear or unavailable mods. Select replacement pieces or reset."
+                      : !warning &&
+                        "Partial inventory or stale definitions. Check Bungie before relying on these results."}
               </span>
               {savingDisabled && (
                 <button
@@ -1117,35 +1147,7 @@ function Workbench({
           )}
           {view === "planner" && (
             <div className="workspace">
-              {phone && quickbar}
-              <div className="stage">
-                <Stage3D
-                  key={hero}
-                  theme={background.active}
-                  armor={armor}
-                  female={character.genderType === 1}
-                  poster={
-                    sample &&
-                    armor.length === 5 &&
-                    armor.every((i) => i.isEquipped && i.characterId === hero)
-                      ? character.className.toLowerCase()
-                      : undefined
-                  }
-                />
-                <section className="rail weapons" aria-label="Weapons in draft">
-                  <Subclass
-                    item={subclass}
-                    onPick={() => setPanel("subclass")}
-                  />
-                  <h2>Weapons</h2>
-                  {WEAPONS.map(renderSlot)}
-                </section>
-                <section className="rail armors" aria-label="Armor in draft">
-                  <h2>Armor</h2>
-                  {SLOTS.map(renderSlot)}
-                </section>
-              </div>
-              {!phone && quickbar}
+              {phone ? [quickbar, stage] : [stage, quickbar]}
               <aside className="stats-pane" aria-label="Armor stats">
                 <div className="rule">
                   <h2>Armor stats</h2>
@@ -1537,7 +1539,7 @@ function Workbench({
                 <p className="negative">
                   Nothing chosen for{" "}
                   {emptied.map((s) => s.replace(" Weapons", "")).join(", ")}.
-                  Your equipped weapon there isn’t part of this draft.
+                  What you have equipped there isn’t part of this draft.
                 </p>
               )}
               {!changes.length ? (

@@ -7,7 +7,7 @@ import {
   type Item,
   type LibraryEntry,
 } from "@/lib/planner/model";
-import { settle } from "./draft-changes";
+import { settle, unsettle } from "./draft-changes";
 
 export type Gear = {
   slot: string;
@@ -44,9 +44,14 @@ export function activeSubclass(items: Item[], character?: string) {
   )?.name;
 }
 
-// The planner and the preview open a build the same way.
+// The planner and the preview open a build the same way. Only mods that are not
+// in game yet are validated, but the draft keeps the whole plan.
 export function openBuild(entry: LibraryEntry, items: Item[]) {
-  return restore({ ...entry, draft: settle(entry.draft, items) }, items);
+  const { draft, missing } = restore(
+    { ...entry, draft: settle(entry.draft, items) },
+    items,
+  );
+  return { draft: unsettle(draft, entry.draft, items), missing };
 }
 
 // What changed around a saved build since it was stored.
@@ -78,7 +83,7 @@ export function checkBuild(
   character: CharacterSummary | undefined,
   version: string,
 ) {
-  const { draft } = openBuild(entry, items);
+  const draft = settle(openBuild(entry, items).draft, items);
   const gear = gearFor(entry, new Map(items.map((i) => [i.id, i]))).map((g) => {
     const { item } = g;
     const state: GearState = g.missing

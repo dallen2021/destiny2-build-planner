@@ -18,6 +18,7 @@ import {
   detach,
   exoticClash,
   settle,
+  unsettle,
   pieceChanges,
   undoStep,
   unresolved,
@@ -135,6 +136,20 @@ describe("a planned mod that was inserted in game", () => {
 
   it("is no longer a change", () => {
     expect(settle(draft, inserted).mods).toEqual({ elsewhere: [other] });
+  });
+  it("stays in the plan, in its place", () => {
+    const plan = { ...base, mods: { [piece.id]: [mod, other] } };
+    const settled = settle(plan, inserted);
+    expect(settled.mods).toEqual({ [piece.id]: [other] });
+    expect(unsettle(settled, plan, inserted)).toEqual(plan);
+  });
+  it("does not follow a piece that left the draft", () => {
+    const plan = { ...base, mods: { [piece.id]: [mod] } };
+    const { Helmet, ...selected } = base.selected;
+    expect(Helmet).toBe(piece.id);
+    expect(
+      unsettle({ ...plan, selected, mods: {} }, plan, inserted).mods,
+    ).toEqual({});
   });
   it("leaves every other plan alone", () => {
     expect(settle(draft, items)).toBe(draft);
