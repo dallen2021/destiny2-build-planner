@@ -1,4 +1,5 @@
 import { indexItemCopies } from "../destiny/item-copies";
+import { readAbilityDraft } from "./abilities/records";
 import type { DestinyInventoryApiPayload } from "../destiny/inventory";
 import type { LibraryEntry, Draft, Item } from "./model";
 import { eligible, selectedOption, SLOTS, WEAPONS } from "./model";
@@ -13,10 +14,17 @@ export { loadLibrary } from "./library-records";
 
 export function sameDraft(a: Draft, b: Draft) {
   const canonical = (d: Draft) => {
+    const stored = readAbilityDraft(d);
+    if (stored.status === "stored") {
+      // The order of perk clicks does not change an allocation.
+      stored.value.plan.artifact?.perkHashes.sort((a, b) => a - b);
+    }
     // Editing independent sockets in a different order has no effect.
     // Target indices, on the other hand, identify particular stats.
     const normalized = {
       ...d,
+      abilities:
+        stored.status === "stored" ? stored.value : (d.abilities ?? undefined),
       ranking: d.ranking ?? "stat",
       pins: [...d.pins].sort(),
       excluded: [...d.excluded].sort(),

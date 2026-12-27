@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { abilityWriteError } from "./abilities/records";
 import type { Item, LibraryEntry, Mod } from "./model";
 
 const record = z.record(z.string(), z.string());
@@ -102,8 +103,14 @@ export function checkReferences(
   const orphanedMods = Object.entries(draft.mods).some(
     ([id, choices]) => choices.length > 0 && !selectedIds.has(id),
   );
+  const abilityError = abilityWriteError(draft, previous?.draft);
   return {
-    ok: !unresolvedSlots.length && !orphanedPins && !orphanedMods,
+    ok:
+      !unresolvedSlots.length &&
+      !orphanedPins &&
+      !orphanedMods &&
+      !abilityError,
+    ...(abilityError && { abilityError }),
     unresolvedSlots,
     orphanedPins,
     orphanedMods,
@@ -122,6 +129,7 @@ export function validateLibraryWrite(
     const prior = old.get(entry.id);
     if (prior && JSON.stringify(prior) === JSON.stringify(entry)) continue;
     const check = checkReferences(entry, prior);
+    if (check.abilityError) throw Error(check.abilityError);
     if (check.unresolvedSlots.length)
       throw Error(
         "Cannot save unresolved gear in " + check.unresolvedSlots.join(", "),

@@ -28,6 +28,9 @@ export type Draft = {
   sets: Record<string, number>;
   allowMods: boolean;
   mods: Record<string, Mod[]>;
+  // Preserve future/unsupported versions when editing another saved build.
+  // Use readAbilityDraft and withAbilityDraft at the boundary.
+  abilities?: unknown;
 };
 export type LibraryEntry = {
   id: string;

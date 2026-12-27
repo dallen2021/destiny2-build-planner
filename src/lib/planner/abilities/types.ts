@@ -1,6 +1,5 @@
 import type { Item, Draft } from "../model";
 
-// Proposed sidecar only. No fields are added to Draft, LibraryEntry or the worker.
 export type GuardianClass = 0 | 1 | 2;
 export type Role =
   | "classAbility"
@@ -83,6 +82,12 @@ export type AbilityPlan = {
   sockets: Record<number, number>;
   /** Omission means no artifact selected for planning. */
   artifact?: ArtifactPlan;
+};
+/** User choices only. Live account evidence belongs to the current refresh. */
+export type AbilityDraft = {
+  plan: AbilityPlan;
+  /** Optional total point budget for a simulation, never copied from Bungie. */
+  artifactPoints?: number;
 };
 export type AbilityContext = {
   characterClass?: GuardianClass;
