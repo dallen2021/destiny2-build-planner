@@ -108,12 +108,23 @@ export function lookupBundle(db: DatabaseSync, hashes: number[]) {
   return definitions;
 }
 
-export async function readWorld(apiKey: string, hashes: number[]) {
+async function worldIndex(apiKey: string) {
   loading ??= openIndex(apiKey).finally(() => {
     loading = undefined;
   });
+  return loading;
+}
+
+// Account-specific Collections checks require a current manifest. They
+// cannot safely fall back to the last known item-to-collectible mapping.
+export async function currentWorld(apiKey: string, version: string) {
+  const index = await worldIndex(apiKey);
+  return index.version === version ? index.db : null;
+}
+
+export async function readWorld(apiKey: string, hashes: number[]) {
   let stale = false;
-  const index = await loading.catch((error) => {
+  const index = await worldIndex(apiKey).catch((error) => {
     if (!current) throw error;
     stale = true;
     return current;
