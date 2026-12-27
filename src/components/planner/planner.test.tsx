@@ -1770,6 +1770,9 @@ describe("importing builds", () => {
     });
     expect(third().checked).toBe(false);
     expect(find("Import 1 build")).toBeDefined();
+    // Another file is a new question.
+    await choose([saved("e", "Fifth"), saved("c", "Third")]);
+    expect(third().checked).toBe(true);
   });
 
   it("ignores a slow file once another was chosen or the dialog closed", async () => {
