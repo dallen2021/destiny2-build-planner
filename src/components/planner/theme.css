@@ -18,6 +18,7 @@
   --control: 40px;
   --tabs: 0px;
   position: relative;
+  isolation: isolate;
   min-height: 100dvh;
   overflow-x: clip;
   padding-bottom: var(--tabs);

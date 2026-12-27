@@ -1,7 +1,6 @@
 /* The build screen: sky, Guardian, gear rails and totals. */
 .planner .observatory {
   position: relative;
-  isolation: isolate;
   padding: 20px 0 26px;
 }
 .planner .workspace {
@@ -38,7 +37,8 @@
   grid-column: 3;
 }
 .planner .rail h2 {
-  padding-bottom: 6px;
+  padding: 6px 10px;
+  background: #0a0f17e0;
   border-bottom: 1px solid var(--line-strong);
 }
 .planner .weapons h2 {
@@ -48,14 +48,14 @@
   display: flex;
   align-items: stretch;
   border-left: 2px solid transparent;
-  background: #0a0f17b8;
+  background: #0a0f17e0;
 }
 .planner .slot:hover {
   background: #131b28e6;
 }
 .planner .slot[data-active] {
   border-left-color: var(--gold);
-  background: linear-gradient(90deg, #f4cb8230, #0a0f17c4 70%);
+  background: linear-gradient(90deg, #f4cb8230, transparent 70%) #0a0f17e6;
 }
 .planner :is(.slot-open, .subclass-slot) {
   display: flex;
@@ -115,6 +115,7 @@
 .planner .subclass-slot {
   flex: none;
   padding-left: 11px;
+  background: #0a0f17e0;
 }
 .planner .subclass-slot:hover strong {
   color: var(--gold-bright);
@@ -186,7 +187,7 @@
   gap: 8px;
   padding: 5px 11px;
   transform: translateX(-50%);
-  background: #080d16d9;
+  background: #080d16f0;
   color: var(--soft);
   font-size: 12.5px;
   white-space: nowrap;
@@ -238,13 +239,13 @@
 .planner .stage-tools .planner-select {
   flex: 1 1 130px;
   max-width: 172px;
-  background: #0b1018d9;
+  background: #0b1018f0;
 }
 .planner .camera-tools {
   display: flex;
   border: 1px solid var(--line-strong);
   border-radius: 2px;
-  background: #0b1018d9;
+  background: #0b1018f0;
 }
 .planner .tool-icon {
   display: grid;
@@ -398,74 +399,6 @@
   display: none;
 }
 
-/* Sky */
-.planner .horizon {
-  position: absolute;
-  inset: 0 auto 0 50%;
-  z-index: -2;
-  width: 100vw;
-  overflow: hidden;
-  transform: translateX(-50%);
-  border-bottom: 1px solid var(--line);
-  pointer-events: none;
-}
-.planner :is(.horizon-sky, .theme-picker button span) {
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: cover;
-  image-rendering: pixelated;
-}
-.planner .horizon-sky {
-  position: absolute;
-  left: 50%;
-  height: 100%;
-  min-width: 100%;
-  aspect-ratio: 512/224;
-  transform: translateX(-50%);
-}
-/* Slow, stationary pinpoints on the same pixel grid as the sky. */
-.planner .horizon-sky i {
-  position: absolute;
-  top: 17%;
-  left: 39%;
-  width: calc(100% / 512);
-  height: calc(100% / 224);
-  background: #dcf0ff;
-  animation: star-light 7s steps(8) infinite alternate;
-}
-.planner .horizon-sky i:nth-child(2) {
-  top: 23%;
-  left: 65%;
-  animation-delay: -5s;
-}
-.planner .horizon-sky i:nth-child(3) {
-  top: 31%;
-  left: 35%;
-  animation-delay: -3s;
-}
-.planner .horizon-sky i:nth-child(4) {
-  top: 12%;
-  left: 59%;
-  animation-delay: -9s;
-}
-@keyframes star-light {
-  from {
-    opacity: 0.07;
-  }
-  to {
-    opacity: 0.8;
-  }
-}
-.planner .horizon::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(#070b11b3, transparent 34%),
-    linear-gradient(0deg, var(--bg), transparent 26%),
-    linear-gradient(90deg, #070b11d9, #070b1166 24% 62%, #070b11d9 84%);
-}
-
 /* Theme picker */
 .planner .theme-toggle {
   display: flex;
@@ -478,7 +411,7 @@
 .planner .theme-toggle:is(:hover, [aria-expanded="true"]) {
   color: var(--gold);
 }
-.planner .theme-toggle span {
+.planner .theme-toggle canvas {
   width: 30px;
   height: 19px;
   border: 1px solid var(--line-strong);
@@ -520,7 +453,7 @@
   gap: 7px;
   font-size: 13px;
 }
-.planner .theme-panel button span {
+.planner .theme-panel button canvas {
   flex-basis: 100%;
   aspect-ratio: 512/224;
   outline: 1px solid var(--line-strong);
@@ -528,7 +461,7 @@
 .planner
   .theme-panel
   button:is(:hover, :focus-visible, [aria-pressed="true"])
-  span {
+  canvas {
   outline: 2px solid var(--gold);
 }
 .planner .theme-panel button[aria-pressed="true"] {
@@ -541,13 +474,17 @@
   flex-wrap: nowrap;
   gap: 12px;
 }
-.planner .theme-panel > button span {
+.planner .theme-panel > button canvas {
   flex: 0 0 38%;
-  aspect-ratio: 2;
-  image-rendering: auto;
 }
-.planner .theme-panel > button small {
+.planner .theme-panel p {
   color: var(--soft);
+  font-size: 12.5px;
+}
+@media (pointer: coarse) {
+  .planner .theme-panel p {
+    display: none;
+  }
 }
 
 @media (max-width: 1240px) {
@@ -708,7 +645,6 @@
     padding: 4px 0 4px 5px;
   }
   .planner .subclass-slot {
-    background: #0a0f17b8;
     padding-left: 7px;
   }
   .planner :is(.slot .tile-icon, .slot .tile-empty, .subclass-face) {
@@ -749,13 +685,6 @@
   }
   .planner .quickbar .primary {
     padding: 0 12px;
-  }
-  .planner .horizon {
-    top: -130px;
-    left: 0;
-    width: calc(100vw + 210px);
-    margin-left: -224px;
-    transform: none;
   }
 }
 @media (max-width: 350px) {

@@ -54,7 +54,6 @@ npm run test
 npm run lint
 npm run build
 npm run docs:bungie-api
-npm run render:horizon
 ```
 
 ## Planner
@@ -70,9 +69,10 @@ npm run render:horizon
 - Rotate the draft Guardian by dragging or using the left and right arrow keys.
   Preview a shader, change the pose or zoom in to inspect the armor. These
   changes stay in the viewer. They do not affect equipped gear or saved builds.
-- Starfall is the default animated space background. Use the pause button
-  beside zoom to freeze it. A saved pause or reduced motion setting disables
-  autoplay. The other eight scenes still start stationary by default.
+- The background is a live pixel scene. Move the mouse to push it and drag to
+  stretch it. Tap an open area on a phone. Starfall is the default. Use the
+  pause button beside zoom to freeze it. A saved pause or reduced motion setting
+  disables autoplay.
 - Open Themes beside the Guardian selector to try another scene. Hover or
   focus a tile to preview it, then select it to save your preference.
   Share the resulting link to show the same scene on another device.

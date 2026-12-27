@@ -18,6 +18,7 @@ production. Require independent verification of the registered callbacks and
 equipped totals on consenting accounts for a production release.
 
 Rules and contracts
+
 - https://www.bungie.net/7/en/News/Article/destiny_update_9_0_0_1
 - https://www.bungie.net/7/en/News/Article/destiny_update_9_7_0
 - https://www.bungie.net/7/en/News/Article/destiny_update_9_7_0_1
@@ -41,14 +42,22 @@ production credentials separate.
 
 ### Rendering and motion
 
-Run `npm run render:horizon` to regenerate the background assets. The
-default Starfall scene uses five procedural WebP layers and CSS animation.
-The generator calculates atmosphere, lighting and ring shadows offline.
-Only the 3D viewer needs WebGL. Pause holds the current frame and saves the
-motion preference. A reduced motion setting prevents autoplay.
+The background is drawn live on a small 2D canvas and scaled up into pixel
+blocks. `pixel-scenes.ts` holds the colors, clouds and world for all nine
+scenes. `pixel-field.ts` draws a scene and moves its blocks. `horizon.tsx`
+sizes it to the screen and connects the mouse. Moving the mouse pushes the
+picture, dragging stretches it, and it springs back. Buttons, gear and panels
+keep their own clicks and drags. Dragging the Guardian only turns it. Dragging
+the space beside it turns it and stretches the picture. Only the 3D viewer needs WebGL.
 
-The Themes menu also includes eight 512 × 224 pixel landscapes with optional
-star shimmer. Keep the center quiet and landmarks within the phone crop.
+Every scene animates by default. Pause holds the current frame, turns off the
+mouse effects and saves the motion preference. A reduced motion setting
+prevents autoplay. Scenes brighten around the Guardian and stay dim behind
+text, so check text contrast after changing a scene's colors.
+
+The app no longer uses the earlier WebP landscapes, `npm run render:horizon` or
+`scripts/landscapes`. The `*-rest.webp` Guardian posters are still in use.
+
 A shared link like `/?theme=starfall` shows the scene without changing a
 saved choice. Only selecting a tile writes the background preference.
 

@@ -3,12 +3,16 @@
   scroll-margin-top: 8px;
 }
 .planner .arsenal[data-tray] {
-  margin-top: 22px;
+  margin-top: 8px;
+  padding-top: 10px;
 }
 .planner .browser-tools {
   position: relative;
   z-index: 4;
   background: var(--bg);
+}
+.planner .arsenal[data-tray] .browser-tools {
+  background: none;
 }
 @media (min-width: 1001px) and (min-height: 700px) {
   .planner

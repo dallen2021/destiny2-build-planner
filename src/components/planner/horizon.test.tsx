@@ -9,6 +9,9 @@ import {
   useSkyMotion,
   type Theme,
 } from "./horizon";
+import * as pixels from "./pixel-field";
+
+vi.mock("./pixel-field", { spy: true });
 
 function Picker({ theme }: { theme?: string }) {
   const bg = useBackground(theme);
@@ -29,6 +32,8 @@ const button = (label: string) =>
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // jsdom cannot draw. The scene must cope without a canvas.
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   window.history.replaceState(null, "", "/");
   root = createRoot(document.body.appendChild(document.createElement("div")));
 });
@@ -36,6 +41,7 @@ afterEach(() => {
   act(() => root.unmount());
   document.body.replaceChildren();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   localStorage.clear();
 });
 
@@ -126,19 +132,19 @@ it("starts Starfall on a clean visit and honors a saved landscape", () => {
   expect(localStorage.getItem("d2bp:theme")).toBe("blue-hour");
 });
 
-it("autoplays only Starfall by default and keeps its layers mounted through a pause", () => {
+it("animates every scene by default and keeps it mounted through a pause", () => {
   mockMotion(false);
   act(() => root.render(<AnimatedScene theme="blue-hour" />));
-  expect(document.querySelector(".horizon-sky i")).toBeNull();
+  const scene = document.querySelector(".horizon");
+  expect(scene?.getAttribute("data-moving")).toBe("true");
   act(() => root.render(<AnimatedScene theme="starfall" />));
-  const scene = document.querySelector(".starfall");
   expect(scene?.getAttribute("data-moving")).toBe("true");
   act(() => button("Pause").click());
   expect(scene?.getAttribute("data-moving")).toBe("false");
   expect(localStorage.getItem("d2bp:motion")).toBe("off");
   act(() => root.render(null));
   act(() => root.render(<AnimatedScene theme="starfall" />));
-  expect(document.querySelector(".starfall")?.getAttribute("data-moving")).toBe(
+  expect(document.querySelector(".horizon")?.getAttribute("data-moving")).toBe(
     "false",
   );
   act(() => button("Play").click());
@@ -149,11 +155,118 @@ it("respects reduced motion even with a saved play preference", () => {
   const media = mockMotion(true);
   localStorage.setItem("d2bp:motion", "on");
   act(() => root.render(<AnimatedScene theme="starfall" />));
-  const scene = document.querySelector(".starfall");
+  const scene = document.querySelector(".horizon");
   expect(scene?.getAttribute("data-moving")).toBe("false");
   act(() => {
     media.matches = false;
     media.dispatchEvent(new Event("change"));
   });
   expect(scene?.getAttribute("data-moving")).toBe("true");
+});
+
+function stage() {
+  // jsdom has no layout, and an empty screen gets no scene.
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 800, 600),
+  );
+  vi.mocked(pixels.createField).mockClear();
+  act(() =>
+    root.render(
+      <div className="planner">
+        <Horizon theme="starfall" moving />
+        <main>
+          <canvas className="guardian" />
+          <button>Gear</button>
+        </main>
+      </div>,
+    ),
+  );
+  const made = vi.mocked(pixels.createField).mock.results;
+  const field = made[made.length - 1].value as pixels.PixelField;
+  const push = vi.spyOn(field, "push");
+  const burst = vi.spyOn(field, "burst");
+  function send(
+    type: string,
+    on: string,
+    x: number,
+    init: PointerEventInit = {},
+  ) {
+    const event = new MouseEvent("pointer" + type, {
+      bubbles: true,
+      clientX: x,
+      clientY: 40,
+      ...init,
+    });
+    Object.defineProperty(event, "pointerType", {
+      value: init.pointerType ?? "mouse",
+    });
+    document.querySelector(on)!.dispatchEvent(event);
+  }
+  const stretching = () =>
+    document.documentElement.hasAttribute("data-stretching");
+  return { push, burst, send, stretching };
+}
+
+it("pushes on hover and stretches further on a drag", () => {
+  const { push, burst, send, stretching } = stage();
+  send("move", "main", 10);
+  send("move", "main", 40);
+  const hover = push.mock.lastCall![4]!;
+  send("down", "main", 40, { buttons: 1 });
+  expect(burst).toHaveBeenCalledTimes(1);
+  expect(stretching()).toBe(true);
+  send("move", "main", 80, { buttons: 1 });
+  expect(push.mock.lastCall![4]).toBeGreaterThan(hover);
+  send("up", "main", 80);
+  expect(stretching()).toBe(false);
+});
+
+it("leaves controls and Guardian turns alone", () => {
+  const { push, burst, send, stretching } = stage();
+  send("down", "button", 10, { buttons: 1 });
+  send("move", "button", 40, { buttons: 1 });
+  send("up", "button", 40);
+  expect(burst).not.toHaveBeenCalled();
+  // The figure stands in the middle of its 800 pixel view.
+  send("down", ".guardian", 400, { buttons: 1 });
+  send("move", ".guardian", 440, { buttons: 1 });
+  send("move", ".guardian", 700, { buttons: 1 });
+  expect(stretching()).toBe(false);
+  expect(push).not.toHaveBeenCalled();
+  send("up", ".guardian", 700);
+  send("move", "main", 90);
+  send("move", "main", 60);
+  expect(push).toHaveBeenCalled();
+});
+
+it("stretches from the empty space beside the Guardian", () => {
+  const { push, send, stretching } = stage();
+  send("down", ".guardian", 100, { buttons: 1 });
+  send("move", ".guardian", 100, { buttons: 1 });
+  send("move", ".guardian", 160, { buttons: 1 });
+  expect(stretching()).toBe(true);
+  expect(push).toHaveBeenCalled();
+});
+
+it("ends a stretch when the release was missed", () => {
+  const { burst, send, stretching } = stage();
+  send("down", "main", 10, { ctrlKey: true, buttons: 1 });
+  expect(burst).not.toHaveBeenCalled();
+  send("down", "main", 10, { buttons: 1 });
+  expect(stretching()).toBe(true);
+  send("move", "main", 40, { buttons: 0 });
+  expect(stretching()).toBe(false);
+});
+
+it("reacts to a tap but not to a swipe", () => {
+  const { push, burst, send } = stage();
+  const touch = { pointerType: "touch", buttons: 1 };
+  send("down", ".guardian", 10, touch);
+  send("move", ".guardian", 90, touch);
+  send("up", ".guardian", 90, touch);
+  expect(burst).not.toHaveBeenCalled();
+  send("down", "main", 10, touch);
+  send("up", "main", 13, touch);
+  expect(burst).toHaveBeenCalledTimes(1);
+  expect(push).not.toHaveBeenCalled();
 });
