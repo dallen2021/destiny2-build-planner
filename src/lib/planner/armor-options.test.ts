@@ -172,13 +172,15 @@ describe("Owned armor planning", () => {
     item.sockets[0].plugHash = 123;
     expect(selectedOption(item, [mod])).toBeUndefined();
   });
-  it("never treats a missing stat as a reported zero in the solver", () => {
+  it("preserves partial armor for ranking but requires complete stats for mod simulation", () => {
     const item = instance();
     item.stats[0].value = 0;
     expect(eligible(item, 1)).toBe(true);
+    expect(options(item, true)).toHaveLength(2);
     item.stats.shift();
-    expect(eligible(item, 1)).toBe(false);
+    expect(eligible(item, 1)).toBe(true);
     expect(options(item, true)).toHaveLength(1);
+    expect(selectedOption(item, [{ index: 0, hash: minor }])).toBeUndefined();
   });
   it("evaluates a whole socket assignment independent of energy refund order", () => {
     // Synthetic enabled socket pair. One edit alone would be over budget.

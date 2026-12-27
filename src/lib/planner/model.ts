@@ -88,7 +88,9 @@ export function eligible(item: Item, cls: number | null) {
       item.classType === 3 ||
       (item.kind === "weapon" && item.classType == null)) &&
     (item.state.canEquip || item.isEquipped) &&
-    (item.kind === "weapon" || (item.kind === "armor" && completeStats(item)))
+    (item.kind === "weapon" ||
+      (item.kind === "armor" &&
+        item.stats.some((s) => STATS.some((n) => n === s.name))))
   );
 }
 
@@ -280,7 +282,7 @@ export function bonuses(items: Item[]) {
       name,
       count,
       // Bungie's active flags describe equipped gear, not a trial set.
-      perks: pieces[0].inspector!.setBonus!.perks.map((perk) => ({
+      perks: pieces[0].inspector!.setBonus!.perks.map((perk): typeof perk => ({
         ...perk,
         active: count >= perk.requiredCount,
       })),
