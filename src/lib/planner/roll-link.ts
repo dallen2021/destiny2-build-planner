@@ -6,6 +6,11 @@ export function parseRoll(
   item: Item,
   version: string,
 ) {
+  if (
+    ["item", "v", "roll"].some((key) => params.getAll(key).length > 1) ||
+    (params.has("item") && params.get("item") !== String(item.itemHash))
+  )
+    return null;
   const text = params.get("roll");
   if (!text) return [];
   if (

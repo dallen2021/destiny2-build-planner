@@ -4,6 +4,7 @@ import type {
   NormalizedStat,
 } from "../destiny/inventory";
 import metadata from "./game.json";
+import conversions from "./weapon-curves.json";
 import type { Item, Mod } from "./model";
 
 // Display only. The saved arrays and solver stay Weapons-first.
@@ -128,7 +129,13 @@ export function validRoll(item: Item, mods: Mod[]) {
           s.isEnabled &&
           s.isVisible &&
           s.reusablePlugs.some(
-            (p) => p.plugHash === m.hash && p.canInsert && p.isEnabled,
+            (p) =>
+              p.plugHash === m.hash &&
+              p.index === s.index &&
+              p.canInsert &&
+              p.isVisible &&
+              p.isEnabled &&
+              !(item.location === "catalog" && p.enhanced),
           ),
       ),
     )
@@ -144,9 +151,29 @@ export function replaceChoice(
     ? other
     : [...other, { index: s.index, hash: p.plugHash }];
 }
-// ItemStats for an instance already includes its installed roll. Definition values
-// omit perks. Only project deltas on stat groups with identity interpolation.
+// Only public definitions have an exact unrounded investment in our snapshot.
+// Never infer one for an owned copy from the displayed value alone.
+function convertedStat(item: Item, stat: NormalizedStat, delta: number) {
+  if (item.location !== "catalog" || conversions.version !== game.version)
+    return undefined;
+  const weapons: Record<number, number[][]> = conversions.weapons;
+  for (const [curveIndex, raw] of weapons[item.itemHash] ?? []) {
+    const { hash, display } = conversions.curves[curveIndex];
+    if (
+      hash !== stat.hash ||
+      display.length !== (stat.maximum ?? 0) + 1 ||
+      display[raw] !== stat.value
+    )
+      continue;
+    return display[Math.max(0, Math.min(raw + delta, display.length - 1))];
+  }
+}
+
+// ItemStats for an instance already includes its installed roll. Definition
+// values omit perks. Sum all investment deltas before applying a display curve.
 export function projectWeapon(item: Item, mods: Mod[] = [], catalog = false) {
+  if (mods.length && !validRoll(item, mods))
+    return item.stats.map((s) => ({ ...s, unsupported: true, value: s.value }));
   const changes = new Map<number, number>();
   function add(p: NormalizedPlug, factor: number) {
     for (const [key, n] of Object.entries(p.investments ?? {}))
@@ -162,16 +189,20 @@ export function projectWeapon(item: Item, mods: Mod[] = [], catalog = false) {
   return item.stats.map((stat) => {
     const delta = changes.get(stat.hash) ?? 0,
       max = stat.maximum;
-    const unsupported =
-      !!delta &&
-      (!stat.linear || !max || (!catalog && stat.value >= max && delta < 0));
+    let preview: number | null | undefined;
+    if (!delta) preview = stat.value;
+    else if (stat.linear && max) {
+      const clipped =
+        !catalog &&
+        ((stat.value >= max && delta < 0) || (stat.value <= 0 && delta > 0));
+      if (!clipped) preview = Math.max(0, Math.min(stat.value + delta, max));
+    } else if (catalog && stat.linear === false) {
+      preview = convertedStat(item, stat, delta);
+    }
     return {
       ...stat,
-      unsupported,
-      value:
-        !unsupported && delta && max
-          ? Math.max(0, Math.min(stat.value + delta, max))
-          : stat.value,
+      unsupported: preview == null,
+      value: preview ?? stat.value,
     };
   });
 }

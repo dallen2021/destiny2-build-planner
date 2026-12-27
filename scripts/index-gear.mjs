@@ -83,6 +83,78 @@ for (const [stat, h] of Object.entries({
     Object.assign(meta.stats[stat], { icon: glyph(p), sourcePlug: h });
 }
 const output = { version: sample.version, items: [], plugs: {}, groups: {} };
+const conversions = { version: sample.version, curves: [], weapons: {} };
+const curveIds = new Map();
+
+// The client only needs a shared display table and the raw investment for
+// each affected stat. Do not reverse-engineer raw values from a rounded bar.
+function displayAt(points, raw, magazine) {
+  const end = points.findIndex((p) => p.value >= raw);
+  if (end < 0) return null;
+  const right = points[end];
+  if (right.value === raw) return right.weight;
+  if (!end) return null;
+  const left = points[end - 1];
+  const width = right.value - left.value;
+  const numerator =
+    left.weight * (right.value - raw) + right.weight * (raw - left.value);
+  const low = Math.floor(numerator / width);
+  // Bungie's definition baselines round ties to even. Where the magazine
+  // rounding conventions disagree, withhold that particular value.
+  if (2 * (numerator - low * width) === width) {
+    if (magazine && low % 2 === 0) return null;
+    return low % 2 === 0 ? low : low + 1;
+  }
+  return Math.round(numerator / width);
+}
+
+function indexConversions(definition, row, scales) {
+  const affected = new Set();
+  for (const socket of row.sockets) {
+    for (const id of [socket.active, ...socket.pool]) {
+      const plug = output.plugs[id];
+      if (!plug || plug.enhanced) continue;
+      for (const key of Object.keys(plug.investments ?? {})) affected.add(+key);
+    }
+  }
+  if (!affected.size) return;
+  const group = get("StatGroup", row.group);
+  for (const [i, { hash, linear, max }] of scales.entries()) {
+    if (linear || !affected.has(hash) || row.values[i] == null) continue;
+    const investments = (definition.investmentStats ?? []).filter(
+      (s) => s.statTypeHash === hash,
+    );
+    if (investments.length !== 1 || investments[0].isConditionallyActive)
+      continue;
+    const raw = investments[0].value;
+    const points = group.scaledStats[i].displayInterpolation;
+    if (
+      !Number.isInteger(raw) ||
+      raw < 0 ||
+      raw > max ||
+      !points?.length ||
+      points.some(
+        (p, j) =>
+          !Number.isInteger(p.value) ||
+          !Number.isInteger(p.weight) ||
+          (j && p.value <= points[j - 1].value),
+      )
+    )
+      continue;
+    const key = JSON.stringify([hash, max, points]);
+    if (!curveIds.has(key)) {
+      const magazine = meta.stats[hash]?.name === "Magazine";
+      const display = Array.from({ length: max + 1 }, (_, n) =>
+        displayAt(points, n, magazine),
+      );
+      curveIds.set(key, conversions.curves.length);
+      conversions.curves.push({ hash, display });
+    }
+    const curve = curveIds.get(key);
+    if (conversions.curves[curve].display[raw] !== row.values[i]) continue;
+    (conversions.weapons[row.hash] ??= []).push([curve, raw]);
+  }
+}
 const samples = new Map(sample.items.map((i) => [i.hash, i]));
 function plug(id) {
   if (!id) return;
@@ -277,6 +349,7 @@ for (const d of records("InventoryItem")) {
       pool: options,
     });
   }
+  if (!armor) indexConversions(d, row, stats);
   output.items.push(row);
   if (sampleItem) {
     const traits = [];
@@ -332,6 +405,7 @@ const used = new Set(
 );
 for (const h in output.plugs) if (!used.has(+h)) delete output.plugs[h];
 writeFileSync(dir + "game.json", JSON.stringify(meta));
+writeFileSync(dir + "weapon-curves.json", JSON.stringify(conversions));
 writeFileSync(
   dir + "catalog.json.gz",
   gzipSync(JSON.stringify(output), { level: 9 }),

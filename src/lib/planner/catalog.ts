@@ -32,7 +32,12 @@ type Index = {
   groups: Record<number, Scale[]>;
   version: string;
 };
-let cache: Index | undefined;
+type Catalog = Index & {
+  byHash: Map<number, Entry>;
+  byName: Map<string, Entry[]>;
+  search?: SearchRow[];
+};
+let cache: Catalog | undefined;
 function index() {
   if (!cache) {
     const json = gunzipSync(
@@ -40,7 +45,18 @@ function index() {
     ).toString("utf8");
     const data: Index = JSON.parse(json);
     if (data.version !== game.version) throw Error("Catalog version mismatch");
-    cache = data;
+    const byHash = new Map<number, Entry>();
+    const byName = new Map<string, Entry[]>();
+    for (const entry of data.items) {
+      byHash.set(entry.hash, entry);
+      const variants = byName.get(entry.name) ?? [];
+      variants.push(entry);
+      byName.set(entry.name, variants);
+    }
+    data.items.sort(
+      (a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name),
+    );
+    cache = { ...data, byHash, byName };
   }
   return cache;
 }
@@ -59,6 +75,77 @@ function summary(i: Entry) {
   };
 }
 export type Summary = ReturnType<typeof summary>;
+
+// Compare each field independently. For example, "darci" finds D.A.R.C.I.
+function fold(text: string) {
+  return text
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, "");
+}
+const fields = [
+  "name",
+  "type",
+  "slot",
+  "element",
+  "ammo",
+  "class",
+  "rarity",
+  "hash",
+] as const;
+type Field = (typeof fields)[number];
+type SearchRow = {
+  item: Entry;
+  keys: Record<Field, string>;
+  text: string;
+  sockets: string[];
+};
+const featured = [
+  810474118, 347366834, 3960926756, 2171478765, 1851777734, 503854896,
+];
+const rank = (i: Entry) => featured.indexOf(i.hash) + 1 || 100;
+
+// Build this only for search requests. Detail lookups and roll links never
+// need the text index. One string per socket keeps alternatives exclusive.
+function searchRows(db: Catalog): SearchRow[] {
+  const plugs = new Map<number, string>();
+  for (const plug of Object.values(db.plugs))
+    plugs.set(plug.plugHash, fold(plug.name));
+  return db.items.map((item) => {
+    const keys = {
+      name: fold(item.name),
+      type: fold(item.type ?? ""),
+      slot: fold(slot(item) ?? ""),
+      element: fold(item.damage ?? ""),
+      ammo: fold(ammo[item.ammo ?? 0] ?? ""),
+      class: ["titan", "hunter", "warlock"][item.classType ?? 3] ?? "",
+      rarity: fold(item.rarity ?? ""),
+      hash: String(item.hash),
+    };
+    const sockets = item.sockets.map((s) => {
+      // A definition pool can contain enhanced alternatives which the
+      // inspector and share links cannot select. Only count usable choices.
+      const names = s.pool
+        .filter((h) => !db.plugs[h]?.enhanced)
+        .map((h) => plugs.get(h));
+      if (s.active) names.push(plugs.get(s.active));
+      return names.join(" ");
+    });
+    return { item, keys, text: Object.values(keys).join(" "), sockets };
+  });
+}
+function terms(query: string) {
+  return query
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => {
+      const colon = word.indexOf(":");
+      const prefix = colon > 0 ? word.slice(0, colon).toLowerCase() : "";
+      const field = fields.find((key) => key === prefix);
+      return { field, term: fold(field ? word.slice(colon + 1) : word) };
+    });
+}
 export function catalogSearch(
   query: string,
   filters: string[],
@@ -66,52 +153,58 @@ export function catalogSearch(
   offset: number,
 ) {
   const db = index();
-  const search = query.trim().toLowerCase();
-  const list = db.items.filter(
-    (i) =>
-      (!kind || kind === i.kind) &&
-      (!search ||
-        [i.name, i.hash, i.type, i.damage, i.rarity, slot(i)]
-          .join(" ")
-          .toLowerCase()
-          .includes(search)) &&
-      matches(i, filters, db),
-  );
-  const featured = [
-    810474118, 347366834, 3960926756, 2171478765, 1851777734, 503854896,
-  ];
-  list.sort(
-    (a, b) =>
-      (featured.indexOf(a.hash) + 1 || 100) -
-        (featured.indexOf(b.hash) + 1 || 100) || a.name.localeCompare(b.name),
-  );
-  return {
+  const page = (items: Entry[]) => ({
     version: db.version,
-    count: list.length,
-    results: list.slice(offset, offset + 40).map(summary),
-  };
+    count: items.length,
+    results: items.slice(offset, offset + 40).map(summary),
+  });
+  if (!query.trim() && !filters.length)
+    return page(kind ? db.items.filter((i) => i.kind === kind) : db.items);
+  const rows = (db.search ??= searchRows(db));
+  const words = terms(query);
+  const exact = fold(query);
+  const perks = filters.map(fold);
+  const priority: Entry[] = [];
+  const rest: Entry[] = [];
+  for (const { item, keys, text, sockets } of rows) {
+    if (kind && kind !== item.kind) continue;
+    if (
+      !words.every(
+        ({ field, term }) =>
+          term && (field ? keys[field] : text).includes(term),
+      )
+    )
+      continue;
+    if (perks.length && !matches(sockets, perks)) continue;
+    if (exact && (keys.name === exact || keys.hash === exact))
+      priority.push(item);
+    else rest.push(item);
+  }
+  return page(priority.concat(rest));
 }
 // Different requested traits must be able to occupy different sockets.
-function matches(item: Entry, filters: string[], db: Index) {
-  if (!filters.length) return true;
-  const choices = filters.map((text) =>
-    item.sockets.filter((s) =>
-      [s.active, ...s.pool].some(
-        (h) =>
-          h && db.plugs[h]?.name.toLowerCase().includes(text.toLowerCase()),
-      ),
-    ),
-  );
+function matches(sockets: string[], filters: string[]) {
+  if (sockets.length < filters.length) return false;
+  if (filters.length === 1)
+    return !!filters[0] && sockets.some((s) => s.includes(filters[0]));
+  const choices: number[][] = [];
+  for (const filter of filters) {
+    if (!filter) return false;
+    const positions: number[] = [];
+    for (let i = 0; i < sockets.length; i++)
+      if (sockets[i].includes(filter)) positions.push(i);
+    if (!positions.length) return false;
+    choices.push(positions);
+  }
+  choices.sort((a, b) => a.length - b.length);
   const assign = (n: number, taken: number[]): boolean =>
     n === choices.length ||
-    choices[n].some(
-      (s) => !taken.includes(s.index) && assign(n + 1, [...taken, s.index]),
-    );
+    choices[n].some((i) => !taken.includes(i) && assign(n + 1, [...taken, i]));
   return assign(0, []);
 }
 export function catalogDetail(hash: number) {
   const db = index();
-  const r = db.items.find((x) => x.hash === hash);
+  const r = db.byHash.get(hash);
   if (!r) return null;
   const statRows = scaledStats(db.groups[r.group] ?? [], r.values ?? []);
   const name = slot(r);
@@ -184,8 +277,8 @@ export function catalogDetail(hash: number) {
   return {
     item,
     version: db.version,
-    versions: db.items
-      .filter((i) => i.name === r.name && i.kind === r.kind && i.hash !== hash)
+    versions: (db.byName.get(r.name) ?? [])
+      .filter((i) => i.kind === r.kind && i.hash !== hash)
       .map(summary),
   };
 }

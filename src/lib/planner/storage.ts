@@ -1,3 +1,5 @@
+import { validateLibraryWrite } from "./library-records";
+
 // Save only on an explicit edit. A second tab must never silently erase an
 // updated library, or replace a damaged document with an empty array.
 export function readLocal(storage: Storage, legacy: string) {
@@ -9,12 +11,14 @@ export function readLocal(storage: Storage, legacy: string) {
   return {
     initial,
     save(next: unknown) {
+      const encoded = JSON.stringify(next);
+      if (key.startsWith("d2bp:builds:v2:"))
+        validateLibraryWrite(expected, encoded);
       if (
         storage.getItem(key) !== (migrated ? expected : null) ||
         (!migrated && storage.getItem(legacy) !== expected)
       )
         throw Error("Local data changed");
-      const encoded = JSON.stringify(next);
       storage.setItem(key, encoded);
       expected = encoded;
       migrated = true;

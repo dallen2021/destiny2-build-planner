@@ -2,7 +2,13 @@
 import { afterEach, describe, it, expect } from "vitest";
 import { SAMPLE } from "./sample";
 import { baseDraft, selectedOption, STATS } from "./model";
-import { loadLibrary, restore, snapshot, sameDraft } from "./library";
+import {
+  loadLibrary,
+  reconcileBuild,
+  restore,
+  snapshot,
+  sameDraft,
+} from "./library";
 import { readLocal } from "./storage";
 import { readTagMap } from "../destiny/tags";
 import { protectedLoadoutItems } from "../destiny/inventory";
@@ -61,12 +67,15 @@ describe("Local library boundary", () => {
     expect(res.missing).toEqual([]);
     expect(res.draft.mods[helmet.id][0].hash).toBe(2532323436);
     expect(mods[helmet.id][0].hash).toBe(1025);
-    const missing = restore(
-      old,
-      SAMPLE.items.filter((i) => i.id !== helmet.id),
-    );
+    const items = SAMPLE.items.filter((i) => i.id !== helmet.id);
+    const missing = restore(old, items);
     expect(missing.missing).toContain(helmet.name);
-    expect(missing.draft.selected.Helmet).toBeUndefined();
+    expect(missing.draft.selected.Helmet).toBe(helmet.id);
+    expect(missing.draft.mods[helmet.id]).toEqual(res.draft.mods[helmet.id]);
+    const { active } = reconcileBuild(old, { items, partial: true });
+    expect(active.selected.Helmet).toBeUndefined();
+    expect(active.mods[helmet.id]).toBeUndefined();
+    expect(mods[helmet.id][0].hash).toBe(1025);
   });
 });
 describe("Stats and sockets", () => {
