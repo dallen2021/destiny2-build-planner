@@ -6,7 +6,6 @@ import {
   setName,
   type Draft,
   type Item,
-  type Option,
   type Mod,
 } from "./model";
 
@@ -19,7 +18,6 @@ export type Request = {
   character?: string;
   tryId?: string;
 };
-type Pick = Option & { item: Item; set: string; exotic: boolean };
 export type Match = {
   ids: string[];
   mods: Record<string, Mod[]>;
@@ -36,6 +34,108 @@ export type Result = {
   error?: string;
   visited: number;
 };
+
+type Score = Omit<Match, "ids" | "mods">;
+type Choice = Pick<Match, "stats" | "energy" | "edits" | "moves"> & {
+  item: Item;
+  mods: Mod[];
+  setIndex: number;
+  exotic: boolean;
+};
+
+// Six stats give 64 subsets, indexed by a bit per stat. A slot may offer
+// either +10 Health or +10 Grenade, but cannot necessarily supply both.
+const subsets = STATS.reduce<number[][]>(
+  (all, _, i) => [...all, ...all.map((indices) => [...indices, i])],
+  [[]],
+);
+
+const MAX_MATCHES = 3;
+type Plan = {
+  matchLimit: number;
+  choices: { row: Choice; next: Plan }[];
+  maxPoints: number[];
+  minStats: number[];
+  minEdits: number;
+  minMoves: number;
+  maxEnergy: number | null;
+};
+
+// At a given slot, the outstanding set counts and the Exotic flag determine
+// which suffixes are legal. Compute this once per state, keeping the original
+// row order for ties. Each bound may come from a different legal completion.
+function buildPlan(groups: { rows: Choice[] }[], need: number[]) {
+  const end: Plan = {
+    matchLimit: 1,
+    choices: [],
+    maxPoints: subsets.map(() => 0),
+    minStats: STATS.map(() => 0),
+    minEdits: 0,
+    minMoves: 0,
+    maxEnergy: 0,
+  };
+  const cache = groups.map(() => new Map<string, Plan | null>());
+  function suffix(depth: number, exotic: boolean): Plan | null {
+    if (need.reduce((sum, n) => sum + n, 0) > groups.length - depth)
+      return null;
+    if (depth === groups.length) return end;
+    const key = Number(exotic) + ":" + need.join(",");
+    const cached = cache[depth].get(key);
+    if (cached !== undefined) return cached;
+
+    const plan: Plan = {
+      matchLimit: 0,
+      choices: [],
+      maxPoints: subsets.map((_, mask) => (mask ? -Infinity : 0)),
+      minStats: STATS.map(() => Infinity),
+      minEdits: Infinity,
+      minMoves: Infinity,
+      maxEnergy: null,
+    };
+    for (const row of groups[depth].rows) {
+      if (exotic && row.exotic) continue;
+      const i = row.setIndex;
+      const required = i >= 0 && need[i] > 0;
+      if (required) need[i]--;
+      const next = suffix(depth + 1, exotic || row.exotic);
+      if (required) need[i]++;
+      if (!next) continue;
+
+      plan.choices.push({ row, next });
+      // options() always emits one unchanged row per item. Count each gear
+      // combination once so even fully pinned searches can prune mod variants.
+      if (!row.mods.length)
+        plan.matchLimit = Math.min(
+          MAX_MATCHES,
+          plan.matchLimit + next.matchLimit,
+        );
+      plan.minEdits = Math.min(plan.minEdits, row.edits + next.minEdits);
+      plan.minMoves = Math.min(plan.minMoves, row.moves + next.minMoves);
+      // A single unknown energy value makes the whole loadout unknown.
+      // Zero is an optimistic floor because the final tiebreak uses null as 0.
+      if (row.energy != null && next.maxEnergy != null)
+        plan.maxEnergy = Math.max(
+          plan.maxEnergy ?? 0,
+          row.energy + next.maxEnergy,
+        );
+      for (let j = 0; j < STATS.length; j++) {
+        plan.minStats[j] = Math.min(
+          plan.minStats[j],
+          row.stats[j] + next.minStats[j],
+        );
+      }
+      for (let mask = 1; mask < subsets.length; mask++) {
+        let sum = next.maxPoints[mask];
+        for (const j of subsets[mask]) sum += row.stats[j];
+        plan.maxPoints[mask] = Math.max(plan.maxPoints[mask], sum);
+      }
+    }
+    const result = plan.choices.length ? plan : null;
+    cache[depth].set(key, result);
+    return result;
+  }
+  return suffix(0, false);
+}
 
 export function solve(
   { items, draft, cls, offset, excluded, character }: Request,
@@ -59,19 +159,15 @@ export function solve(
     return fail("Only one Exotic armor piece can be equipped.");
   const sets = Object.entries(draft.sets).filter(([, count]) => count > 0);
   const { targets, priority, ranking = "stat" } = draft;
-  const edits = (r: Pick) =>
-    r.mods.length + Number(draft.selected[r.item.slotName] !== r.item.id);
-  const rank = (
-    a: { edits: number; energy: number | null },
-    b: { edits: number; energy: number | null },
-  ) =>
+  type Cost = Pick<Score, "edits" | "energy">;
+  const rank = (a: Cost, b: Cost) =>
     ranking === "edits"
       ? a.edits - b.edits
       : ranking === "energy"
         ? (b.energy ?? -1) - (a.energy ?? -1)
         : 0;
 
-  function preference(v: Pick) {
+  function preference(v: Choice) {
     return (
       Math.min(200, v.stats[priority]) +
       v.stats.reduce((s, n, j) => s + Math.min(n, targets[j] / 5) * 2, 0)
@@ -81,19 +177,22 @@ export function solve(
     const pin = pins.find((i) => i.slotName === slot);
     const pool = pin ? [pin] : valid.filter((i) => i.slotName === slot);
     const rows = pool.flatMap((item) =>
-      options(item, draft.allowMods).map((o) => ({
-        ...o,
+      options(item, draft.allowMods).map(({ stats, mods, free }) => ({
+        stats,
+        mods,
+        energy: free,
         item,
-        set: setName(item),
+        setIndex: sets.findIndex(([name]) => name === setName(item)),
         exotic: item.rarity === "Exotic",
+        edits: mods.length + Number(draft.selected[slot] !== item.id),
+        moves: Number(
+          item.location === "vault" || item.characterId !== character,
+        ),
       })),
     );
     rows.sort(
       (a, b) =>
-        rank(
-          { edits: edits(a), energy: a.free },
-          { edits: edits(b), energy: b.free },
-        ) ||
+        rank(a, b) ||
         preference(b) - preference(a) ||
         a.mods.length - b.mods.length ||
         a.item.id.localeCompare(b.item.id),
@@ -105,75 +204,112 @@ export function solve(
     return fail(
       "No eligible gear for " + empty.map((g) => g.slot).join(", ") + ".",
     );
-  const remaining = groups.map((_, i) => groups.slice(i));
-  const bounds = remaining.map((groups) =>
-    STATS.map((_, j) =>
-      groups.reduce(
-        (sum, g) => sum + g.rows.reduce((mx, r) => Math.max(mx, r.stats[j]), 0),
-        0,
-      ),
-    ),
+  const plan = buildPlan(
+    groups,
+    sets.map(([, n]) => Math.ceil(n)),
   );
-  const possible = remaining.map((groups) =>
-    sets.map(
-      ([name]) =>
-        groups.filter((g) => g.rows.some((p) => p.set === name)).length,
-    ),
-  );
-  const need = sets.map(([, n]) => n);
-  const stack: Pick[] = [];
+  if (!plan)
+    return fail(
+      "No legal combination. Check your set requirements, pins and Exotic slots.",
+    );
+  const limit = plan.matchLimit;
+  const stack: Choice[] = [];
   const stats = offset.slice();
   const matches = result.matches;
-  const compare = (a: Match, b: Match) =>
+  const compareScore = (a: Score, b: Score) =>
     a.missing - b.missing ||
     rank(a, b) ||
     Math.min(200, b.stats[priority]) - Math.min(200, a.stats[priority]) ||
     a.overflow - b.overflow ||
     a.edits - b.edits ||
     a.moves - b.moves ||
-    (b.energy ?? 0) - (a.energy ?? 0) ||
-    a.ids.join(",").localeCompare(b.ids.join(","));
-  function visit(depth: number, hasExotic: boolean) {
+    (b.energy ?? 0) - (a.energy ?? 0);
+  const compare = (a: Match, b: Match) =>
+    compareScore(a, b) || a.ids.join(",").localeCompare(b.ids.join(","));
+
+  // Only use this scratch vector during comparison. Accepted matches take
+  // their own copy of the actual stats and preserve the original tiebreakers.
+  const bestStats = stats.slice();
+  function visit(
+    left: Plan,
+    edits: number,
+    moves: number,
+    energy: number | null,
+  ) {
     if (
-      (++result.visited & 1023) === 0 &&
-      performance.now() - start > budgetMs
+      (result.visited++ & 1023) === 0 &&
+      performance.now() - start >= budgetMs
     ) {
       result.complete = false;
       return;
     }
-    const last = matches.length === 3 ? matches[2] : null;
+    const last = matches.length === limit ? matches[limit - 1] : null;
+    const leaf = !left.choices.length;
     let missing = 0;
-    const upper = bounds[depth];
-    for (let j = 0; j < 6; j++)
-      missing += Math.max(0, targets[j] - stats[j] - (upper?.[j] ?? 0));
+    let overflow = 0;
+    let mask = 1 << priority;
+
+    for (let j = 0; j < STATS.length; j++) {
+      const low = stats[j] + left.minStats[j];
+      const high = stats[j] + left.maxPoints[1 << j];
+      bestStats[j] = high;
+      missing += Math.max(0, targets[j] - high);
+      overflow += Math.max(0, low - 200);
+      if (targets[j] > low) mask |= 1 << j;
+    }
+    if (last && missing > last.missing) return;
+    // Different goals can compete for the same stat socket. Every subset of
+    // outstanding goals gives a lower bound on how many points must be missed.
+    // Use the largest bound, since adding overlapping deficits double-counts them.
+    if (last && !leaf) {
+      for (let subset = mask; subset; subset = (subset - 1) & mask) {
+        let deficit = -left.maxPoints[subset];
+        for (const j of subsets[subset]) deficit += targets[j] - stats[j];
+        if (deficit > last.missing) return;
+        missing = Math.max(missing, deficit);
+        // To tie or beat the cutoff, the other goals in this subset must
+        // receive at least their targets less the entire allowed shortfall.
+        if (subset & (1 << priority)) {
+          bestStats[priority] = Math.min(
+            bestStats[priority],
+            targets[priority] + last.missing - deficit,
+          );
+        }
+      }
+    }
+    // Keep equal scores in play until we can compare the actual item IDs.
     if (
       last &&
-      (missing > last.missing ||
-        (ranking === "stat" &&
-          missing === last.missing &&
-          Math.min(200, stats[priority] + (upper?.[priority] ?? 0)) <
-            Math.min(200, last.stats[priority])))
+      compareScore(
+        {
+          missing,
+          stats: bestStats,
+          overflow,
+          edits: edits + left.minEdits,
+          moves: moves + left.minMoves,
+          energy:
+            energy == null || left.maxEnergy == null
+              ? null
+              : Math.max(0, energy + left.maxEnergy),
+        },
+        last,
+      ) > 0
     )
       return;
-    if (need.some((n, i) => n > (possible[depth]?.[i] ?? 0))) return;
-    if (depth === groups.length) {
+
+    if (leaf) {
       const ids = stack.map((r) => r.item.id);
       const match: Match = {
         ids,
         stats: stats.slice(),
         missing,
+        overflow,
+        edits,
+        moves,
+        energy,
         mods: Object.fromEntries(
           stack.filter((r) => r.mods.length).map((r) => [r.item.id, r.mods]),
         ),
-        overflow: stats.reduce((sum, n) => sum + Math.max(0, n - 200), 0),
-        edits: stack.reduce((sum, r) => sum + edits(r), 0),
-        moves: stack.filter(
-          (r) =>
-            r.item.location === "vault" || r.item.characterId !== character,
-        ).length,
-        energy: stack.some((r) => r.free == null)
-          ? null
-          : stack.reduce((s, r) => s + r.free!, 0),
       };
       const prior = matches.findIndex((m) =>
         m.ids.every((id, i) => id === ids[i]),
@@ -184,26 +320,24 @@ export function solve(
       }
       matches.push(match);
       matches.sort(compare);
-      if (matches.length > 3) matches.pop();
+      if (matches.length > limit) matches.pop();
       return;
     }
-    for (const row of groups[depth].rows) {
-      if (hasExotic && row.exotic) continue;
-      const idx = sets.findIndex(([s]) => s === row.set);
-      if (idx >= 0) need[idx]--;
-      for (let j = 0; j < 6; j++) stats[j] += row.stats[j];
+    for (const { row, next } of left.choices) {
+      for (let j = 0; j < STATS.length; j++) stats[j] += row.stats[j];
       stack.push(row);
-      visit(depth + 1, hasExotic || row.exotic);
+      visit(
+        next,
+        edits + row.edits,
+        moves + row.moves,
+        energy == null || row.energy == null ? null : energy + row.energy,
+      );
       stack.pop();
-      for (let j = 0; j < 6; j++) stats[j] -= row.stats[j];
-      if (idx >= 0) need[idx]++;
+      for (let j = 0; j < STATS.length; j++) stats[j] -= row.stats[j];
       if (!result.complete) break;
     }
   }
-  visit(0, false);
-  if (result.complete && !matches.length)
-    result.error =
-      "No legal combination. Check your set requirements, pins and Exotic slots.";
+  visit(plan, 0, 0, 0);
   return result;
 }
 
