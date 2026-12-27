@@ -18,7 +18,7 @@ export type SavedBuildsProps = {
   onDelete: (entry: LibraryEntry) => void;
   onExport: (entry: LibraryEntry) => void;
   onExportAll: () => void;
-  // The library after an import, and the ids of the builds it replaced.
+  // The library after an import, and the ids of the builds it wrote.
   onImport: (result: ReturnType<typeof importBuilds>) => void;
   onPlanner: () => void;
 };

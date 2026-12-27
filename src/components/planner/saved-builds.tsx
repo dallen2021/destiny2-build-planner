@@ -37,7 +37,7 @@ import {
   type Gear,
   type GearState,
 } from "./build-check";
-import { ImportBuilds } from "./import-builds";
+import { ImportBuilds, type ImportFile } from "./import-builds";
 import { MAX_FILE, readBuilds, type BuildFile } from "./library-file";
 import styles from "./saved-builds.module.css";
 
@@ -496,10 +496,7 @@ export function SavedBuilds({
 }: SavedBuildsProps) {
   const [query, setQuery] = useState("");
   const [previewId, setPreview] = useState("");
-  const [file, setFile] = useState<{
-    name: string;
-    builds: BuildFile | string;
-  }>();
+  const [file, setFile] = useState<ImportFile>();
   const picker = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -563,6 +560,9 @@ export function SavedBuilds({
   });
 
   async function read(picked: File) {
+    // A slow file must not come back over a newer one or a closed dialog.
+    const pending: ImportFile = { name: picked.name };
+    setFile(pending);
     let builds: BuildFile | string | null;
     try {
       builds =
@@ -572,12 +572,10 @@ export function SavedBuilds({
     } catch {
       builds = "This file couldn’t be opened. Try choosing it again.";
     }
-    setFile({
-      name: picked.name,
-      builds:
-        builds ??
-        "This isn’t a build file, or it’s damaged. Choose a .json file exported from Saved builds.",
-    });
+    builds ??=
+      "This isn’t a build file, or it’s damaged. Choose a .json file exported from Saved builds.";
+    const done = { ...pending, builds };
+    setFile((now) => (now === pending ? done : now));
   }
 
   return (

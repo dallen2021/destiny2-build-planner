@@ -64,6 +64,10 @@
   min-width: 0;
   line-height: 1.35;
 }
+/* Only groups the lines that describe a control. */
+.library .details {
+  display: contents;
+}
 .library .incoming [data-off] strong {
   color: var(--soft);
 }

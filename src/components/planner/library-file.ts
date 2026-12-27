@@ -1,7 +1,13 @@
 import type { CharacterSummary } from "@/lib/destiny/inventory";
 import { loadLibrary, sameDraft } from "@/lib/planner/library";
 import { checkReferences } from "@/lib/planner/library-records";
-import { SLOTS, WEAPONS, type LibraryEntry } from "@/lib/planner/model";
+import {
+  SLOTS,
+  WEAPONS,
+  type Draft,
+  type LibraryEntry,
+} from "@/lib/planner/model";
+import { prune } from "./build-check";
 
 // Browsers keep about 5 MB for a site, so a larger file can't be a library.
 export const MAX_FILE = 5_000_000;
@@ -9,12 +15,19 @@ const NAME = 52;
 
 export type BuildFile = { entries: LibraryEntry[]; unreadable: number };
 
+// The same limits as the name field.
+const title = (draft: Draft) =>
+  draft.name.trim().slice(0, NAME) || "Untitled build";
+// Older builds can hold pins and mods for gear they no longer select. Those do
+// nothing, and the library would refuse the build because of them.
+const tidy = (draft: Draft) => ({ ...prune(draft), name: title(draft) });
+
 // The same plan with the same gear. When it was saved doesn't matter.
 function sameBuild(a: LibraryEntry, b: LibraryEntry) {
   return (
     a.character === b.character &&
-    a.draft.name === b.draft.name &&
-    sameDraft(a.draft, b.draft) &&
+    title(a.draft) === title(b.draft) &&
+    sameDraft(tidy(a.draft), tidy(b.draft)) &&
     Object.values(a.draft.selected).every((id) => a.hashes[id] === b.hashes[id])
   );
 }
@@ -37,9 +50,7 @@ export function readBuilds(text: string): BuildFile | null {
       const slots = Object.keys(entry.draft.selected);
       if (!slots.every((s) => SLOTS.includes(s) || WEAPONS.includes(s)))
         throw Error("Unknown slot");
-      // The same limits as the name field.
-      const name = entry.draft.name.trim().slice(0, NAME) || "Untitled build";
-      const build = { ...entry, draft: { ...entry.draft, name } };
+      const build = { ...entry, draft: tidy(entry.draft) };
       if (!entries.some((e) => sameBuild(e, build))) entries.push(build);
     } catch {
       unreadable++;
@@ -112,7 +123,9 @@ export function importBuilds(
     });
   return {
     entries: [...added, ...library.map((e) => replacing.get(e.id) ?? e)],
-    replaced: [...replacing.keys()],
+    // No open draft may keep pointing at one of these. A build that was deleted
+    // and comes back under its old id counts as well.
+    written: [...added.map((e) => e.id), ...replacing.keys()],
     count: added.length + replacing.size,
   };
 }

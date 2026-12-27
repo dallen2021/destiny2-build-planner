@@ -52,6 +52,16 @@ describe("reading a file", () => {
       read([build("a"), build("a"), build("b", "a")]).entries,
     ).toHaveLength(1);
   });
+  it("drops pins and mods for gear that an older build no longer selects", () => {
+    const old = build("a");
+    old.draft.pins = ["gone", draft.selected.Helmet];
+    old.draft.mods = { gone: [{ index: 1, hash: 2 }] } as never;
+    const { entries } = read(old);
+    expect(entries[0].draft.pins).toEqual([draft.selected.Helmet]);
+    expect(entries[0].draft.mods).toEqual({});
+    expect(review(entries, [])[0].status).toBe("new");
+    expect(review(entries, [old])[0].status).toBe("saved");
+  });
   it("holds names to the limits of the name field", () => {
     expect(read(build("a", "   ")).entries[0].draft.name).toBe(
       "Untitled build",
@@ -103,14 +113,8 @@ describe("reviewing builds", () => {
     const stranger = { ...build("a"), character: "gone" };
     const unnamed = build("b");
     delete unnamed.names[draft.selected.Helmet];
-    const orphan = build("c");
-    orphan.draft.pins = ["not-selected"];
-    const rows = review([stranger, unnamed, orphan], []);
-    expect(rows.map((r) => r.status)).toEqual([
-      "guardian",
-      "unusable",
-      "unusable",
-    ]);
+    const rows = review([stranger, unnamed], []);
+    expect(rows.map((r) => r.status)).toEqual(["guardian", "unusable"]);
     expect(rows.every((r) => !r.choices.length)).toBe(true);
   });
 });
@@ -130,7 +134,7 @@ describe("importing", () => {
       "Edited",
       "c",
     ]);
-    expect(result.replaced).toEqual(["b"]);
+    expect(result.written).toEqual(["d", "b"]);
     expect(result.count).toBe(2);
   });
   it("gives a build a new id when its own is taken or empty", () => {

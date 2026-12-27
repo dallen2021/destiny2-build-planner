@@ -354,9 +354,11 @@ function Workbench({
       const next = {
         ...stored,
         name: stored.name === began.name ? baseline.name : stored.name,
-        selected: history.length
-          ? stored.selected
-          : { ...baseline.selected, ...stored.selected },
+        // A saved build keeps its empty slots, also once it is detached.
+        selected:
+          history.length || source.id
+            ? stored.selected
+            : { ...baseline.selected, ...stored.selected },
       };
       replace(next);
       follow(remember(source, next, items, stored));
@@ -552,6 +554,8 @@ function Workbench({
     const entry = library.find((e) => e.id === id);
     return entry && reconcileBuild(entry, data).plan;
   }
+  const storageFull =
+    "This browser’s storage is full, so nothing was saved. Delete a build to make room.";
   const storageError =
     "Couldn’t write local storage. Check available space and browser settings.";
   function persist(entries: LibraryEntry[]) {
@@ -562,14 +566,13 @@ function Workbench({
       const clean = loadLibrary(JSON.stringify(entries));
       local.current.save(clean);
       setLibrary(clean);
+      warn((now) => (now === storageFull ? "" : now));
       return true;
     } catch (error) {
       // The write was refused whole, so what is stored still matches. Keep
       // saving on, or the draft would be lost and nothing could be deleted.
       if (error instanceof DOMException && /quota/i.test(error.name)) {
-        warn(
-          "This browser’s storage is full, so nothing was saved. Delete a build to make room.",
-        );
+        warn(storageFull);
         return false;
       }
       disableSave(true);
@@ -1477,9 +1480,9 @@ function Workbench({
                     ".json",
                 )
               }
-              onImport={({ entries, replaced, count }) => {
+              onImport={({ entries, written, count }) => {
                 if (!persist(entries)) return;
-                release((id) => replaced.includes(id));
+                release((id) => written.includes(id));
                 notify(
                   count + (count === 1 ? " build" : " builds") + " imported",
                 );
@@ -1662,9 +1665,7 @@ function Workbench({
                       library.some((e) => e.id === removeId) &&
                       persist(library.filter((e) => e.id !== removeId))
                     ) {
-                      if (removeId === openId) open("");
-                      for (const cached of stash.current.values())
-                        if (cached.id === removeId) cached.id = "";
+                      release((id) => id === removeId);
                       notify("Local copy removed");
                     }
                     setPanel(null);

@@ -1623,8 +1623,11 @@ describe("importing builds", () => {
   // Choosing a file, as the browser's own dialog would.
   async function choose(value: unknown, name = "backup.json") {
     const input = document.querySelector<HTMLInputElement>("input[type=file]")!;
-    const body = typeof value === "string" ? value : JSON.stringify(value);
-    const file = new File([body], name);
+    const body =
+      typeof value === "string" || value instanceof Promise
+        ? value
+        : JSON.stringify(value);
+    const file = new File([], name);
     Object.defineProperty(file, "text", { value: async () => body });
     Object.defineProperty(input, "files", {
       configurable: true,
@@ -1672,7 +1675,7 @@ describe("importing builds", () => {
   it("replaces a saved build only when asked, and lets go of it", async () => {
     await start();
     await choose(entry("a", { targets: [9, 0, 0, 0, 0, 0] }));
-    expect(button("Nothing to import").disabled).toBe(true);
+    expect(button("No builds selected").disabled).toBe(true);
     await pickFor("Mine", "replace");
     await press("Import 1 build");
     expect(library()).toHaveLength(1);
@@ -1689,13 +1692,13 @@ describe("importing builds", () => {
     await choose(edited(9));
     await pickFor("Mine", "replace");
     await choose(edited(8));
-    expect(find("Nothing to import")).toBeDefined();
+    expect(find("No builds selected")).toBeDefined();
     await pickFor("Mine", "replace");
     localStorage.setItem(key, JSON.stringify([edited(7)]));
     await act(async () => {
       window.dispatchEvent(new StorageEvent("storage", { key }));
     });
-    expect(find("Nothing to import")).toBeDefined();
+    expect(find("No builds selected")).toBeDefined();
     expect(library()[0].draft.targets[0]).toBe(7);
   });
 
@@ -1723,6 +1726,86 @@ describe("importing builds", () => {
     await choose(saved("b", "Second"));
     await press("Import 1 build");
     expect(library()).toHaveLength(2);
+    expect(text(".notice") ?? "").not.toContain("storage is full");
+  });
+
+  it("does not let Undo tie an old draft to a build that came back", async () => {
+    await open(entry("a"));
+    await press("Reset build");
+    await press("Reset draft");
+    await press(/^Saved builds/);
+    await press("Delete Mine");
+    await press("Delete copy");
+    await choose(entry("a", { targets: [9, 0, 0, 0, 0, 0] }));
+    await press("Import 1 build");
+    await press(/^Planner/);
+    await press("Undo");
+    await press(/^Save build/);
+    expect(find("Update build")).toBeUndefined();
+  });
+
+  it("keeps an empty slot empty after its build was replaced", async () => {
+    const selected = { ...draft.selected };
+    delete selected["Kinetic Weapons"];
+    await open(entry("a", { selected }));
+    await press(/^Saved builds/);
+    await choose(entry("a", { selected, targets: [9, 0, 0, 0, 0, 0] }));
+    await pickFor("Mine", "replace");
+    await press("Import 1 build");
+    await refresh([...items]);
+    await press(/^Planner/);
+    await press(/^Compare build/);
+    expect(text("dialog")).toContain("incomplete");
+  });
+
+  it("does not bring back a build that was turned down", async () => {
+    await start();
+    await choose([saved("b", "Second"), saved("c", "Third")]);
+    const third = () =>
+      document.querySelector<HTMLInputElement>('[aria-label="Import Third"]')!;
+    await act(async () => third().click());
+    localStorage.setItem(key, JSON.stringify([entry("a"), saved("d", "New")]));
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    });
+    expect(third().checked).toBe(false);
+    expect(find("Import 1 build")).toBeDefined();
+  });
+
+  it("ignores a slow file once another was chosen or the dialog closed", async () => {
+    await start();
+    let finish!: (body: string) => void;
+    const slow = () => new Promise<string>((done) => (finish = done));
+    const third = JSON.stringify(saved("c", "Third"));
+    await choose(slow(), "slow.json");
+    expect(text("dialog")).toContain("Reading slow.json…");
+    await choose(saved("b", "Second"), "fast.json");
+    await act(async () => finish(third));
+    expect(text("dialog")).toContain("1 build in fast.json");
+    await choose(slow(), "slow.json");
+    await press("Close");
+    await act(async () => finish(third));
+    expect(document.querySelector("dialog")).toBeNull();
+  });
+
+  it("describes each control by the details of its build", async () => {
+    await start();
+    const lost = saved("b", "Second");
+    lost.draft.selected.Helmet = "999";
+    lost.names["999"] = "Knucklehead Radar";
+    lost.hashes["999"] = 5;
+    await choose([
+      lost,
+      { ...entry("a", { targets: [9, 0, 0, 0, 0, 0] }), saved: "?" },
+    ]);
+    const described = (selector: string) =>
+      document.getElementById(
+        document.querySelector(selector)!.getAttribute("aria-describedby")!,
+      )!.textContent;
+    expect(described('[aria-label="Import Second"]')).toContain(
+      "Not in your latest inventory: Knucklehead Radar.",
+    );
+    expect(described("dialog select")).toMatch(/this one from an unknown date/);
   });
 
   it("moves focus to the library when an import can't be stored", async () => {

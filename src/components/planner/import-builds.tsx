@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { FileUp } from "lucide-react";
 import type { LibraryEntry } from "@/lib/planner/model";
 import { checkBuild, explain, waiting, type Coverage } from "./build-check";
@@ -17,7 +17,7 @@ const count = (n: number, noun: string) =>
 function when(value: string) {
   const date = new Date(value);
   return Number.isNaN(date.getTime())
-    ? "at an unknown time"
+    ? undefined
     : date.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 }
 
@@ -32,6 +32,10 @@ const label: Record<Choice, string> = {
   replace: "Replace saved build",
 };
 
+// The builds are missing while the file is read, and a problem in words when it
+// can't be used.
+export type ImportFile = { name: string; builds?: BuildFile | string };
+
 export function ImportBuilds({
   file,
   library,
@@ -42,8 +46,7 @@ export function ImportBuilds({
   onChoose,
   close,
 }: {
-  // The problem in words when the file could not be used.
-  file: { name: string; builds: BuildFile | string };
+  file: ImportFile;
   library: LibraryEntry[];
   inventory: Coverage;
   version: string;
@@ -53,25 +56,32 @@ export function ImportBuilds({
   close: () => void;
 }) {
   const [chosen, choose] = useState<Record<number, Choice>>({});
+  const id = useId();
   // Choices belong to one file. Another tab can also change the build behind
-  // one, so ask again then.
+  // one, so ask again then, but never bring back a build that was turned down.
   const [asked, ask] = useState({ file, library });
   if (asked.file !== file || asked.library !== library) {
     ask({ file, library });
-    choose({});
+    choose(
+      asked.file === file
+        ? Object.fromEntries(
+            Object.entries(chosen).filter(([, c]) => c === "skip"),
+          )
+        : {},
+    );
   }
   const { builds } = file;
-  const failed = typeof builds === "string";
+  const read = typeof builds === "object";
   const rows = useMemo(
     () =>
-      typeof builds === "string"
-        ? []
-        : reviewBuilds(builds.entries, library, inventory.characters ?? []).map(
+      typeof builds === "object"
+        ? reviewBuilds(builds.entries, library, inventory.characters ?? []).map(
             (review) => ({
               ...review,
               build: checkBuild(review.entry, inventory, version),
             }),
-          ),
+          )
+        : [],
     [builds, library, inventory, version],
   );
   const picks = rows
@@ -80,13 +90,16 @@ export function ImportBuilds({
       choice: chosen[i] ?? choices[0] ?? "skip",
     }))
     .filter((p) => p.choice !== "skip");
-  const unreadable = failed ? 0 : builds.unreadable;
+  const unreadable = read ? builds.unreadable : 0;
 
   return (
     <Modal title="Import builds" close={close} wide>
-      {failed ? (
-        <p className="negative" role="alert">
-          {builds}
+      {!read ? (
+        <p
+          className={builds ? "negative" : "quiet"}
+          role={builds ? "alert" : "status"}
+        >
+          {builds ?? "Reading " + file.name + "…"}
         </p>
       ) : (
         <p className="quiet">
@@ -110,42 +123,49 @@ export function ImportBuilds({
           const text = (
             <>
               <strong>{name}</strong>
-              <small>
-                {[build.character?.className, entry.subclass]
-                  .filter(Boolean)
-                  .join(" · ") || "Guardian not found"}
-                {!prior && " · Saved " + when(entry.saved)}
-              </small>
-              {open ? (
-                <small
-                  className={
-                    problems.length
-                      ? waiting(build.issues)
-                        ? "gold"
-                        : "negative"
-                      : undefined
-                  }
-                >
-                  {problems.join(" ") ||
-                    (empty
-                      ? "All saved gear found. " +
-                        count(empty, "empty slot") +
-                        "."
-                      : "All gear found.")}
-                </small>
-              ) : (
+              <span id={id + i} className={styles.details}>
                 <small>
-                  {status === "guardian" && sample
-                    ? "Sign in to its Bungie account to import this build."
-                    : blocked[status]}
+                  {[build.character?.className, entry.subclass]
+                    .filter(Boolean)
+                    .join(" · ") || "Guardian not found"}
+                  {!prior &&
+                    " · " +
+                      (when(entry.saved)
+                        ? "Saved " + when(entry.saved)
+                        : "Save date unknown")}
                 </small>
-              )}
-              {prior && (
-                <small className="gold">
-                  Different from your saved “{prior.draft.name}”. Yours is from{" "}
-                  {when(prior.saved)}, this one from {when(entry.saved)}.
-                </small>
-              )}
+                {open ? (
+                  <small
+                    className={
+                      problems.length
+                        ? waiting(build.issues)
+                          ? "gold"
+                          : "negative"
+                        : undefined
+                    }
+                  >
+                    {problems.join(" ") ||
+                      (empty
+                        ? "All saved gear found. " +
+                          count(empty, "empty slot") +
+                          "."
+                        : "All gear found.")}
+                  </small>
+                ) : (
+                  <small>
+                    {status === "guardian" && sample
+                      ? "Sign in to its Bungie account to import this build."
+                      : blocked[status]}
+                  </small>
+                )}
+                {prior && (
+                  <small className="gold">
+                    Different from your saved “{prior.draft.name}”. Yours is
+                    from {when(prior.saved) ?? "an unknown date"}, this one from{" "}
+                    {when(entry.saved) ?? "an unknown date"}.
+                  </small>
+                )}
+              </span>
             </>
           );
           return (
@@ -155,6 +175,7 @@ export function ImportBuilds({
                   <input
                     type="checkbox"
                     aria-label={"Import " + name}
+                    aria-describedby={id + i}
                     checked={choice === "add"}
                     onChange={(e) => set(e.target.checked ? "add" : "skip")}
                   />
@@ -166,6 +187,7 @@ export function ImportBuilds({
               {status === "changed" && (
                 <Select
                   label={"What to do with " + name}
+                  describedBy={id + i}
                   value={choice}
                   onChange={(v) => set(v as Choice)}
                 >
@@ -185,7 +207,7 @@ export function ImportBuilds({
           <FileUp size={16} aria-hidden="true" />
           Choose another file
         </button>
-        {!failed && (
+        {read && (
           <button
             type="button"
             className="primary"
@@ -194,7 +216,9 @@ export function ImportBuilds({
           >
             {picks.length
               ? "Import " + count(picks.length, "build")
-              : "Nothing to import"}
+              : rows.some((r) => r.choices.length)
+                ? "No builds selected"
+                : "Nothing to import"}
           </button>
         )}
       </div>
