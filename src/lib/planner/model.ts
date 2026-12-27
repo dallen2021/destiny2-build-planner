@@ -73,6 +73,13 @@ export function baseDraft(
   };
 }
 
+function completeStats(item: Item) {
+  return STATS.every((name) => {
+    const rows = item.stats.filter((stat) => stat.name === name);
+    return rows.length === 1 && Number.isFinite(rows[0].value);
+  });
+}
+
 export function eligible(item: Item, cls: number | null) {
   return (
     !!item.itemInstanceId &&
@@ -81,9 +88,7 @@ export function eligible(item: Item, cls: number | null) {
       item.classType === 3 ||
       (item.kind === "weapon" && item.classType == null)) &&
     (item.state.canEquip || item.isEquipped) &&
-    (item.kind === "weapon" ||
-      (item.kind === "armor" &&
-        item.stats.some((s) => STATS.some((n) => n === s.name))))
+    (item.kind === "weapon" || (item.kind === "armor" && completeStats(item)))
   );
 }
 
@@ -144,52 +149,87 @@ export function adjustment(character: CharacterSummary, equipped: Item[]) {
 
 export type Option = { stats: number[]; mods: Mod[]; free: number | null };
 const tuning = "core.gear_systems.armor_tiering.plugs.tuning.mods";
+const general = "enhancements.v2_general";
+// The empty entry in Bungie's general stat plug set has no energyCost block.
+function emptyStatSocket(plug: NormalizedPlug) {
+  return plug.category === general && plug.plugHash === 1980618587;
+}
 function cost(plug: NormalizedPlug) {
-  return plug.cost ?? (plug.category === tuning ? 0 : undefined);
+  const value =
+    plug.cost ??
+    (plug.category === tuning || emptyStatSocket(plug) ? 0 : undefined);
+  return value != null && Number.isInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+function hasContribution(plug: NormalizedPlug) {
+  return (
+    emptyStatSocket(plug) || STATS.some((name) => plug.changes?.[name] != null)
+  );
 }
 
 // Enumerate only the changes supported by this instance. Fixed combat mods,
 // masterwork and the active stat plug are already included in ItemStats.
 export function options(item: Item, allowMods: boolean): Option[] {
+  return armorOptions(item, allowMods);
+}
+
+// An inspector or restored build asks for just one assignment. The solver
+// enumerates all assignments using the same plug and energy checks.
+function armorOptions(
+  item: Item,
+  allowMods: boolean,
+  requested?: Mod[],
+): Option[] {
   const energy = item.inspector?.energy;
+  const known =
+    energy &&
+    Number.isInteger(energy.capacity) &&
+    energy.capacity > 0 &&
+    Number.isInteger(energy.used) &&
+    energy.used >= 0 &&
+    energy.used <= energy.capacity;
   let variants: Option[] = [
     {
       stats: values(item),
       mods: [],
-      free: energy ? energy.capacity - energy.used : null,
+      free: known ? energy.capacity - energy.used : null,
     },
   ];
-  if (!allowMods || !energy) return variants;
+  if (!allowMods || !known || !completeStats(item)) return variants;
   for (const s of item.sockets) {
+    const wanted = requested?.find((m) => m.index === s.index);
+    if (requested && !wanted) continue;
     const paid = cost(s);
     if (
       !s.isEnabled ||
       !s.isVisible ||
       paid == null ||
-      ![tuning, "enhancements.v2_general"].includes(s.category ?? "")
+      ![tuning, general].includes(s.category ?? "") ||
+      !hasContribution(s)
     )
       continue;
-    if (!s.changes && !s.name.startsWith("Empty ")) continue;
-    const expanded = variants.slice();
+    const expanded = wanted ? [] : variants.slice();
     for (const plug of s.reusablePlugs) {
+      if (wanted && wanted.hash !== plug.plugHash) continue;
       const required = cost(plug);
       if (
         !plug.canInsert ||
         !plug.isEnabled ||
+        !plug.isVisible ||
+        plug.index !== s.index ||
         plug.category !== s.category ||
         required == null ||
         plug.plugHash === s.plugHash ||
-        !plug.changes
+        !hasContribution(plug)
       )
         continue;
       for (const v of variants) {
         const free = v.free! + paid - required;
-        if (free < 0) continue;
         const stats = v.stats.map(
           (n, i) =>
             n - (s.changes?.[STATS[i]] ?? 0) + (plug.changes?.[STATS[i]] ?? 0),
         );
-        if (stats.some((n) => n < 0)) continue;
         expanded.push({
           stats,
           free,
@@ -199,20 +239,25 @@ export function options(item: Item, allowMods: boolean): Option[] {
     }
     variants = expanded;
   }
-  return variants;
+  // A later replacement may refund energy or offset a signed tuning change.
+  // Validate the simultaneous result, independent of socket traversal order.
+  return variants.filter(
+    (v) =>
+      !v.mods.length ||
+      (v.free != null &&
+        v.free >= 0 &&
+        v.free <= energy.capacity &&
+        v.stats.every((n) => Number.isFinite(n) && n >= 0)),
+  );
 }
 export function selectedOption(item: Item, mods: Mod[] = []) {
   if (item.kind === "weapon")
     return validRoll(item, mods)
       ? { stats: values(item), free: null, mods }
       : undefined;
-  const choices = options(item, mods.length > 0);
-  return choices.find(
-    (v) =>
-      v.mods.length === mods.length &&
-      v.mods.every((m) =>
-        mods.some((n) => m.index === n.index && m.hash === n.hash),
-      ),
+  if (new Set(mods.map((m) => m.index)).size !== mods.length) return undefined;
+  return armorOptions(item, mods.length > 0, mods).find(
+    (v) => v.mods.length === mods.length,
   );
 }
 export function modLabel(item: Item, m: Mod) {
@@ -230,10 +275,15 @@ export function bonuses(items: Item[]) {
   const names = Array.from(new Set(items.map(setName).filter(Boolean)));
   return names.map((name) => {
     const pieces = items.filter((i) => setName(i) === name);
+    const count = new Set(pieces.map((piece) => piece.slotName)).size;
     return {
       name,
-      count: pieces.length,
-      perks: pieces[0].inspector!.setBonus!.perks,
+      count,
+      // Bungie's active flags describe equipped gear, not a trial set.
+      perks: pieces[0].inspector!.setBonus!.perks.map((perk) => ({
+        ...perk,
+        active: count >= perk.requiredCount,
+      })),
     };
   });
 }
