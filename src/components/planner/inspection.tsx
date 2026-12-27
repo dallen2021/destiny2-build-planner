@@ -20,6 +20,7 @@ import {
   selectedOption,
   SLOTS,
   totals,
+  type armorBaseline,
   type Draft,
   type Item,
   type Mod,
@@ -27,6 +28,7 @@ import {
 import { GameImage, Icon, Select, statesBeyond, useDialog } from "./parts";
 import { Comparison, ItemStats } from "./item-stats";
 import { addPicks, overlay, sameMods, touched } from "./draft-changes";
+import { StatReasons } from "./stat-check";
 import { useSocketBoard } from "./socket-board";
 import type { Summary } from "@/lib/planner/catalog";
 
@@ -53,7 +55,8 @@ type Props = {
   identify: (i: Item) => string;
   current?: Item;
   compareId?: string;
-  offset?: number[];
+  // From the equipped gear. Left out in the catalog.
+  baseline?: ReturnType<typeof armorBaseline>;
   used?: string[];
   // Left out in the catalog, where there is no copy to change.
   actions?: (item: Item) => Actions;
@@ -98,13 +101,13 @@ function Details({
   gear: current,
   draft,
   mods,
-  offset,
+  baseline,
 }: {
   item: Item;
   gear: Item[];
   draft: Draft;
   mods: Mod[];
-  offset: number[];
+  baseline?: ReturnType<typeof armorBaseline>;
 }) {
   const data = item.inspector;
   const armor = item.kind === "armor";
@@ -120,11 +123,11 @@ function Details({
   const energy = data?.energy;
   const inCatalog = item.location === "catalog";
   const totalsAfter =
-    armor && !inCatalog && offset.length
+    armor && !inCatalog && baseline
       ? totals(
           replacement,
           { ...draft, mods: { ...draft.mods, [item.id]: mods } },
-          offset,
+          baseline.offset,
         )
       : undefined;
   return (
@@ -144,7 +147,13 @@ function Details({
           </div>
         </div>
       )}
-      <ItemStats item={item} mods={mods} totals={totalsAfter} />
+      <ItemStats
+        item={item}
+        mods={mods}
+        totals={totalsAfter}
+        proof={baseline?.rows}
+      />
+      {totalsAfter && baseline && <StatReasons rows={baseline.rows} />}
       {totalsAfter &&
         SLOTS.some((s) => !replacement.some((i) => i.slotName === s)) && (
           <p className="quiet">
@@ -229,7 +238,7 @@ export function Inspector({
   actions,
   identify,
   compareId,
-  offset = [],
+  baseline,
   onPreview,
   catalog,
 }: Props) {
@@ -472,7 +481,7 @@ export function Inspector({
                   gear={gear}
                   draft={draft}
                   mods={mods}
-                  offset={offset}
+                  baseline={baseline}
                 />
               </div>
             </div>

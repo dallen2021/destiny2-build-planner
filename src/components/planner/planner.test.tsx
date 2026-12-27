@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Item } from "@/lib/planner/model";
-import { baseDraft, options, SLOTS } from "@/lib/planner/model";
+import { baseDraft, options, SLOTS, STATS } from "@/lib/planner/model";
 import { snapshot } from "@/lib/planner/library";
 import { SAMPLE } from "@/lib/planner/sample";
 import { search, type Request } from "@/lib/planner/search";
@@ -726,6 +726,17 @@ it("does not save two Exotic weapons", async () => {
   expect(text(".notice")).toContain("Only one Exotic weapon");
 });
 
+// Another piece is worn in game, so the equipped stats stay complete without the
+// drafted one.
+const wearing = (name: string, from = SAMPLE.items) => {
+  const piece = SAMPLE.items.find((i) => i.name === name)!;
+  return from.map((i) =>
+    i.slotName !== piece.slotName || i.characterId !== hunter.id
+      ? i
+      : { ...i, isEquipped: i.id === piece.id },
+  );
+};
+
 describe("a saved build while Bungie is still syncing", () => {
   const without = (...ids: string[]) =>
     SAMPLE.items.filter((i) => !ids.includes(i.id));
@@ -924,6 +935,7 @@ describe("a saved build while Bungie is still syncing", () => {
 
   it("says when an optimizer result replaces late armor", async () => {
     await start({ mods: { [nighthawk.id]: helmetMods } }, nighthawk.id);
+    await refresh(wearing("Bushido Cowl", items), true);
     await press("Optimize armor");
     await wait();
     expect(text("dialog")).toContain(
@@ -935,6 +947,7 @@ describe("a saved build while Bungie is still syncing", () => {
 
   it("does not search around late armor that is pinned", async () => {
     await start({ pins: [nighthawk.id] }, nighthawk.id);
+    await refresh(wearing("Bushido Cowl", items), true);
     await press("Optimize armor");
     await wait();
     expect(text("dialog")).toContain("pinned item is missing");
@@ -1012,7 +1025,9 @@ describe("a saved build while Bungie is still syncing", () => {
 
   it("leaves gear in the Postmaster out of totals and set bonuses", async () => {
     const vest = SAMPLE.items.find((i) => i.id === draft.selected.Chest)!;
-    items = other(vest, { isEquipped: false, location: "postmaster" });
+    items = wearing("Bushido Vest").map((i) =>
+      i.id === vest.id ? { ...i, location: "postmaster" } : i,
+    );
     await open(entry("a"));
     expect(text(".stat-status")).toContain("Partial totals");
     expect(text(".set-lines")).not.toContain("Techsec");
@@ -1073,6 +1088,413 @@ describe("a saved build while Bungie is still syncing", () => {
     expect(text("[data-build]")).toContain("1 item not found");
     await press("Preview Mine");
     expect(text("dialog")).toContain("Not ready. Not in your latest inventory");
+  });
+});
+
+// The sample Hunter's adjustments are +10, +10, 0, −10, +10 and 0.
+describe("armor stats that can't be verified", () => {
+  const worn = (slot: string) =>
+    SAMPLE.items.find((i) => i.id === draft.selected[slot])!;
+  const wormhusk = SAMPLE.items.find(
+    (i) => i.name === "Wormhusk Crown" && i.classType === hunter.classType,
+  )!;
+  const targets = (change: Partial<Record<number, number>>) =>
+    STATS.map((_, i) => change[i] ?? 0);
+  const [Weapons, Health, , Grenade] = STATS.keys();
+  // Bungie left one stat out of a piece.
+  const without = (slot: string, name: string) =>
+    SAMPLE.items.map((i) =>
+      i.id === worn(slot).id
+        ? { ...i, stats: i.stats.filter((s) => s.name !== name) }
+        : i,
+    );
+  // Bungie left one stat out of the character sheet.
+  const sheetWithout = (name: string, id = hunter.id) =>
+    SAMPLE.characters.map((c) =>
+      c.id === id ? { ...c, stats: c.stats.filter((s) => s.name !== name) } : c,
+    );
+  const bar = (name: string) =>
+    buttons().find(
+      (b) =>
+        b.className === "stat-row" &&
+        b.getAttribute("aria-label")!.startsWith(name + " "),
+    )!;
+  const label = (name: string) => bar(name).getAttribute("aria-label")!;
+  const line = (stat: string, scope = "dialog") =>
+    Array.from(document.querySelectorAll(scope + " tbody tr"))
+      .find((r) => r.querySelector("th")!.textContent === stat)
+      ?.textContent?.replace(/\s+/g, " ");
+  const primary = () =>
+    document.querySelector<HTMLButtonElement>("dialog .primary")!;
+  let searches: Request[];
+  beforeEach(() => {
+    searches = [];
+    const Original = Worker;
+    vi.stubGlobal(
+      "Worker",
+      class extends (Original as unknown as new () => {
+        postMessage(r: Request): void;
+      }) {
+        postMessage(request: Request) {
+          searches.push(request);
+          super.postMessage(request);
+        }
+      },
+    );
+  });
+
+  it("counts a verified replacement exactly, negative adjustment included", async () => {
+    const plan = { ...draft.selected, Helmet: wormhusk.id };
+    items = SAMPLE.items;
+    await open(
+      snapshot(
+        "a",
+        { ...draft, selected: plan, targets: targets({ [Grenade]: 125 }) },
+        SAMPLE.items.filter((i) => Object.values(plan).includes(i.id)),
+        hunter.id,
+        SAMPLE.manifestVersion,
+        activeSubclass(SAMPLE.items, hunter.id),
+      ),
+    );
+    expect(label("Weapons")).toMatch(/^Weapons 92 of 200/);
+    expect(label("Grenade")).toMatch(/^Grenade 119 of 200, target 125/);
+    expect(bar("Grenade").dataset.short).toBe("true");
+    expect(text(".stat-status")).toContain("Grenade −6");
+    expect(text(".stat-proof")).toBeUndefined();
+  });
+
+  it("does not guess when the equipped helmet is missing", async () => {
+    const plan = { ...draft.selected, Helmet: wormhusk.id };
+    items = SAMPLE.items.filter((i) => i.id !== nighthawk.id);
+    partial = true;
+    await open(
+      snapshot(
+        "a",
+        { ...draft, selected: plan, targets: targets({ [Grenade]: 125 }) },
+        SAMPLE.items.filter((i) => Object.values(plan).includes(i.id)),
+        hunter.id,
+        SAMPLE.manifestVersion,
+        activeSubclass(SAMPLE.items, hunter.id),
+      ),
+    );
+    // The build itself is whole, so it can still be saved.
+    expect(text(".draft-state")).toBe("Saved");
+    expect(saveButton().disabled).toBe(false);
+    expect(label("Weapons")).toMatch(/^Weapons about 82 of 200, not verified/);
+    expect(label("Weapons")).not.toMatch(/, [+-]\d/);
+    expect(label("Grenade")).toContain("no reading from your equipped helmet");
+    expect(bar("Grenade").dataset.short).toBeUndefined();
+    expect(text(".stat-status")).toContain("Grenade not verified");
+    expect(text(".stat-status")).not.toMatch(/met|−/);
+    expect(text(".quick-stats")).toContain("~82");
+    // Bungie's own total stands for the equipped gear, but the difference
+    // between that and an estimate means nothing.
+    await press(/^Compare build/);
+    const reported = hunter.stats.find((s) => s.name === "Weapons")!.value;
+    expect(line("Weapons")).toBe("Weapons" + reported + "~82——");
+    await press("Close");
+    await press(/^Legs · /);
+    const cells = Array.from(
+      document.querySelectorAll(".armor-measure strong"),
+    );
+    expect(cells.map((c) => c.textContent![0]).join("")).toBe("~~~~~~");
+    expect(text("dialog")).toContain("Numbers marked ~ count armor only.");
+    await press("Done");
+    await wait();
+    await press("Optimize armor");
+    expect(searches).toEqual([]);
+    expect(text("dialog")).toContain("Can’t check your Grenade target yet.");
+    // Nothing is verified, so no other priority would help.
+    expect(text("dialog")).not.toContain("Pick another priority");
+    await press("Close");
+    await refresh(SAMPLE.items);
+    expect(label("Weapons")).toMatch(/^Weapons 92 of 200/);
+    expect(text(".stat-status")).toContain("Grenade −6");
+    await press("Optimize armor");
+    await wait();
+    expect(searches).toHaveLength(1);
+    expect(searches[0].offset).toEqual([10, 10, 0, -10, 10, 0]);
+  });
+
+  it.each([
+    ["the helmet", () => (items = without("Helmet", "Grenade")), "helmet"],
+    [
+      "the character sheet",
+      () => (guardians = sheetWithout("Grenade")),
+      "character total",
+    ],
+  ])(
+    "keeps the other stats when Grenade is missing from %s",
+    async (_, drop, why) => {
+      drop();
+      await open(
+        entry("a", { targets: targets({ [Grenade]: 200, [Health]: 200 }) }),
+      );
+      expect(label("Grenade")).toContain(why);
+      expect(label("Weapons")).not.toContain("not verified");
+      expect(bar("Health").dataset.short).toBe("true");
+      expect(bar("Grenade").dataset.short).toBeUndefined();
+      expect(text(".stat-status")).toMatch(
+        /Health −\d+ · Grenade not verified/,
+      );
+      expect(text(".stat-status")).not.toContain("met");
+      await press(/^Compare build/);
+      expect(line("Grenade")).toContain("?");
+      expect(document.querySelector('dialog [aria-label="Met"]')).toBeNull();
+      expect(text("dialog")).toContain(why);
+    },
+  );
+
+  it("tells a verified zero from an unknown adjustment", async () => {
+    guardians = sheetWithout("Melee");
+    await open(entry("a", { targets: targets({ 2: 1 }) }));
+    expect(text(".stat-status")).toContain("Targets met");
+    await press("What’s missing");
+    expect(line("Class")).toMatch(/0$/);
+    expect(line("Grenade")).toMatch(/−10$/);
+    expect(line("Weapons")).toMatch(/\+10$/);
+    expect(line("Melee")).toMatch(/UnknownUnavailable$/);
+    expect(text("dialog")).toContain("Melee: no character total from Bungie.");
+  });
+
+  it("does not search by an unknown priority, but still checks targets", async () => {
+    guardians = sheetWithout("Grenade");
+    await open(
+      entry("a", { targets: targets({ [Health]: 1 }), priority: Grenade }),
+    );
+    expect(text(".stat-status")).toContain("Targets met");
+    await press("Optimize armor");
+    expect(searches).toEqual([]);
+    expect(text("dialog")).toContain("Can’t rank by Grenade yet.");
+    expect(primary().disabled).toBe(true);
+    // A piece that is tried goes through the same check.
+    await press("Close");
+    await press(/^Helmet · /);
+    await press("Try this piece");
+    expect(searches).toEqual([]);
+    expect(text("dialog")).toContain("Can’t rank by Grenade yet.");
+  });
+
+  it("searches when only an unrelated stat is unknown", async () => {
+    guardians = sheetWithout("Grenade");
+    await open(
+      entry("a", { targets: targets({ [Health]: 1 }), priority: Health }),
+    );
+    await press("Optimize armor");
+    await wait();
+    expect(searches).toHaveLength(1);
+    expect(text("dialog")).toContain("Targets met");
+    expect(line("Grenade")).toContain("~");
+    expect(line("Health")).not.toContain("~");
+    expect(text("dialog .facts")).toContain("Over 200Unknown");
+  });
+
+  it("checks the targets in the form, and saves them without a search", async () => {
+    guardians = sheetWithout("Grenade");
+    await open(entry("a", { priority: Health }));
+    await press("Edit targets");
+    const type = (name: string, value: string) =>
+      act(async () => {
+        const input = document.querySelector<HTMLInputElement>(
+          `[aria-label="${name} minimum"]`,
+        )!;
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    expect(primary().disabled).toBe(false);
+    await type("Grenade", "100");
+    expect(primary().disabled).toBe(true);
+    expect(primary().getAttribute("aria-describedby")).toBe("no-search");
+    expect(text("#no-search")).toContain("Can’t check your Grenade target");
+    await press("Set targets");
+    expect(text(".stat-status")).toContain("Grenade not verified");
+    // Unknown stats never stop a save.
+    expect(saveButton().disabled).toBe(false);
+    await press(/^Save build/);
+    await press("Update build");
+    expect(library()[0].draft.targets[Grenade]).toBe(100);
+    await press("Edit targets");
+    await type("Grenade", "0");
+    await type("Weapons", "5");
+    await act(async () => primary().click());
+    await wait();
+    expect(searches).toHaveLength(1);
+    expect(searches[0].draft.targets).toEqual(targets({ [Weapons]: 5 }));
+  });
+
+  it("checks again from the dialog that explains the gap", async () => {
+    guardians = sheetWithout("Grenade");
+    await open(entry("a", { targets: targets({ [Grenade]: 1 }) }));
+    await press("Edit targets");
+    expect(primary().disabled).toBe(true);
+    // The reason comes before the form.
+    expect(document.querySelector("#no-search + p")?.textContent).toMatch(
+      /^Minimum points/,
+    );
+    guardians = SAMPLE.characters;
+    await act(async () => {
+      const again = document.querySelector<HTMLButtonElement>(
+        "dialog .check-again button",
+      )!;
+      again.focus();
+      again.click();
+    });
+    await wait();
+    expect(text("#no-search")).toBe("Ready to optimize.");
+    expect(primary().disabled).toBe(false);
+    await wait(40);
+    expect(document.activeElement).toBe(primary());
+  });
+
+  it("keeps each Guardian's own evidence", async () => {
+    const titan = SAMPLE.characters.find((c) => c.className === "Titan")!;
+    guardians = sheetWithout("Grenade", titan.id);
+    await open(entry("a"));
+    expect(text(".stat-proof")).toBeUndefined();
+    await press(/^Titan/);
+    expect(text(".stat-proof")).toContain("Can’t verify Grenade yet");
+    await press(/^Hunter/);
+    expect(text(".stat-proof")).toBeUndefined();
+    // The Hunter's preview does not depend on who is active.
+    await press(/^Titan/);
+    await press(/^Saved builds/);
+    await press("Preview Mine");
+    expect(text("dialog")).toContain("Ready.");
+    expect(text("dialog")).not.toContain("~");
+  });
+
+  it("does not call a saved build ready when its target can't be checked", async () => {
+    guardians = sheetWithout("Grenade");
+    await open(entry("a", { targets: targets({ [Grenade]: 1 }) }));
+    await press(/^Titan/);
+    await press(/^Saved builds/);
+    await press("Preview Mine");
+    expect(text("dialog")).not.toContain("Ready.");
+    expect(text("dialog")).toContain("Gear found, but check the stats first.");
+    expect(text("dialog")).toContain("Can’t check the Grenade target yet.");
+    expect(document.querySelector('dialog [aria-label="Met"]')).toBeNull();
+  });
+
+  it.each([
+    [
+      "armor left",
+      () => {
+        items = SAMPLE.items.filter((i) => i.id !== wormhusk.id);
+      },
+    ],
+    [
+      "a needed stat got lost",
+      () => {
+        // Its adjustment is zero, so the numbers sent stay the same.
+        guardians = sheetWithout("Class");
+      },
+    ],
+  ])(
+    "does not offer results from before a sync in which %s",
+    async (_, change) => {
+      await open(entry("a", { targets: targets({ 2: 1 }), priority: 2 }));
+      await press("Optimize armor");
+      await wait();
+      expect(find("Use in draft")).toBeDefined();
+      change();
+      await refresh(items);
+      expect(find("Use in draft")).toBeUndefined();
+      expect(text("dialog")).toContain("Your inventory changed");
+      expect(text("dialog")).not.toContain("Targets met");
+    },
+  );
+
+  it("names no change when the piece that leaves has no reading", async () => {
+    items = without("Helmet", "Grenade");
+    await open(
+      entry("a", { targets: targets({ [Health]: 1 }), priority: Health }),
+    );
+    const tile = Array.from(
+      document.querySelectorAll<HTMLElement>(".open-gear"),
+    ).find((b) => b.ariaLabel!.startsWith("Wormhusk Crown"))!;
+    await act(async () => tile.focus());
+    expect(text(".stat-status")).toContain("Preview · Wormhusk Crown");
+    // The piece's own Grenade would look like a gain.
+    expect(label("Grenade")).toMatch(/Target 0\. Edit/);
+    expect(label("Weapons")).toMatch(/, -8\. Edit/);
+    await act(async () => tile.blur());
+    await press("Optimize armor");
+    await wait();
+    expect(line("Grenade")).toMatch(/——$/);
+    expect(line("Weapons")).not.toMatch(/——$/);
+  });
+
+  it("keeps the change when both sides lack the same character total", async () => {
+    guardians = sheetWithout("Grenade");
+    await open(
+      entry("a", { targets: targets({ [Health]: 1 }), priority: Health }),
+    );
+    await press("Optimize armor");
+    await wait();
+    expect(line("Grenade")).toMatch(/[+−]\d+—$/);
+  });
+
+  it("calls a piece that can't fit just that", async () => {
+    await open(entry("a", { sets: { Bushido: 5 } }));
+    await press(/^Helmet · /);
+    await press("Try this piece");
+    await wait();
+    expect(text("dialog .options")).toContain("No combination");
+    expect(text("dialog .options")).not.toContain("Couldn’t search");
+  });
+
+  it("does not repeat a try for a piece that left", async () => {
+    await open(entry("a"));
+    const tile = Array.from(
+      document.querySelectorAll<HTMLElement>(".open-gear"),
+    ).find((b) => b.ariaLabel!.startsWith("Wormhusk Crown"))!;
+    await act(async () => tile.click());
+    await press("Try this piece");
+    await wait();
+    expect(text("dialog h2")).toBe("Try this piece");
+    await refresh(SAMPLE.items.filter((i) => i.id !== wormhusk.id));
+    expect(text("dialog")).toContain("Wormhusk Crown isn’t in your inventory");
+    expect(document.activeElement).toBe(button("Search again"));
+    await press("Search again");
+    await wait();
+    expect(searches.at(-1)!.tryId).toBeUndefined();
+    expect(text("dialog h2")).toBe("Armor combinations");
+  });
+
+  it("keeps results through a sync that changed nothing", async () => {
+    await open(entry("a"));
+    await press("Optimize armor");
+    await wait();
+    await refresh(SAMPLE.items);
+    await press("Use in draft");
+    expect(searches).toHaveLength(1);
+    expect(find("Use in draft")).toBeUndefined();
+  });
+
+  it("shows only the error of a search that could not run", async () => {
+    vi.stubGlobal(
+      "Worker",
+      class {
+        onmessage?: (e: { data: unknown }) => void;
+        postMessage() {
+          const withItem = {
+            matches: [],
+            complete: true,
+            error: "Equipped armor stats are missing.",
+          };
+          setTimeout(() => this.onmessage?.({ data: { withItem } }), 0);
+        }
+        terminate() {}
+      },
+    );
+    await open(entry("a"));
+    await press("Optimize armor");
+    await wait();
+    expect(text("dialog")).toContain("Equipped armor stats are missing.");
+    expect(text("dialog")).not.toMatch(/combination checked|Time limit|met/);
   });
 });
 

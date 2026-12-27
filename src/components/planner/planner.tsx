@@ -39,7 +39,8 @@ import type { DestinyMembership } from "@/lib/session/session";
 import { useItemTags } from "../destiny/use-item-tags";
 import { SAMPLE } from "@/lib/planner/sample";
 import {
-  adjustment,
+  armorBaseline,
+  armorGoalStatus,
   baseDraft,
   bonuses,
   deficits,
@@ -73,6 +74,16 @@ import {
 } from "./parts";
 import { Inventory, defaults, type Browse } from "./inventory";
 import { Inspector } from "./inspection";
+import {
+  CheckAgain,
+  comparable,
+  comparableToEquipped,
+  namedStats,
+  provenTargets,
+  shownStat,
+  StatEvidence,
+  unproven,
+} from "./stat-check";
 import { SavedBuilds } from "./saved-builds";
 import { Armory } from "./armory";
 import { readLocal } from "@/lib/planner/storage";
@@ -378,6 +389,7 @@ function Workbench({
   const [focus, focusItem] = useState<Item>();
   const [preview, peek] = useState<Item>();
   const [request, setRequest] = useState<Request>();
+  const [searched, seen] = useState<Data>();
   const [name, edit] = useState("");
   const [note, notify] = useState("");
   const [warning, warn] = useState("");
@@ -489,7 +501,12 @@ function Workbench({
     [selected],
   );
   const subclass = equipped.find((i) => i.bucketHash === 3284755031);
-  const offset = adjustment(character, equipped);
+  const statBaseline = useMemo(
+    () => armorBaseline(character, items),
+    [character, items],
+  );
+  const { offset, rows: statRows } = statBaseline;
+  const goalStatus = armorGoalStatus(statBaseline, draft);
   const original = totals(equipped, baseline, offset);
   const canPreview =
     preview &&
@@ -506,8 +523,11 @@ function Workbench({
     : checked;
   const verified = totals(checked, result.active, offset);
   const points = canPreview ? totals(counted, draft, offset) : verified;
+  const known = canPreview
+    ? comparable(statRows, checked, counted)
+    : comparableToEquipped(statRows, equipped, counted);
   const sets = bonuses(counted);
-  const misses = deficits(points, draft.targets);
+  const misses = deficits(points, provenTargets(draft.targets, statRows));
   const used = new Set(library.flatMap((e) => Object.values(e.draft.selected)));
   const incomplete = SLOTS.filter((s) => result.emptySlots.includes(s));
   const changes = checked.filter(
@@ -663,8 +683,9 @@ function Workbench({
       });
     }
   }
-  function run(d: Draft, tryId?: string) {
-    setRequest({
+  // Everything the solver gets to see.
+  function ask(d: Draft, tryId?: string): Request {
+    return {
       items: pool.filter((i) => i.kind === "armor"),
       // A pin on gear that could not be checked stops the search, which is
       // better than ignoring it.
@@ -679,11 +700,31 @@ function Workbench({
         .filter((i) => tagMap[i.id]?.includes("slop"))
         .map((i) => i.id),
       tryId,
-    });
+    };
+  }
+  function run(d: Draft, tryId?: string) {
+    // The solver only gets numbers, so it can't tell an unknown adjustment from
+    // zero. The targets say what is missing and stay editable.
+    if (!armorGoalStatus(statBaseline, d).canOptimize) {
+      setPanel("goals");
+      return;
+    }
+    setRequest(ask(d, tryId));
+    seen(data);
     setPanel("results");
   }
+  // A sync can land behind open results. They hold only while the same search
+  // would still be allowed and ask the same question.
+  function outdated() {
+    return (
+      !!request &&
+      searched !== data &&
+      (!goalStatus.canOptimize ||
+        JSON.stringify(ask(plan, request.tryId)) !== JSON.stringify(request))
+    );
+  }
   function apply(m: Match) {
-    if (!m.ids.every((id) => pool.some((i) => i.id === id))) {
+    if (outdated() || !m.ids.every((id) => pool.some((i) => i.id === id))) {
       closePanel();
       notify("Your inventory changed during the search. Optimize again.");
       return;
@@ -906,9 +947,16 @@ function Workbench({
     <div key="quickbar" className="quickbar">
       <span className="quick-stats" aria-hidden="true">
         {order.map((i) => (
-          <span key={i} data-short={points[i] < draft.targets[i] || undefined}>
+          <span
+            key={i}
+            data-short={
+              (!unproven(statRows, i) && points[i] < draft.targets[i]) ||
+              undefined
+            }
+            data-estimate={unproven(statRows, i) || undefined}
+          >
             <StatIcon index={i} />
-            <b>{points[i]}</b>
+            <b>{shownStat(points[i], statRows, i)}</b>
           </span>
         ))}
       </span>
@@ -918,6 +966,14 @@ function Workbench({
       </button>
     </div>
   );
+  const recheck = signedIn && !sample && (
+    <CheckAgain busy={busy} failed={stale} reload={reload} />
+  );
+  // The tried piece can be gone when the search is repeated.
+  const lostTry =
+    request?.tryId && !pool.some((i) => i.id === request.tryId)
+      ? request.items.find((i) => i.id === request.tryId)
+      : undefined;
   const isVault = view === "vault-clean";
   const activeSets = sets.filter((s) =>
     s.perks.some((p) => p.requiredCount <= s.count),
@@ -1251,7 +1307,10 @@ function Workbench({
                 </div>
                 <StatBar
                   stats={points}
-                  base={canPreview ? verified : original}
+                  base={(canPreview ? verified : original).map((n, i) =>
+                    known[i] ? n : null,
+                  )}
+                  rows={statRows}
                   targets={draft.targets}
                   edit={() => setPanel("goals")}
                 />
@@ -1263,17 +1322,24 @@ function Workbench({
                       ? "preview"
                       : partial || misses.length || missedSets.length
                         ? "short"
-                        : undefined
+                        : !goalStatus.canVerifyTargets
+                          ? "unknown"
+                          : undefined
                   }
                 >
                   {canPreview ? (
                     "Preview · " + preview.name
                   ) : partial ? (
                     "Partial totals"
-                  ) : misses.length || missedSets.length ? (
+                  ) : misses.length ||
+                    missedSets.length ||
+                    !goalStatus.canVerifyTargets ? (
                     [
                       ...misses,
                       ...missedSets.map(([n, c]) => n + " ×" + c + " needed"),
+                      ...goalStatus.unverifiedTargets.map(
+                        (n) => n + " not verified",
+                      ),
                     ].join(" · ")
                   ) : draft.targets.some(Boolean) ||
                     Object.values(draft.sets).some(Boolean) ? (
@@ -1283,9 +1349,30 @@ function Workbench({
                   ) : (
                     "Set minimums to guide the search"
                   )}
-                  {points.some((n) => n > 200) && " · Over cap"}
+                  {points.some((n, i) => n > 200 && !unproven(statRows, i)) &&
+                    " · Over cap"}
                   {!sample && " · Estimated"}
                 </div>
+                {!statBaseline.complete && (
+                  <div className="stat-proof">
+                    <p>
+                      Can’t verify{" "}
+                      {namedStats(
+                        order
+                          .filter((i) => unproven(statRows, i))
+                          .map((i) => STATS[i]),
+                      )}{" "}
+                      yet. Numbers marked ~ count armor only.
+                    </p>
+                    <button
+                      className="text-link"
+                      onClick={() => setPanel("subclass")}
+                    >
+                      What’s missing
+                    </button>
+                    {recheck}
+                  </div>
+                )}
                 <button className="primary optimize" onClick={() => run(plan)}>
                   <Sparkles size={17} aria-hidden="true" />
                   Optimize armor
@@ -1389,7 +1476,7 @@ function Workbench({
           item={items.find((i) => i.id === focus.id) ?? focus}
           compareId={comparison}
           identify={identify}
-          offset={offset}
+          baseline={statBaseline}
           close={closePanel}
           onPreview={(changed) => {
             pending.current = changed;
@@ -1586,6 +1673,8 @@ function Workbench({
               plan={plan}
               current={verified}
               items={pool}
+              baseline={statBaseline}
+              recheck={recheck}
               onSave={(d, search) => {
                 // Only turning the option off clears mods. The form says so.
                 // The form copied the draft when it opened, so take everything it
@@ -1608,13 +1697,36 @@ function Workbench({
               }}
             />
           )}
-          {panel === "results" && request && (
+          {panel === "results" && request && outdated() && (
+            <>
+              <p role="status">
+                Your inventory changed after this search, so its results no
+                longer apply.
+                {lostTry &&
+                  " " + lostTry.name + " isn’t in your inventory anymore."}
+              </p>
+              <div className="buttons">
+                <button className="ghost" onClick={closePanel}>
+                  Close
+                </button>
+                <button
+                  className="primary"
+                  autoFocus
+                  onClick={() => run(plan, lostTry ? undefined : request.tryId)}
+                >
+                  Search again
+                </button>
+              </div>
+            </>
+          )}
+          {panel === "results" && request && !outdated() && (
             <Results
               request={request}
               equipped={original}
               current={verified}
               draft={plan}
               verified={checked}
+              baseline={statBaseline}
               selected={armor}
               issues={issues}
               close={closePanel}
@@ -1626,22 +1738,11 @@ function Workbench({
             <>
               <h3>{subclass?.name ?? "Unknown subclass"}</h3>
               <p className="quiet">
-                Your subclass stays as it is in game. These points are the
-                difference between your equipped armor and your character’s
-                totals.
+                Your subclass stays as it is in game. Drafts keep the difference
+                between your equipped armor and your character’s totals. It can
+                come from several sources, not only your subclass.
               </p>
-              <div className="offsets">
-                {order.map((i) => (
-                  <span key={i}>
-                    <StatIcon index={i} />
-                    {STATS[i]}
-                    <b>
-                      {offset[i] > 0 ? "+" : ""}
-                      {offset[i]}
-                    </b>
-                  </span>
-                ))}
-              </div>
+              <StatEvidence rows={statRows}>{recheck}</StatEvidence>
               <ul className="sub-plugs" role="list">
                 {subclass?.sockets
                   .filter((s) => s.isVisible && s.isEnabled)
@@ -1661,6 +1762,8 @@ function Workbench({
                 ["Draft", verified],
               ]}
               targets={draft.targets}
+              rows={statRows}
+              known={comparableToEquipped(statRows, equipped, checked)}
             >
               <div className="rule">
                 <h3>Changes to make in game</h3>

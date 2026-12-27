@@ -100,6 +100,17 @@
 .planner .diff [data-short] td b {
   color: var(--bad);
 }
+.planner .stat-reasons {
+  color: var(--soft);
+  font-size: 13px;
+}
+.planner .check-again {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: 13px;
+}
 .planner .diff .target {
   color: var(--soft);
 }
@@ -233,21 +244,6 @@
   width: 34px;
   height: 34px;
 }
-.planner .offsets {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-}
-.planner .offsets > span {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  background: #ffffff0d;
-}
-.planner .offsets b {
-  margin-left: auto;
-}
 @media (max-width: 480px) {
   .planner .goal {
     grid-template-columns: 20px 5.3em minmax(0, 1fr) 64px;
@@ -272,9 +268,6 @@
   }
   .planner .facts > div {
     padding: 7px 9px;
-  }
-  .planner .offsets {
-    grid-template-columns: 1fr 1fr;
   }
   .planner .options small {
     font-size: 12.5px;

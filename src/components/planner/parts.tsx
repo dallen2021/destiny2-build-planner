@@ -1,4 +1,5 @@
 /* eslint-disable @next/next/no-img-element -- Bungie PNG layers are already sized and served from their CDN. */
+import { shownStat, unproven, whyUnproven, type StatRows } from "./stat-check";
 import {
   useLayoutEffect,
   useRef,
@@ -200,11 +201,14 @@ export function StatBar({
   stats,
   base,
   targets,
+  rows,
   edit,
 }: {
   stats: number[];
-  base: number[];
+  // Null where the change can't be known.
+  base: (number | null)[];
   targets: number[];
+  rows: StatRows;
   edit: () => void;
 }) {
   return (
@@ -212,37 +216,47 @@ export function StatBar({
       {order.map((i) => {
         const name = STATS[i];
         const n = stats[i];
-        const diff = n - base[i];
+        const from = base[i];
+        const diff = from === null ? 0 : n - from;
         const target = targets[i];
-        const short = target > n;
+        const unknown = unproven(rows, i);
+        const short = !unknown && target > n;
+        const why = unknown && "Armor only: " + whyUnproven(rows[i]) + ".";
         return (
           <button
             key={name}
             onClick={edit}
             aria-label={
               name +
-              " " +
+              (unknown ? " about " : " ") +
               n +
-              " of 200, target " +
+              " of 200, " +
+              (why ? "not verified. " + why + " Target " : "target ") +
               target +
               (diff ? ", " + (diff > 0 ? "+" : "") + diff : "") +
               ". Edit targets"
             }
             title={
-              statHelp[i] + (target ? " Target " + target + "." : " No target.")
+              (why ? why + " " : "") +
+              statHelp[i] +
+              (target ? " Target " + target + "." : " No target.")
             }
             className="stat-row"
             data-short={short || undefined}
+            data-estimate={unknown || undefined}
           >
             <StatIcon index={i} />
             <span className="stat-name">{name}</span>
-            <span className="meter" data-over={n > 100 || undefined}>
+            <span
+              className="meter"
+              data-over={(!unknown && n > 100) || undefined}
+            >
               <span
                 style={{ width: Math.max(0, Math.min(100, n / 2)) + "%" }}
               />
               {target > 0 && <b style={{ left: target / 2 + "%" }} />}
             </span>
-            <strong>{n}</strong>
+            <strong>{shownStat(n, rows, i)}</strong>
             <small className={diff > 0 ? "positive" : "negative"}>
               {diff ? (diff > 0 ? "+" : "−") + Math.abs(diff) : ""}
             </small>

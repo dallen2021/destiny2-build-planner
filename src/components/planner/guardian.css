@@ -275,7 +275,7 @@
 }
 .planner .stat-row {
   display: grid;
-  grid-template-columns: 20px 4.75em minmax(0, 1fr) 2.7em 2.45em;
+  grid-template-columns: 20px 4.75em minmax(0, 1fr) 3.1em 2.45em;
   align-items: center;
   gap: 10px;
   min-height: 39px;
@@ -294,6 +294,13 @@
 }
 .planner .stat-row[data-short] strong {
   color: var(--bad);
+}
+/* Armor only. The rest of this stat is not known yet. */
+.planner [data-estimate] :is(strong, b) {
+  color: var(--soft);
+}
+.planner .stat-row[data-estimate] .meter > span {
+  opacity: 0.45;
 }
 .planner .meter {
   position: relative;
@@ -345,8 +352,23 @@
 .planner .stat-status[data-tone="short"] {
   color: var(--bad);
 }
+.planner .stat-status[data-tone="unknown"] {
+  color: var(--gold);
+}
 .planner .stat-status[data-tone="preview"] {
   color: var(--ice);
+}
+.planner .stat-proof {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin: -6px 0 14px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.planner .stat-proof p {
+  flex-basis: 100%;
 }
 .planner .optimize {
   width: 100%;
@@ -506,7 +528,7 @@
     flex-basis: 100%;
   }
   .planner .stat-row {
-    grid-template-columns: 20px 4.5em minmax(0, 1fr) 2.6em 2em;
+    grid-template-columns: 20px 4.5em minmax(0, 1fr) 3.1em 2em;
     gap: 8px;
   }
 }

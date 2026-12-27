@@ -42,6 +42,9 @@ These replace `planner.css`, `arsenal.css` and `inspection.css`. `horizon.css` r
 
 - A selected item missing from the latest inventory keeps its reference in the draft. Saving is off until it returns or is replaced, because a saved build needs the item's name and hash to find it again.
 - Applying an optimizer result replaces only armor. Weapon choices stay, as do planned mods already in game on armor the result keeps, and pins the result cannot keep are removed after the dialog says so. Undo restores the whole draft.
+- A saved build opens with its whole plan. Gear that is late, missing or changed keeps its slot, says why, and stays out of totals, set bonuses and searches. Saving waits until it is resolved.
+- A stat counts as verified only if `armorBaseline` knows its adjustment. Otherwise it shows as `~` with the reason, no target is called met or missed, and no search depends on it. Saving is not affected.
+- Optimizer results are dropped when a sync would change the search behind them.
 - A planned mod that is now inserted in game stops counting as a change. `settle` hides it before the model checks the draft, because the model lists only mods that are not installed. The draft and the saved build keep the plan, so it counts again if the mod is taken out. Every edit starts from that full plan, not from the settled draft, or it would lose weapon perks that are already in game. Only a visible, enabled socket holding that exact plug counts as inserted.
 - Item detail stores only the sockets the user touched and lays them over the current plan, so a sync behind it cannot drop or bring back a choice.
 - With a saved build open, "Saved" compares the whole plan, including mods already in game. With none open, only differences from the equipped gear count as unsaved.

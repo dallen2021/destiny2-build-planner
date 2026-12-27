@@ -14,6 +14,7 @@ import {
   type Draft,
 } from "@/lib/planner/model";
 import { Icon, StatIcon, GameImage, statesBeyond } from "./parts";
+import { shownStat, type StatRows } from "./stat-check";
 import { pairSockets } from "./socket-board";
 import type { NormalizedPlug, NormalizedStat } from "@/lib/destiny/inventory";
 
@@ -58,10 +59,12 @@ export function ItemStats({
   item,
   mods,
   totals,
+  proof,
 }: {
   item: Item;
   mods: Mod[];
   totals?: number[];
+  proof?: StatRows;
 }) {
   const before = rows(item, []),
     after = rows(item, mods);
@@ -109,7 +112,9 @@ export function ItemStats({
             <Bar stat={s} baseline={before[i].value} />
             <b>{s.unsupported ? "—" : s.value}</b>
             <Delta amount={diff} />
-            {armor && totals && <strong>{totals[index]}</strong>}
+            {armor && totals && (
+              <strong>{shownStat(totals[index], proof, index)}</strong>
+            )}
           </div>
         );
       })}

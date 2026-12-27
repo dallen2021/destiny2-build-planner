@@ -5,11 +5,13 @@ import type { Request, Result, Match } from "@/lib/planner/search";
 import {
   SLOTS,
   STATS,
+  armorGoalStatus,
   bonuses,
   deficits,
   modLabel,
   type Draft,
   type Item,
+  type armorBaseline,
 } from "@/lib/planner/model";
 import type { RestorationIssue } from "@/lib/planner/library";
 import { reasonNote } from "./build-check";
@@ -20,6 +22,14 @@ import {
   replacedIssues,
 } from "./draft-changes";
 import { Icon, Select, StatIcon } from "./parts";
+import {
+  comparable,
+  shownStat,
+  StatReasons,
+  unproven,
+  whyNoSearch,
+  type StatRows,
+} from "./stat-check";
 
 function Change({ n }: { n: number }) {
   return (
@@ -28,19 +38,30 @@ function Change({ n }: { n: number }) {
     </td>
   );
 }
-// Totals side by side. The change is always the last column against the one before it.
+// Totals side by side. The change is always the last column against the one before
+// it, and the first column is the equipped gear.
 export function BuildDiff({
   columns,
   targets,
+  rows,
+  known,
   children,
 }: {
   columns: [string, number[]][];
   targets: number[];
+  rows: StatRows;
+  // Per stat, whether the change can be told.
+  known: boolean[];
   children?: ReactNode;
 }) {
   const last = columns[columns.length - 1][1];
   const before = columns[columns.length - 2][1];
   const targeted = targets.some(Boolean);
+  // Bungie's own total stands for the equipped gear, also when a piece is late.
+  const cell = (stats: number[], c: number, i: number) =>
+    !c && rows[i].reported !== null
+      ? rows[i].reported
+      : shownStat(stats[i], rows, i);
   return (
     <>
       <table className="diff">
@@ -58,23 +79,48 @@ export function BuildDiff({
         </thead>
         <tbody>
           {order.map((i) => (
-            <tr key={i} data-short={last[i] < targets[i] || undefined}>
+            <tr
+              key={i}
+              data-short={
+                (!unproven(rows, i) && last[i] < targets[i]) || undefined
+              }
+            >
               <th scope="row">
                 <StatIcon index={i} />
                 {STATS[i]}
               </th>
               {columns.map(([name, stats], c) => (
                 <td key={name}>
-                  {c === columns.length - 1 ? <b>{stats[i]}</b> : stats[i]}
+                  {c === columns.length - 1 ? (
+                    <b>{cell(stats, c, i)}</b>
+                  ) : (
+                    cell(stats, c, i)
+                  )}
                 </td>
               ))}
-              <Change n={last[i] - before[i]} />
+              {known[i] ? (
+                <Change n={last[i] - before[i]} />
+              ) : (
+                <td className="quiet">
+                  <span role="img" aria-label="Change unknown">
+                    —
+                  </span>
+                </td>
+              )}
               {targeted && (
                 <td className="target">
                   {targets[i] ? (
                     <>
                       {targets[i]}
-                      {last[i] >= targets[i] ? (
+                      {unproven(rows, i) ? (
+                        <span
+                          className="gold"
+                          role="img"
+                          aria-label="Not verified"
+                        >
+                          ?
+                        </span>
+                      ) : last[i] >= targets[i] ? (
                         <Check size={13} role="img" aria-label="Met" />
                       ) : (
                         <span className="negative">
@@ -91,6 +137,7 @@ export function BuildDiff({
           ))}
         </tbody>
       </table>
+      <StatReasons rows={rows} />
       {children}
     </>
   );
@@ -101,6 +148,8 @@ export function Goals({
   plan,
   current,
   items,
+  baseline,
+  recheck,
   onSave,
 }: {
   draft: Draft;
@@ -108,12 +157,34 @@ export function Goals({
   plan: Draft;
   current: number[];
   items: Item[];
+  baseline: ReturnType<typeof armorBaseline>;
+  // Asks Bungie again. Left out for the sample.
+  recheck: ReactNode;
   onSave: (d: Draft, run: boolean) => void;
 }) {
   const [goal, set] = useState(draft);
   const sets = bonuses(items);
   const valid = goal.targets.every(
     (n) => Number.isInteger(n) && n >= 0 && n <= 200,
+  );
+  const status = armorGoalStatus(baseline, goal);
+  // Optimize opens this form when it can't search, so the reason comes first.
+  // It never moves while the form is open.
+  const [refused] = useState(!status.canOptimize);
+  const reason = (
+    <div className="stat-reasons" id="no-search" role="status">
+      {!status.canOptimize ? (
+        <>
+          <p className="gold">
+            {whyNoSearch(status, baseline.rows)} You can still set targets.
+          </p>
+          <StatReasons rows={baseline.rows} />
+          {recheck}
+        </>
+      ) : (
+        refused && <p className="positive">Ready to optimize.</p>
+      )}
+    </div>
   );
   const required = Object.values(goal.sets).filter(Boolean).length;
   const [startOpen] = useState(required > 0);
@@ -123,6 +194,7 @@ export function Goals({
       : 0;
   return (
     <>
+      {refused && reason}
       <p className="quiet">
         Minimum points per stat, up to 200. A second benefit starts above 100.
       </p>
@@ -140,7 +212,7 @@ export function Goals({
               <StatIcon index={i} />
               <span className="goal-name">
                 {s}
-                <small>Draft {current[i]}</small>
+                <small>Draft {shownStat(current[i], baseline.rows, i)}</small>
               </span>
               <input
                 type="range"
@@ -251,6 +323,8 @@ export function Goals({
           these from an armor piece’s details.
         </p>
       )}
+      {!refused && reason}
+      {status.canOptimize && <StatReasons rows={baseline.rows} />}
       <div className="buttons">
         <button
           className="ghost"
@@ -261,7 +335,8 @@ export function Goals({
         </button>
         <button
           className="primary"
-          disabled={!valid}
+          disabled={!valid || !status.canOptimize}
+          aria-describedby={status.canOptimize ? undefined : "no-search"}
           onClick={() => onSave(goal, true)}
         >
           <Sparkles size={16} aria-hidden="true" />
@@ -286,6 +361,7 @@ export function Results({
   draft: whole,
   selected,
   verified,
+  baseline,
   issues,
   apply,
   edit,
@@ -299,6 +375,7 @@ export function Results({
   selected: Item[];
   // Only this gear counts for the current set bonuses.
   verified: Item[];
+  baseline: ReturnType<typeof armorBaseline>;
   issues: RestorationIssue[];
   apply: (match: Match) => void;
   edit: () => void;
@@ -393,13 +470,16 @@ export function Results({
                   {i ? "Without" : "With"} {tried.name}
                 </strong>
                 <small>
-                  {!best
-                    ? res.complete
-                      ? "No combination"
-                      : "Unfinished"
-                    : best.missing
-                      ? best.missing + " points short"
-                      : best.stats[draft.priority] + " " + priority}
+                  {/* A finished search without a match reports an error as well. */}
+                  {res.error && !res.visited
+                    ? "Couldn’t search"
+                    : !best
+                      ? res.complete
+                        ? "No combination"
+                        : "Unfinished"
+                      : best.missing
+                        ? best.missing + " points short"
+                        : best.stats[draft.priority] + " " + priority}
                 </small>
               </button>
             );
@@ -421,17 +501,20 @@ export function Results({
               {matches.length > 0 ? " Showing the closest." : ""}
             </strong>
           )}
-          <small>
-            {result.complete
-              ? "Every combination checked"
-              : "Time limit reached, best found so far"}{" "}
-            · Ranked by{" "}
-            {draft.ranking === "energy"
-              ? "energy free"
-              : draft.ranking === "edits"
-                ? "fewest changes"
-                : priority}
-          </small>
+          {/* A search that never ran has no progress or ranking to report. */}
+          {!result.error && (
+            <small>
+              {result.complete
+                ? "Every combination checked"
+                : "Time limit reached, best found so far"}{" "}
+              · Ranked by{" "}
+              {draft.ranking === "energy"
+                ? "energy free"
+                : draft.ranking === "edits"
+                  ? "fewest changes"
+                  : priority}
+            </small>
+          )}
         </p>
         <button className="text-link" onClick={edit}>
           Edit targets
@@ -470,6 +553,8 @@ export function Results({
               ["Result", match.stats],
             ]}
             targets={draft.targets}
+            rows={baseline.rows}
+            known={comparable(baseline.rows, verified, pieces)}
           />
           {match.missing > 0 && (
             <p className="negative">
@@ -487,7 +572,7 @@ export function Results({
             </div>
             <div>
               <dt>Over 200</dt>
-              <dd>{match.overflow}</dd>
+              <dd>{baseline.complete ? match.overflow : "Unknown"}</dd>
             </div>
           </dl>
           <div className="rule">

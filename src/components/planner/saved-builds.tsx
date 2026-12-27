@@ -15,7 +15,8 @@ import type { SavedBuildsProps } from "./saved-builds-props";
 import type { CharacterSummary } from "@/lib/destiny/inventory";
 import {
   SLOTS,
-  adjustment,
+  armorBaseline,
+  armorGoalStatus,
   bonuses,
   modLabel,
   totals,
@@ -24,6 +25,7 @@ import {
 } from "@/lib/planner/model";
 import { itemStates } from "@/lib/planner/gear";
 import { ClassIcon, Icon, Modal } from "./parts";
+import { comparableToEquipped, listed } from "./stat-check";
 import { BuildDiff } from "./optimize";
 import {
   checkBuild,
@@ -121,7 +123,12 @@ function Preview({
   const equipped = items.filter(
     (i) => i.isEquipped && !!character && i.characterId === character.id,
   );
-  const offset = character && adjustment(character, equipped);
+  // This build's own Guardian, also when the planner shows another one.
+  const baseline = character && armorBaseline(character, items);
+  const offset = baseline?.offset;
+  const unverified = baseline
+    ? armorGoalStatus(baseline, build.plan).unverifiedTargets
+    : [];
   const now = offset && totals(equipped, { ...active, mods: {} }, offset);
   const then = offset && totals(pieces, active, offset);
   const swaps = pieces.filter((i) => !equipped.some((e) => e.id === i.id));
@@ -168,6 +175,12 @@ function Preview({
             ? "Bungie hasn’t sent everything yet"
             : "Some game definitions are missing") +
             ", so totals can change. Refresh to check again.",
+        unverified.length &&
+          "Can’t check the " +
+            listed(unverified) +
+            " target" +
+            (unverified.length > 1 ? "s" : "") +
+            " yet. Refresh to look again.",
         changed.definitions &&
           "Game definitions changed since this build was saved. Totals use the current ones.",
         changed.subclass &&
@@ -211,13 +224,15 @@ function Preview({
           </p>
         ))}
       </div>
-      {now && then && (
+      {now && then && baseline && (
         <BuildDiff
           columns={[
             ["Equipped", now],
             [short ? "Build (partial)" : "Build", then],
           ]}
           targets={active.targets}
+          rows={baseline.rows}
+          known={comparableToEquipped(baseline.rows, equipped, pieces)}
         />
       )}
       {now && then && (
