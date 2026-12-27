@@ -25,6 +25,7 @@ import {
 } from "@/lib/planner/model";
 import { GameImage, Icon, Select, statesBeyond, useDialog } from "./parts";
 import { Comparison, ItemStats } from "./item-stats";
+import { overlay, sameMods, touched } from "./draft-changes";
 import { useSocketBoard } from "./socket-board";
 import type { Summary } from "@/lib/planner/catalog";
 
@@ -33,7 +34,8 @@ type Actions = {
   issue: string | null;
   tags: ItemTag[];
   toggle?: (t: ItemTag) => void;
-  swap: (mods: Mod[]) => void;
+  // Takes the sockets that were touched, not the whole roll.
+  swap: (picks: Mod[]) => void;
   pin: () => void;
   exclude: () => void;
   tryPiece: () => void;
@@ -225,8 +227,10 @@ export function Inspector({
   const dialog = useDialog();
   const tagButton = useRef<HTMLButtonElement>(null);
   const chooser = useRef<HTMLSelectElement>(null);
-  const [initial] = useState(catalog?.roll ?? draft.mods[item.id] ?? []);
-  const [mods, setMods] = useState(initial);
+  const [linked] = useState(catalog?.roll);
+  const roll = linked ?? draft.mods[item.id] ?? [];
+  const [picks, setPicks] = useState<Mod[]>([]);
+  const mods = overlay(roll, picks, item);
   const [undo, record] = useState<Mod[][]>([]);
   const [against, compare] = useState(compareId ?? "");
   const [flip, invert] = useState(false);
@@ -250,18 +254,30 @@ export function Inspector({
   const suffix = comparing ? " · " + letter + " · " + acting.name : "";
   const isCurrent = current?.id === item.id;
   const inDraft = current?.id === acting.id;
-  const changed =
-    acting === item && JSON.stringify(initial) !== JSON.stringify(mods);
+  const changed = acting === item && !sameMods(roll, mods);
   const pinned = draft.pins.includes(acting.id);
   const excluded = draft.excluded.includes(acting.id);
   const weapon = item.kind === "weapon";
   const name = item.family ?? item.slotName;
-  function change(next: Mod[], back = false) {
-    record(back ? undo.slice(0, -1) : [...undo.slice(-19), mods]);
-    setMods(next);
-    catalog?.onRoll(next);
-    onPreview?.(JSON.stringify(initial) !== JSON.stringify(next));
+  function show(next: Mod[]) {
+    setPicks(next);
+    const shown = overlay(roll, next, item);
+    catalog?.onRoll(shown);
+    onPreview?.(!sameMods(roll, shown));
     notify("");
+  }
+  function change(next: Mod[]) {
+    const moved = touched(mods, next, item);
+    record([...undo.slice(-19), picks]);
+    show([
+      ...picks.filter((p) => !moved.some((m) => m.index === p.index)),
+      ...moved,
+    ]);
+  }
+  function undoChoice() {
+    if (!undo.length) return;
+    record(undo.slice(0, -1));
+    show(undo[undo.length - 1]);
   }
   function pairWith(id: string) {
     compare(id);
@@ -559,9 +575,7 @@ export function Inspector({
                   className="ghost"
                   aria-disabled={!undo.length}
                   aria-label="Undo choice"
-                  onClick={() =>
-                    undo.length && change(undo[undo.length - 1], true)
-                  }
+                  onClick={undoChoice}
                 >
                   <Undo2 size={16} /> Undo
                 </button>
@@ -625,7 +639,7 @@ export function Inspector({
                     : undefined
                 }
                 disabled={!selectedOption(acting, actingMods)}
-                onClick={() => swap?.(actingMods)}
+                onClick={() => swap?.(acting === item ? picks : [])}
               >
                 {inDraft
                   ? "Apply preview" + (comparing ? " to " + letter : "")

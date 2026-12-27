@@ -91,11 +91,14 @@ export function BuildDiff({
 
 export function Goals({
   draft,
+  plan,
   current,
   items,
   onSave,
 }: {
   draft: Draft;
+  // The draft with the mods that are already in game. Those go as well.
+  plan: Draft;
   current: number[];
   items: Item[];
   onSave: (d: Draft, run: boolean) => void;
@@ -109,7 +112,7 @@ export function Goals({
   const [startOpen] = useState(required > 0);
   const modsLost =
     draft.allowMods && !goal.allowMods
-      ? Object.values(armorMods(draft)).flat().length
+      ? Object.values(armorMods(plan)).flat().length
       : 0;
   return (
     <>

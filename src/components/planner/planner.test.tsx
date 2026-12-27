@@ -223,7 +223,14 @@ describe("weapon perks that are planned and already in game", () => {
       ? {
           ...i,
           sockets: i.sockets.map((s) =>
-            s.index === done.index ? { ...s, plugHash: done.hash } : s,
+            s.index === done.index
+              ? {
+                  ...s,
+                  plugHash: done.hash,
+                  name: s.reusablePlugs.find((p) => p.plugHash === done.hash)!
+                    .name,
+                }
+              : s,
           ),
         }
       : i,
@@ -274,16 +281,136 @@ describe("weapon perks that are planned and already in game", () => {
     expect(await saved()).toEqual(plan);
   });
 
+  // The sample leaves the installed plug out of its choices. Live data has both.
+  const socket = weapon.sockets.find((s) => s.index === done.index)!;
+  const magazine = {
+    ...socket.reusablePlugs[0],
+    name: socket.name,
+    plugHash: socket.plugHash,
+  };
+  const choices = (list: Item[]) =>
+    list.map((i) =>
+      i.id === weapon.id
+        ? {
+            ...i,
+            sockets: i.sockets.map((s) =>
+              s.index === done.index
+                ? { ...s, reusablePlugs: [...s.reusablePlugs, magazine] }
+                : s,
+            ),
+          }
+        : i,
+    );
+  const only = (mod: { index: number; hash: number }) => ({
+    [weapon.id]: [mod],
+  });
+  async function choosePerk(slot: RegExp, plug: string) {
+    await press(slot);
+    await press(new RegExp("^" + plug));
+    if (find(/^(Preview|Restore)/)) await press(/^(Preview|Restore)/);
+  }
+  const details = () => press(/^Energy Weapons · CALUS/);
+
   it("stay when another perk of the same weapon changes", async () => {
     items = inserted;
-    await open(entry("a", { mods: { [weapon.id]: [done] } }));
-    await press(/^Energy Weapons · CALUS/);
-    await press(/^Trait 1/);
-    await press(/^Threat Detector/);
-    if (find(/^Preview/)) await press(/^Preview/);
+    await open(entry("a", { mods: only(done) }));
+    await details();
+    await choosePerk(/^Trait 1/, "Threat Detector");
     await press("Apply preview");
     expect(await saved()).toEqual(plan);
   });
+
+  it("stay when a refresh behind item details shows one was taken out", async () => {
+    items = inserted;
+    await open(entry("a", { mods: only(done) }));
+    await details();
+    await refresh(SAMPLE.items);
+    await choosePerk(/^Trait 1/, "Threat Detector");
+    await press("Apply preview");
+    expect(await saved()).toEqual(plan);
+  });
+
+  it("go when the user resets a perk that a refresh then shows inserted", async () => {
+    items = choices(SAMPLE.items);
+    await open(entry("a", { mods: only(done) }));
+    await details();
+    await press("Reset roll");
+    await refresh(choices(inserted));
+    await press("Apply preview");
+    expect(await saved()).toEqual(
+      only({ index: done.index, hash: magazine.plugHash }),
+    );
+  });
+
+  it("return when the user goes back to the saved, installed perk", async () => {
+    items = choices(inserted);
+    await open(entry("a", { mods: only(done) }));
+    await details();
+    await choosePerk(/^Magazine/, magazine.name);
+    await press("Apply preview");
+    expect(text(".draft-state")).toBe("Unsaved draft");
+    await details();
+    await press("Reset roll");
+    await press("Apply preview");
+    expect(text(".draft-state")).toBe("Saved");
+    expect(await saved()).toEqual(only(done));
+  });
+
+  it("are unsaved until the saved build has them too", async () => {
+    await open(entry("a"), {
+      ...entry("b"),
+      draft: { ...draft, name: "Other" },
+    });
+    await details();
+    await choosePerk(/^Magazine/, "Extended Mag");
+    await press("Apply preview");
+    await refresh(inserted);
+    expect(text(".draft-state")).toBe("Unsaved draft");
+    expect(button(/^Compare build/).ariaLabel).not.toContain("changed");
+    await press(/^Saved builds/);
+    await press("Open Other");
+    expect(text("dialog")).toContain("haven’t saved");
+  });
+
+  it("are not unsaved work when no saved build is open", async () => {
+    await open(entry("a"));
+    await press("Reset build");
+    await press("Reset draft");
+    await details();
+    await choosePerk(/^Magazine/, "Extended Mag");
+    await press("Apply preview");
+    expect(text(".draft-state")).toBe("Unsaved draft");
+    await refresh(inserted);
+    expect(text(".draft-state")).toBe("Equipped gear");
+  });
+});
+
+it("counts armor mods already in game when mod changes are turned off", async () => {
+  const mods = options(nighthawk, true).find((o) => o.mods.length === 1)!.mods;
+  items = items.map((i) =>
+    i.id === nighthawk.id
+      ? {
+          ...i,
+          sockets: i.sockets.map((s) =>
+            s.index === mods[0].index ? { ...s, plugHash: mods[0].hash } : s,
+          ),
+        }
+      : i,
+  );
+  await open(entry("a", { allowMods: true, mods: { [nighthawk.id]: mods } }));
+  await press("Edit targets");
+  await act(async () =>
+    document.querySelector<HTMLElement>("dialog .check-row input")!.click(),
+  );
+  expect(text("dialog")).toContain("removes 1 armor mod from your draft");
+});
+
+it("does not add an item that a refresh behind its details removed", async () => {
+  await open(entry("a"));
+  await press(/^Energy Weapons · CALUS/);
+  await refresh(items.filter((i) => i.id !== draft.selected["Energy Weapons"]));
+  expect(text("dialog")).toContain("Not in your latest inventory");
+  expect(find("Use in draft")).toBeUndefined();
 });
 
 it("never calls gear equipped while a slot is empty everywhere", async () => {

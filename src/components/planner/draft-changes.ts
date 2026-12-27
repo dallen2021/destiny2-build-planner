@@ -1,4 +1,5 @@
 import type { Match } from "@/lib/planner/search";
+import { sameDraft } from "@/lib/planner/library";
 import {
   applyItem,
   SLOTS,
@@ -78,6 +79,67 @@ export function unsettle(settled: Draft, plan: Draft, items: Item[]): Draft {
   }
   return { ...settled, mods };
 }
+
+// Item detail records only the sockets the user touched, with the exact plug they
+// chose, installed ones included. A sync can change the item and the plan while
+// it is open, and every untouched socket has to follow that.
+export function touched(before: Mod[], after: Mod[], item: Item): Mod[] {
+  const at = (list: Mod[], index: number) =>
+    list.find((m) => m.index === index)?.hash;
+  return item.sockets.flatMap(({ index, plugHash }) =>
+    at(before, index) === at(after, index)
+      ? []
+      : [{ index, hash: at(after, index) ?? plugHash }],
+  );
+}
+const without = (list: Mod[], picks: Mod[]) =>
+  list.filter((m) => !picks.some((p) => p.index === m.index));
+const holds = (item: Item, mod: Mod) =>
+  item.sockets.some((s) => s.index === mod.index && s.plugHash === mod.hash);
+// The changes to show, given what the item has now.
+export const overlay = (roll: Mod[], picks: Mod[], item: Item) => [
+  ...without(roll, picks),
+  ...picks.filter((p) => p.hash > 0 && !holds(item, p)),
+];
+// The plan to keep. Choosing the installed plug ends a plan for that socket,
+// unless the open saved build plans that same plug.
+export const applyPicks = (
+  plan: Mod[],
+  picks: Mod[],
+  item: Item,
+  saved: Mod[] = [],
+) => [
+  ...without(plan, picks),
+  ...picks.filter((p) => p.hash > 0 && (!holds(item, p) || sameMod(saved, p))),
+];
+const sameMod = (list: Mod[], mod: Mod) =>
+  list.some((m) => m.index === mod.index && m.hash === mod.hash);
+export const sameMods = (a: Mod[], b: Mod[]) =>
+  a.length === b.length && a.every((m) => sameMod(b, m));
+
+function samePlan(a: Draft, b: Draft) {
+  const tidy = (d: Draft) => ({
+    ...d,
+    mods: Object.fromEntries(
+      Object.entries(d.mods)
+        .filter(([, list]) => list.length)
+        .map(([id, list]) => [id, [...list].sort((x, y) => x.index - y.index)]),
+    ),
+  });
+  return sameDraft(tidy(a), tidy(b));
+}
+// A saved build is compared by its whole plan. Hiding mods that are already in
+// game would call a draft saved that the library does not have. Without one,
+// only what differs from the equipped gear counts.
+export const unsaved = (
+  plan: Draft,
+  saved: Draft | undefined,
+  equipped: Draft,
+  items: Item[],
+) =>
+  saved
+    ? !samePlan(plan, saved)
+    : !samePlan(settle(plan, items), settle(equipped, items));
 
 // Armor or weapons that could never be equipped together. This can happen when
 // a missing Exotic returns after another one took its place.

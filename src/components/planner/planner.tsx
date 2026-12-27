@@ -55,7 +55,7 @@ import {
   type LibraryEntry,
   type Mod,
 } from "@/lib/planner/model";
-import { loadLibrary, snapshot, sameDraft } from "@/lib/planner/library";
+import { loadLibrary, snapshot } from "@/lib/planner/library";
 import type { Request, Match } from "@/lib/planner/search";
 import {
   GameImage,
@@ -80,7 +80,8 @@ import {
   detach,
   exoticClash,
   settle,
-  unsettle,
+  applyPicks,
+  unsaved,
   undoStep,
   unresolved,
   weaponMods,
@@ -462,10 +463,8 @@ function Workbench({
   const emptied = unfilled.filter((s) => baseline.selected[s]);
   const changeCount = changes.length + emptied.length;
   const clash = exoticClash(selected);
-  const dirty = !sameDraft(
-    draft,
-    settle(library.find((e) => e.id === openId)?.draft ?? baseline, items),
-  );
+  const openDraft = library.find((e) => e.id === openId)?.draft;
+  const dirty = unsaved(stored, openDraft, baseline, items);
   const staleMods = selected.some((i) => !selectedOption(i, draft.mods[i.id]));
   const storageError =
     "Couldn’t write local storage. Check available space and browser settings.";
@@ -662,15 +661,14 @@ function Workbench({
       warn("This Guardian isn’t available.");
       return;
     }
-    const previous = c.id === hero ? draft : stash.current.get(c.id)?.draft;
-    const source =
-      library.find(
-        (e) => e.id === (c.id === hero ? openId : stash.current.get(c.id)?.id),
-      )?.draft ?? baseDraft(items, c, sample);
+    const previous = c.id === hero ? stored : stash.current.get(c.id)?.draft;
+    const source = library.find(
+      (e) => e.id === (c.id === hero ? openId : stash.current.get(c.id)?.id),
+    )?.draft;
     if (
       !replaceDraft &&
       previous &&
-      !sameDraft(settle(previous, items), settle(source, items))
+      unsaved(previous, source, baseDraft(items, c, sample), items)
     ) {
       queue(entry);
       setPanel("replace");
@@ -729,17 +727,26 @@ function Workbench({
     // Choices tried on the inspected item go unless they are applied with it.
     const discarded = () => (pending.current ? ". Preview discarded" : "");
     return {
-      issue: swapIssue(i, selected, character.classType, draft),
+      issue: items.some((x) => x.id === i.id)
+        ? swapIssue(i, selected, character.classType, draft)
+        : "Not in your latest inventory",
       tags: tagMap[i.id] ?? [],
       toggle: tagsReady
         ? (t: Parameters<typeof toggleTag>[1]) => toggleTag(i.id, t)
         : undefined,
-      swap: (mods: Mod[]) => {
+      swap: (picks: Mod[]) => {
         const next = choose(stored, i, pool);
-        if (mods.length) next.mods[i.id] = mods;
-        // Perks of this copy that are in game already stay planned.
-        update(unsettle(next, stored, pool));
-        notify(i.name + " added to draft" + (i === focus ? "" : discarded()));
+        next.mods[i.id] = applyPicks(
+          stored.mods[i.id] ?? [],
+          picks,
+          i,
+          openDraft?.mods[i.id],
+        );
+        if (!next.mods[i.id].length) delete next.mods[i.id];
+        update(next);
+        notify(
+          i.name + " added to draft" + (i.id === focus?.id ? "" : discarded()),
+        );
         nav("planner");
         setSlot(i.slotName);
       },
@@ -1294,7 +1301,7 @@ function Workbench({
       {panel === "inspect" && focus && (
         <Inspector
           key={focus.id}
-          item={focus}
+          item={items.find((i) => i.id === focus.id) ?? focus}
           compareId={comparison}
           identify={identify}
           offset={offset}
@@ -1461,6 +1468,7 @@ function Workbench({
           {panel === "goals" && (
             <Goals
               draft={draft}
+              plan={stored}
               current={totals(selected, draft, offset)}
               items={pool}
               onSave={(d, search) => {
