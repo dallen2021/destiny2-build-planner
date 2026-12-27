@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readWorld } from "@/lib/bungie/world";
 import type { DestinyInventoryApiPayload } from "@/lib/destiny/inventory";
 import { reviewVault } from "@/lib/destiny/vault-clean";
+import { abilityCatalog } from "@/lib/planner/abilities/catalog";
 import { SESSION_COOKIE_NAME } from "@/lib/session/cookies";
 import { sealSession } from "@/lib/session/session";
 import { GET } from "./route";
@@ -63,7 +64,7 @@ beforeEach(() => {
   vi.stubEnv("BUNGIE_API_KEY", "dummy");
   vi.mocked(readWorld).mockResolvedValue({
     stale: false,
-    version: "test",
+    version: abilityCatalog.version,
     definitions: {
       inventoryItems: {
         2001: {
@@ -106,6 +107,17 @@ async function inventory(overrides: Record<string, unknown> = {}) {
   expect(network).toHaveBeenCalledWith(
     expect.stringContaining("/Profile/42/"),
     expect.objectContaining({ method: "GET" }),
+  );
+  const components = new URL(network.mock.calls[0][0]).searchParams
+    .get("components")!
+    .split(",");
+  expect(components).toEqual(
+    expect.arrayContaining([
+      "ProfileProgression",
+      "CharacterProgressions",
+      "CharacterEquipment",
+      "CharacterLoadouts",
+    ]),
   );
   expect(response.status).toBe(200);
   expect(response.headers.get("cache-control")).toBe("private, no-store");
@@ -244,5 +256,153 @@ describe("Inventory coverage for Vault Clean", () => {
     });
     expect(report.get(other)?.group).toBe("Verify");
     expect(report.get(saved)?.group).toBe("Protected");
+  });
+});
+
+const artifact = abilityCatalog.artifacts[2894222926];
+const first = artifact.tiers[0].perks;
+function progress(pick: number | null) {
+  return {
+    otherProgressions: "private-character",
+    seasonalArtifact: {
+      artifactHash: artifact.hash,
+      pointsUsed: pick === null ? 0 : 1,
+      resetCount: 7,
+      tiers: artifact.tiers.map((tier, index) => ({
+        tierHash: tier.tierHash,
+        isUnlocked: index === 0,
+        items: tier.perks.map((p) => ({
+          itemHash: p.hash,
+          isActive: p.hash === pick,
+          isVisible: p.hash !== first[3].hash,
+        })),
+      })),
+    },
+  };
+}
+const account = {
+  data: {
+    checklists: ["private-account"],
+    seasonalArtifact: {
+      artifactHash: artifact.hash,
+      pointsAcquired: 4,
+      powerBonus: 12,
+    },
+  },
+};
+const progression = {
+  profileProgression: account,
+  characterProgressions: {
+    data: {
+      b: progress(first[1].hash),
+      a: progress(first[0].hash),
+      extra: progress(first[2].hash),
+    },
+  },
+};
+
+describe("read-only seasonal artifact progression", () => {
+  it("binds the profile budget to the exact character, with no raw progression or tokens", async () => {
+    const { payload } = await inventory(progression);
+    const visible = artifact.tiers
+      .flatMap((t) => t.perks.map((p) => p.hash))
+      .filter((h) => h !== first[3].hash);
+    expect(payload.characters.map((c) => c.artifactProgress)).toEqual(
+      [0, 1].map((i) => ({
+        artifactPoints: 4,
+        visible,
+        active: { artifactHash: artifact.hash, perkHashes: [first[i].hash] },
+      })),
+    );
+    expect(JSON.stringify(payload)).not.toMatch(
+      /private-account|private-character|powerBonus|resetCount|seasonalArtifact|fixture-access|fixture-refresh|characterProgressions|profileProgression/,
+    );
+  });
+  it("preserves zero points and a confirmed empty selection, then drops it on an incomplete refresh", async () => {
+    const { payload } = await inventory({
+      profileProgression: {
+        data: {
+          seasonalArtifact: { artifactHash: artifact.hash, pointsAcquired: 0 },
+        },
+      },
+      characterProgressions: {
+        data: { a: progress(null), b: progress(first[1].hash) },
+      },
+    });
+    expect(payload.characters[0].artifactProgress).toMatchObject({
+      artifactPoints: 0,
+      active: { perkHashes: [] },
+    });
+    expect(payload.characters[1].artifactProgress).toBeUndefined();
+    expect(
+      (await inventory()).payload.characters[0].artifactProgress,
+    ).toBeUndefined();
+  });
+  it("ignores a malformed sibling without losing another Guardian's verified progress", async () => {
+    const records = structuredClone(progression);
+    records.characterProgressions.data.a.seasonalArtifact.tiers.pop();
+    const { payload, report } = await inventory(records);
+    expect(payload.characters[0].artifactProgress).toBeUndefined();
+    expect(payload.characters[1].artifactProgress?.active.perkHashes).toEqual([
+      first[1].hash,
+    ]);
+    expect(payload.partial).toBe(false);
+    expect(report.get(other)?.group).toBe("Review");
+  });
+  it.each([
+    { profileProgression: undefined },
+    { profileProgression: { ...account, disabled: true } },
+    {
+      characterProgressions: {
+        ...progression.characterProgressions,
+        disabled: true,
+      },
+    },
+    { characterProgressions: { data: { unknown: progress(first[1].hash) } } },
+    {
+      profileProgression: {
+        data: { seasonalArtifact: { artifactHash: 42, pointsAcquired: 3 } },
+      },
+    },
+    {
+      profileProgression: {
+        data: {
+          seasonalArtifact: {
+            artifactHash: artifact.hash,
+            pointsAcquired: 2147483648,
+          },
+        },
+      },
+    },
+    {
+      characterProgressions: { data: { a: progress(first[3].hash), b: null } },
+    },
+  ])(
+    "withholds unverified progress without affecting inventory or vault coverage %#",
+    async (override) => {
+      const { payload, report } = await inventory({
+        ...progression,
+        ...override,
+      });
+      expect(
+        payload.characters.every((c) => c.artifactProgress === undefined),
+      ).toBe(true);
+      expect(payload.partial).toBe(false);
+      expect(report.get(saved)?.group).toBe("Protected");
+      expect(report.get(other)?.group).toBe("Review");
+    },
+  );
+  it.each([
+    { stale: true, version: abilityCatalog.version },
+    { stale: false, version: "other" },
+  ])("requires current, compatible definitions %#", async (manifest) => {
+    vi.mocked(readWorld).mockResolvedValueOnce({
+      ...manifest,
+      definitions: { inventoryItems: {} },
+    });
+    const { payload } = await inventory(progression);
+    expect(
+      payload.characters.every((c) => c.artifactProgress === undefined),
+    ).toBe(true);
   });
 });

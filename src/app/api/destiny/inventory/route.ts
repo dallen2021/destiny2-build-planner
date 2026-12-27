@@ -8,7 +8,12 @@ import {
   protectedLoadoutItems,
   type DestinyProfileResponse,
 } from "@/lib/destiny/inventory";
-import { hasInventoryCoverage } from "@/lib/destiny/profile-coverage";
+import {
+  enabledData,
+  hasInventoryCoverage,
+} from "@/lib/destiny/profile-coverage";
+import { readArtifactProgress } from "@/lib/planner/abilities/artifact";
+import { abilityCatalog } from "@/lib/planner/abilities/catalog";
 import { readSessionCookie, setSessionCookie } from "@/lib/session/cookies";
 import { freshSession } from "@/lib/session/refresh";
 import { sealSession, unsealSession } from "@/lib/session/session";
@@ -61,6 +66,24 @@ export async function GET(request: NextRequest) {
         hashes,
       );
       const data = normalizeDestinyInventory(profile, definitions);
+      // Progress is optional, private and scoped to this response. Never
+      // attach a sibling Guardian's choices or forward either component.
+      if (!stale && version === abilityCatalog.version) {
+        const account = enabledData(
+          profile.profileProgression,
+        )?.seasonalArtifact;
+        const byId = enabledData(profile.characterProgressions);
+        const roster = enabledData(profile.characters);
+        for (const character of data.characters) {
+          const { id } = character;
+          if (!id || roster?.[id]?.characterId !== id) continue;
+          const progress = readArtifactProgress(
+            account,
+            byId?.[id]?.seasonalArtifact,
+          );
+          if (progress) character.artifactProgress = progress;
+        }
+      }
       // Only ship the alternatives used by the planner. Cosmetic libraries
       // can repeat thousands of irrelevant choices on every copy.
       for (const item of data.items) {
