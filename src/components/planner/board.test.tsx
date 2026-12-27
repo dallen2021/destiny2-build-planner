@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Item } from "@/lib/planner/model";
 import { SAMPLE } from "@/lib/planner/sample";
+import { ItemPopup } from "./item-popup";
 import { champion } from "./marks";
 import { Planner } from "./planner";
 
@@ -327,4 +328,248 @@ it("closes a phone’s sheet with Back and stays in the inventory", async () => 
   });
   expect(popup()).toBeNull();
   expect(document.querySelector(".board")).toBeTruthy();
+});
+
+const helmet = (classType: number | null, nth = 0) =>
+  items.filter((i) => i.slotName === "Helmet" && i.classType === classType)[
+    nth
+  ];
+async function refresh(next: Item[]) {
+  items = next;
+  await click(button("Refresh inventory"));
+  await wait(20);
+}
+
+it("compares armor of one class only", async () => {
+  await open();
+  const [mine, theirs] = [helmet(1), helmet(2)];
+  await click(tile(mine.id));
+  await click(button("Compare"));
+  expect(tile(theirs.id).dataset.faded).toBe("true");
+  expect(tile(theirs.id).getAttribute("aria-label")).toContain(
+    "Can’t be compared",
+  );
+  await click(tile(theirs.id));
+  expect(document.querySelector(".item-screen")).toBeNull();
+  expect(text(".item-popup h2")).toBe(theirs.name);
+  // One Escape closes the popup, and the next one ends the comparison.
+  await key("Escape");
+  expect(popup()).toBeNull();
+  expect(document.querySelector(".pair-rail")).toBeTruthy();
+  await key("Escape");
+  expect(document.querySelector(".pair-rail")).toBeNull();
+});
+
+it("takes a tried perk to the full page", async () => {
+  const w = withChoice();
+  await open();
+  await click(tile(w.id));
+  await click(button("Other Trait"));
+  await click(button("Full details"));
+  expect(text(".item-screen")).toContain("Other Trait");
+  await click(button("Use in draft"));
+  await click(
+    all("nav button").find((b) => b.textContent!.includes("Inventory"))!,
+  );
+  await click(tile(w.id));
+  expect(button("In build").disabled).toBe(true);
+  expect(text(".pop-acts")).not.toContain("Preview only");
+});
+
+it("keeps another Guardian’s armor out of this build’s totals", async () => {
+  await open();
+  const second = SAMPLE.characters[1];
+  await click(tile(helmet(second.classType).id));
+  await click(button("Full details"));
+  expect(button("Exclude").disabled).toBe(true);
+  expect(text(".detail-stats")).not.toContain("Draft");
+});
+
+it("counts only what the board shows", async () => {
+  items = [
+    ...items,
+    {
+      ...weapon(),
+      id: "99",
+      itemInstanceId: "99",
+      kind: "unknown",
+      slotName: "Subclass",
+      name: "Zedcaster",
+      family: "Subclass",
+    },
+  ];
+  await open();
+  await type("zedcaster");
+  expect(text(".blank")).toContain("No gear matches");
+});
+
+it("says what a closed section holds, and what a tile is", async () => {
+  const bucket = { ...weapon(), quantity: 5, kind: "consumable" as const };
+  items = [
+    ...items,
+    {
+      ...bucket,
+      id: "h1",
+      itemInstanceId: null,
+      name: "Zed Shard",
+      bucketHash: 1469714392,
+    },
+    {
+      ...weapon(),
+      id: "v1",
+      itemInstanceId: "v1",
+      kind: "vehicle",
+      name: "Fast Bike",
+      power: 160,
+    },
+  ];
+  await open();
+  const vaulted = items.filter((i) => i.location === "vault").length - 1;
+  expect(text(".banners [data-vault] b")).toBe(String(vaulted));
+  expect(tile("v1").getAttribute("aria-label")).not.toContain("Power");
+  await type("zed shard");
+  expect(text('section[aria-label="Consumables"] h2')).toContain("1 found");
+  await click(
+    document.querySelector<HTMLElement>(
+      'section[aria-label="Consumables"] h2 button',
+    )!,
+  );
+  expect(tile("h1").getAttribute("aria-label")).toContain("Account");
+});
+
+it("keeps the search when the Guardian changes", async () => {
+  await open();
+  await type("helmet");
+  const faded = all(".tile[data-faded]").length;
+  await click(
+    all('[aria-label="Guardian"] button').find((b) =>
+      b.textContent!.includes(SAMPLE.characters[1].className),
+    )!,
+  );
+  expect(all(".tile[data-faded]")).toHaveLength(faded);
+});
+
+it("drops the popup for good when a sync loses its item", async () => {
+  await open();
+  const [w, every] = [weapon(), items];
+  await click(tile(w.id));
+  await refresh(items.filter((i) => i.id !== w.id));
+  expect(popup()).toBeNull();
+  await refresh(every);
+  expect(tile(w.id)).toBeTruthy();
+  expect(popup()).toBeNull();
+});
+
+it("goes back to the tile when Tab leaves the popup", async () => {
+  await open();
+  await click(tile(weapon().id));
+  await act(async () => {
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Tab",
+        shiftKey: true,
+        bubbles: true,
+      }),
+    );
+  });
+  expect(popup()).toBeNull();
+  expect(document.activeElement).toBe(tile(weapon().id));
+});
+
+it("gives the column on screen a Tab stop on a phone", async () => {
+  narrow = true;
+  await open();
+  await click(button("Vault"));
+  const stop = all(".tile").find((t) => t.tabIndex === 0)!;
+  expect(stop.closest(".store")!.hasAttribute("data-vault")).toBe(true);
+});
+
+it("marks a planned mod and spends its energy", async () => {
+  const base = items.find(
+    (i) =>
+      i.kind === "armor" &&
+      i.classType === SAMPLE.characters[0].classType &&
+      i.inspector?.energy,
+  )!;
+  const general = {
+    ...base.sockets[0],
+    index: 50,
+    category: "enhancements.v2_general",
+    isEnabled: true,
+    isVisible: true,
+    canInsert: true,
+    reusablePlugs: [],
+    reusablePlugHashes: [],
+  };
+  const wanted = {
+    ...general,
+    name: "Minor Health Mod",
+    plugHash: 777,
+    changes: { Health: 5 },
+    cost: 1,
+  };
+  const chest: Item = {
+    ...base,
+    inspector: {
+      ...base.inspector!,
+      energy: { ...base.inspector!.energy!, capacity: 10, used: 7 },
+    },
+    sockets: [
+      ...base.sockets,
+      // Bungie's empty general socket.
+      { ...general, name: "Empty Mod Socket", plugHash: 1980618587 },
+    ],
+  };
+  const socket = chest.sockets[chest.sockets.length - 1];
+  socket.reusablePlugs = [wanted];
+  socket.reusablePlugHashes = [777];
+  const view = (roll: { index: number; hash: number }[]) =>
+    act(async () =>
+      root.render(
+        <ItemPopup
+          key={roll.length}
+          item={chest}
+          anchor={document.body}
+          characters={SAMPLE.characters}
+          character={chest.classType}
+          roll={roll}
+          inDraft
+          buildName="Build"
+          identify={() => "Vault"}
+          actions={() => ({ issue: null, tags: [], swap: () => {} })}
+          fuel={[]}
+          used={[]}
+          close={() => {}}
+          compare={() => {}}
+          inspect={() => {}}
+          show={() => {}}
+        />,
+      ),
+    );
+  const energy = () =>
+    popup()!.querySelector(".pop-energy")!.getAttribute("aria-label");
+  await view([]);
+  expect(energy()).toBe("7 of 10 energy used");
+  expect(popup()!.querySelector(".pop-mods [data-planned]")).toBeNull();
+  await view([{ index: 50, hash: 777 }]);
+  expect(energy()).toBe("8 of 10 energy used");
+  expect(
+    popup()!
+      .querySelector(".pop-mods [data-planned]")!
+      .getAttribute("aria-label"),
+  ).toContain("Minor Health Mod · Planned");
+  // Already planned is not a change to apply.
+  expect(button("In build").disabled).toBe(true);
+});
+
+it("doesn’t guess when Bungie leaves Power or lock out", async () => {
+  const w = weapon();
+  items = items.map((i) =>
+    i === w ? { ...w, power: null, missingState: true } : i,
+  );
+  await open();
+  await click(tile(w.id));
+  expect(text(".pop-moves")).toContain("Lock unknown");
+  await click(button("Infuse"));
+  expect(text(".pop-fuel")).toContain("Bungie sent no Power");
 });

@@ -76,7 +76,7 @@ import {
 import { Inventory, defaults, type Browse } from "./inventory";
 import { Board } from "./board";
 import { ItemPopup, sheet } from "./item-popup";
-import { isGear } from "./marks";
+import { canPair, isGear } from "./marks";
 import { Inspector } from "./inspection";
 import {
   CheckAgain,
@@ -379,7 +379,8 @@ function Workbench({
   const [browsers, setBrowsers] = useState<
     Record<string, Browse & { slot: string }>
   >({});
-  const browserKey = view + ":" + hero;
+  // The inventory shows every Guardian, so its search outlives a switch.
+  const browserKey = view === "inventory" ? view : view + ":" + hero;
   const browse = browsers[browserKey] ?? {
     ...defaults,
     slot: view === "planner" ? "Helmet" : "",
@@ -398,7 +399,12 @@ function Workbench({
   const [preview, peek] = useState<Item>();
   // The item popup in the inventory, and the tile it belongs to.
   const [card, setCard] = useState<{ id: string; anchor: HTMLElement }>();
-  const [comparing, compareWith] = useState<Item>();
+  // The first copy of a comparison, with the perks tried on it.
+  const [rival, setRival] = useState<{ id: string; picks: Mod[] }>();
+  const compareWith = (item?: Item, picks: Mod[] = []) =>
+    setRival(item && { id: item.id, picks });
+  // What the popup hands to the full page.
+  const [startPicks, startWith] = useState<Mod[]>([]);
   const [request, setRequest] = useState<Request>();
   const [searched, seen] = useState<Data>();
   const [name, edit] = useState("");
@@ -512,6 +518,9 @@ function Workbench({
     [selected],
   );
   const subclass = equipped.find((i) => i.bucketHash === 3284755031);
+  // Gear the current Guardian could wear.
+  const inPool = (id: string) => pool.some((i) => i.id === id);
+  const comparing = rival && items.find((i) => i.id === rival.id);
   const statBaseline = useMemo(
     () => armorBaseline(character, items),
     [character, items],
@@ -633,7 +642,8 @@ function Workbench({
     if (window.history.state?.gearDetail) window.history.back();
     else setPanel(null);
   }
-  function inspect(i: Item, other?: string) {
+  function inspect(i: Item, other?: string, picks: Mod[] = []) {
+    startWith(picks);
     // The full page takes the place of the popup it was opened from.
     window.history[
       window.history.state?.gearCard ? "replaceState" : "pushState"
@@ -650,9 +660,9 @@ function Workbench({
   }
   // On a phone the popup covers the page, so Back closes it.
   function openCard(item: Item, anchor: HTMLElement) {
-    if (comparing?.slotName === item.slotName) {
+    if (comparing && canPair(comparing, item)) {
       compareWith(undefined);
-      if (comparing.id !== item.id) inspect(comparing, item.id);
+      if (comparing.id !== item.id) inspect(comparing, item.id, rival?.picks);
       return;
     }
     if (matchMedia(sheet).matches && !window.history.state?.gearCard)
@@ -665,7 +675,10 @@ function Workbench({
   }
   function closeCard() {
     if (window.history.state?.gearCard) window.history.back();
-    else setCard(undefined);
+    else {
+      keepFocus();
+      setCard(undefined);
+    }
   }
   function nav(id: string) {
     pending.current = false;
@@ -944,24 +957,27 @@ function Workbench({
         pending.current = false;
         closePanel();
       },
-      exclude: () => {
-        const excluded = draft.excluded.includes(i.id);
-        update({
-          ...plan,
-          excluded: excluded
-            ? draft.excluded.filter((id) => id !== i.id)
-            : [...draft.excluded, i.id],
-          pins: draft.pins.filter((id) => id !== i.id),
-        });
-        notify(
-          i.name +
-            (excluded ? " back in" : " left out of") +
-            " optimizer results" +
-            discarded(),
-        );
-        pending.current = false;
-        closePanel();
-      },
+      exclude:
+        inPool(i.id) || draft.excluded.includes(i.id)
+          ? () => {
+              const excluded = draft.excluded.includes(i.id);
+              update({
+                ...plan,
+                excluded: excluded
+                  ? draft.excluded.filter((id) => id !== i.id)
+                  : [...draft.excluded, i.id],
+                pins: draft.pins.filter((id) => id !== i.id),
+              });
+              notify(
+                i.name +
+                  (excluded ? " back in" : " left out of") +
+                  " optimizer results" +
+                  discarded(),
+              );
+              pending.current = false;
+              closePanel();
+            }
+          : undefined,
       tryPiece: () => {
         if (pending.current) notify("Preview discarded");
         pending.current = false;
@@ -1071,6 +1087,14 @@ function Workbench({
       .filter((e) => Object.values(e.draft.selected).includes(id))
       .map((e) => e.draft.name);
   const shownCard = card && items.find((i) => i.id === card.id);
+  // A sync can drop the item. Its popup must not come back by itself later.
+  const lostCard = !!card && !shownCard;
+  const dropCard = useEffectEvent(closeCard);
+  useEffect(() => {
+    if (!lostCard) return;
+    const frame = requestAnimationFrame(() => dropCard());
+    return () => cancelAnimationFrame(frame);
+  }, [lostCard]);
   const board = view === "inventory" && (
     <Board
       items={items}
@@ -1100,7 +1124,14 @@ function Workbench({
           characters={characters}
           character={character.classType}
           roll={draft.mods[shownCard.id] ?? []}
-          inDraft={draft.selected[shownCard.slotName] === shownCard.id}
+          inDraft={selected.some((i) => i.id === shownCard.id)}
+          standing={
+            draft.pins.includes(shownCard.id)
+              ? "Pinned"
+              : draft.excluded.includes(shownCard.id)
+                ? "Excluded"
+                : undefined
+          }
           buildName={draft.name}
           identify={identify}
           actions={itemActions}
@@ -1110,16 +1141,18 @@ function Workbench({
                 isGear(i) &&
                 i.slotName === shownCard.slotName &&
                 (i.kind === "weapon" || i.classType === shownCard.classType) &&
-                (i.power ?? 0) > (shownCard.power ?? 0),
+                shownCard.power != null &&
+                i.power != null &&
+                i.power > shownCard.power,
             )
             .sort((a, b) => (b.power ?? 0) - (a.power ?? 0))}
           used={savedIn(shownCard.id)}
           close={closeCard}
-          compare={() => {
+          compare={(picks) => {
             closeCard();
-            compareWith(shownCard);
+            compareWith(shownCard, picks);
           }}
-          inspect={() => inspect(shownCard)}
+          inspect={(picks) => inspect(shownCard, undefined, picks)}
           show={(i) => setCard({ id: i.id, anchor: card.anchor })}
         />
       )}
@@ -1587,7 +1620,7 @@ function Workbench({
           item={items.find((i) => i.id === focus.id) ?? focus}
           compareId={comparison}
           identify={identify}
-          baseline={statBaseline}
+          baseline={inPool(focus.id) ? statBaseline : undefined}
           close={closePanel}
           onPreview={(changed) => {
             pending.current = changed;
@@ -1595,12 +1628,11 @@ function Workbench({
           current={focused}
           draft={draft}
           gear={checked}
+          start={startPicks}
           all={
-            pool.some((i) => i.id === focus.id)
+            inPool(focus.id) && (!comparison || inPool(comparison))
               ? pool
-              : items.filter(
-                  (i) => isGear(i) && i.classType === focus.classType,
-                )
+              : items.filter((i) => canPair(i, focus))
           }
           used={savedIn(focus.id)}
           actions={itemActions}

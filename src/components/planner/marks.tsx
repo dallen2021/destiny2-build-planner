@@ -1,10 +1,12 @@
 import { memo } from "react";
 import {
   ArrowUpFromDot,
+  Ban,
   Eye,
   Hammer,
   Layers,
   LockKeyhole,
+  Pin,
   Star,
   ThumbsUp,
   Trash2,
@@ -13,7 +15,7 @@ import type { ItemTag } from "@/lib/destiny/tags";
 import { game } from "@/lib/planner/gear";
 import type { Item } from "@/lib/planner/model";
 import frames from "./champion-frames.json";
-import { GameImage } from "./parts";
+import { GameImage, statesBeyond } from "./parts";
 
 // Bungie's own icons, from DestinyBreakerTypeDefinition.
 const breaker = "/common/destiny2_content/icons/DestinyBreakerTypeDefinition_";
@@ -91,6 +93,20 @@ export const tagIcons: Record<ItemTag, typeof Star> = {
 };
 
 export const isGear = (i: Item) => i.kind === "weapon" || i.kind === "armor";
+// Two pieces a comparison can hold: one slot, and for armor one class.
+export const canPair = (a: Item, b: Item) =>
+  a.slotName === b.slotName &&
+  a.kind === b.kind &&
+  (a.kind !== "armor" || a.classType === b.classType);
+// Consumables and modifications belong to the account. Bungie returns them with
+// the vault, but they take no vault space.
+const accountBuckets = new Set([1469714392, 3313201758]);
+export const inAccount = (i: Item) => accountBuckets.has(i.bucketHash ?? 0);
+export function whereabouts(item: Item, identify: (i: Item) => string) {
+  if (inAccount(item)) return "Account";
+  const place = identify(item);
+  return [place, statesBeyond(item, place)].filter(Boolean).join(" · ");
+}
 type TileProps = {
   item: Item;
   label: string;
@@ -100,6 +116,8 @@ type TileProps = {
   faded: boolean;
   draft: boolean;
   picked: boolean;
+  pinned: boolean;
+  excluded: boolean;
 };
 // A vault holds over a thousand of these, so one only draws again when its own
 // state changes. The board handles its clicks.
@@ -112,6 +130,8 @@ export const Tile = memo(function Tile({
   faded,
   draft,
   picked,
+  pinned,
+  excluded,
 }: TileProps) {
   const gear = isGear(item);
   const { masterworked, locked, crafted } = item.state;
@@ -150,9 +170,15 @@ export const Tile = memo(function Tile({
             {crafted && <Hammer className="tile-crafted" size={12} />}
           </>
         )}
-        {locked && <LockKeyhole className="tile-locked" size={12} />}
+        {(pinned || excluded || locked) && (
+          <span className="tile-corner">
+            {pinned && <Pin size={12} />}
+            {excluded && <Ban size={12} />}
+            {locked && <LockKeyhole className="tile-locked" size={12} />}
+          </span>
+        )}
       </span>
-      {(gear || item.quantity > 1 || item.power != null) && (
+      {(gear || item.quantity > 1) && (
         <span className="tile-bar" aria-hidden="true">
           {Tag && <Tag size={11} strokeWidth={2.6} />}
           <ChampionIcon type={champion(item)} />

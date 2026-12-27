@@ -317,7 +317,13 @@ export function GearSlot({
         )}
         <span className="slot-text">
           <small>
-            <GameImage path={item?.damageType.icon} />
+            <GameImage
+              // The live path is one this app does not load.
+              path={
+                game.damage[item?.damageType.name ?? ""]?.icon ??
+                item?.damageType.icon
+              }
+            />
             {label}
             {pinned && <Pin size={12} aria-hidden="true" />}
           </small>

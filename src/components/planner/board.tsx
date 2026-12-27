@@ -1,5 +1,6 @@
 import {
   useDeferredValue,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -29,8 +30,17 @@ import {
   SearchBox,
   type Browse,
 } from "./inventory";
-import { champion, frameOf, isGear, Tile } from "./marks";
-import { ClassIcon, GameImage, Select, StatIcon, statesBeyond } from "./parts";
+import { useSheet } from "./item-popup";
+import {
+  champion,
+  canPair,
+  frameOf,
+  inAccount,
+  isGear,
+  Tile,
+  whereabouts,
+} from "./marks";
+import { ClassIcon, GameImage, Select, StatIcon } from "./parts";
 
 const vaultId = "vault";
 const postmasterSize = 21;
@@ -58,6 +68,10 @@ const sections: { name: string; rows: Row[]; closed?: boolean }[] = [
   },
   { name: "Consumables", rows: [kindRow("", "consumable")], closed: true },
 ];
+// A live account also returns subclasses, emblems, quests and materials.
+const onBoard = (i: Item) =>
+  i.location === "postmaster" ||
+  sections.some((s) => s.rows.some((r) => r.holds(i)));
 // Instance IDs grow over time, so the longest and highest one is the newest.
 const newer = (a: Item, b: Item) =>
   b.id.length - a.id.length || (b.id > a.id ? 1 : b.id < a.id ? -1 : 0);
@@ -127,6 +141,8 @@ export function Board({
   children?: ReactNode;
 }) {
   const root = useRef<HTMLElement>(null);
+  const top = useRef<HTMLDivElement>(null);
+  const narrow = useSheet();
   const [filtering, showFilters] = useState(false);
   const [cursor, moveCursor] = useState("");
   const [closed, close] = useState<string[]>(
@@ -138,12 +154,13 @@ export function Board({
   const { query, filters, sort, active, matches } = browse;
   const searching = !!query.trim() || filters.length > 0;
   const gear = useMemo(() => items.filter(isGear), [items]);
+  const drawn = useMemo(() => items.filter(onBoard), [items]);
   const inDraft = useMemo(() => new Set(selected.map((i) => i.id)), [selected]);
   // Typing stays quick while a thousand tiles catch up.
   const lateQuery = useDeferredValue(query);
   const hits = searching
     ? new Set(
-        items
+        drawn
           .filter(
             gearFilter({
               items: gear,
@@ -184,7 +201,7 @@ export function Board({
   const shut = (name: string) => closed.includes(name);
   // One Tab stop: the last tile used, or else the first one on screen.
   const reachable = useMemo(() => {
-    const list = places.flatMap((id) => [
+    const list = (narrow ? [current] : places).flatMap((id) => [
       ...(shut("Postmaster") ? [] : waiting(id)),
       ...sections.flatMap((s) =>
         shut(s.name) ? [] : s.rows.flatMap((r) => inStock(id, r.holds)),
@@ -192,28 +209,50 @@ export function Board({
     ]);
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- built from the values below
-  }, [stores, closed, hidden, hidden && hits]);
-  const stop =
-    reachable.find((i) => i.id === cursor)?.id ??
-    reachable.find((i) => !hits || hits.has(i.id))?.id;
+  }, [stores, closed, hidden, hidden && hits, narrow, current]);
+  const lit = (i: Item) =>
+    comparing ? canPair(comparing, i) : !hits || hits.has(i.id);
+  const stop = (
+    reachable.find((i) => i.id === cursor && lit(i)) ??
+    reachable.find(lit) ??
+    reachable[0]
+  )?.id;
+  // Keeps a tile reached by keyboard clear of the header, whatever it holds.
+  useLayoutEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const header = top.current!;
+    const watch = new ResizeObserver(() =>
+      root.current?.style.setProperty("--top", header.offsetHeight + "px"),
+    );
+    watch.observe(header);
+    return () => watch.disconnect();
+  }, []);
 
   const tileAt = (target: EventTarget) =>
     (target as Element).closest<HTMLElement>(".tile");
   function tile(i: Item, n: number) {
     const tag = tags[i.id]?.[0];
     const element = i.damageType.name;
+    const faded = !lit(i);
+    const picked = comparing?.id === i.id;
+    const pinned = draft.pins.includes(i.id);
+    const excluded = draft.excluded.includes(i.id);
     const label = [
+      picked && "Comparing",
+      faded && (comparing ? "Can’t be compared" : "Not a match"),
       i.name,
       isGear(i) && (i.family ?? i.slotName),
       i.gearTier ? "Tier " + i.gearTier : "",
-      i.power != null && i.power + " Power",
+      isGear(i) && i.power != null && i.power + " Power",
       element,
       champion(i),
       i.kind === "armor" && frameOf(i)?.name,
       i.quantity > 1 && i.quantity + " held",
-      identify(i),
-      statesBeyond(i, identify(i)),
+      whereabouts(i, identify),
       inDraft.has(i.id) && "In build",
+      pinned && "Pinned",
+      excluded && "Excluded",
+      used.has(i.id) && "Saved",
       ...(tags[i.id] ?? []),
     ]
       .filter(Boolean)
@@ -227,13 +266,11 @@ export function Board({
         tag={tag}
         stop={stop === i.id}
         isOpen={openId === i.id}
-        faded={
-          comparing
-            ? comparing.slotName !== i.slotName
-            : !!hits && !hits.has(i.id)
-        }
+        faded={faded}
         draft={inDraft.has(i.id)}
-        picked={comparing?.id === i.id}
+        picked={picked}
+        pinned={pinned}
+        excluded={excluded}
       />
     );
   }
@@ -271,26 +308,39 @@ export function Board({
   function toggle(name: string) {
     close(shut(name) ? closed.filter((n) => n !== name) : [...closed, name]);
   }
-  const heading = (name: string, extra?: ReactNode) => (
+  // A closed section still says how much of a search it holds.
+  const found = (name: string) => {
+    if (!hits || !shut(name)) return 0;
+    const rows = sections.find((s) => s.name === name)?.rows;
+    return drawn.filter(
+      (i) =>
+        hits.has(i.id) &&
+        (rows
+          ? i.location !== "postmaster" && rows.some((r) => r.holds(i))
+          : i.location === "postmaster"),
+    ).length;
+  };
+  const heading = (name: string) => (
     <div className="board-row board-heading">
       <h2>
         <button aria-expanded={!shut(name)} onClick={() => toggle(name)}>
           <ChevronDown size={18} aria-hidden="true" />
           {name}
+          {found(name) > 0 && <small>{found(name)} found</small>}
         </button>
       </h2>
-      {extra}
     </div>
   );
   const clear = () =>
     update({ query: "", filters: [], active: false, matches: false });
-  const vaulted = held(vaultId).filter((i) => i.kind !== "consumable").length;
+  const vaulted = held(vaultId).filter((i) => !inAccount(i)).length;
   return (
     <section
       ref={root}
       className="board"
       style={{ "--guardians": characters.length } as React.CSSProperties}
       aria-label="Inventory"
+      data-filtering={filtering || undefined}
       onClick={(e) => {
         const from = tileAt(e.target);
         const item = items.find((i) => i.id === from?.dataset.id);
@@ -301,11 +351,11 @@ export function Board({
         if (id) moveCursor(id);
       }}
       onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
-        if (e.key === "Escape" && comparing) compare();
+        if (e.key === "Escape" && comparing && !openId) compare();
         else moveFocus(e, root.current, ".tile");
       }}
     >
-      <div className="board-top">
+      <div className="board-top" ref={top}>
         <div className="search-row">
           <SearchBox value={query} change={(query) => update({ query })} />
           <FilterToggle
@@ -333,7 +383,7 @@ export function Board({
           />
         )}
         <ActiveFilters
-          count={hits?.size ?? items.length}
+          count={hits?.size ?? drawn.length}
           browse={browse}
           update={update}
           clear={clear}
@@ -351,8 +401,9 @@ export function Board({
           <div className="pair-rail" role="status">
             <ArrowLeftRight size={16} aria-hidden="true" />
             <span>
-              Pick another {comparing.slotName.replace(/ Weapons$/, " weapon")}{" "}
-              to compare with {comparing.name}.
+              Pick another {comparing.kind === "armor" && comparing.className}{" "}
+              {comparing.slotName.replace(/ Weapons$/, " weapon")} to compare
+              with {comparing.name}.
             </span>
             <button className="ghost" onClick={() => compare()}>
               <X size={15} aria-hidden="true" />

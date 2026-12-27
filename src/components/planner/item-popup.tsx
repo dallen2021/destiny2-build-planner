@@ -5,6 +5,8 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
+  type KeyboardEvent as KeyPress,
   type PointerEvent,
 } from "react";
 import {
@@ -27,7 +29,7 @@ import type {
 import { ITEM_TAGS, type ItemTag } from "@/lib/destiny/tags";
 import { choice, replaceChoice } from "@/lib/planner/gear";
 import { selectedOption, type Item, type Mod } from "@/lib/planner/model";
-import { addPicks, overlay, touched } from "./draft-changes";
+import { addPicks, overlay, sameMods, touched } from "./draft-changes";
 import { Delta, rows } from "./item-stats";
 import {
   champion,
@@ -37,8 +39,9 @@ import {
   Season,
   tagIcons,
   Tier,
+  whereabouts,
 } from "./marks";
-import { ClassIcon, GameImage, Icon, statesBeyond } from "./parts";
+import { ClassIcon, GameImage, Icon } from "./parts";
 import {
   options,
   reason,
@@ -49,6 +52,21 @@ import {
 
 // Below this width the popup is a sheet from the bottom edge.
 export const sheet = "(max-width: 1000px)";
+export const useSheet = () =>
+  useSyncExternalStore(
+    (update) => {
+      const media = matchMedia(sheet);
+      media.addEventListener("change", update);
+      return () => media.removeEventListener("change", update);
+    },
+    () => matchMedia(sheet).matches,
+    () => false,
+  );
+// A sync can draw a tile again in another column.
+const tileOf = (id: string) =>
+  Array.from(document.querySelectorAll<HTMLElement>(".board .tile")).find(
+    (t) => t.dataset.id === id,
+  );
 const rate = /^(Rounds Per Minute|Charge Time|Draw Time|Swing Speed)$/;
 const units: Record<string, string> = {
   "Rounds Per Minute": "rpm",
@@ -147,6 +165,7 @@ export function ItemPopup({
   character,
   roll,
   inDraft,
+  standing,
   buildName,
   identify,
   actions,
@@ -166,6 +185,8 @@ export function ItemPopup({
   // The perks this build already plans for this copy.
   roll: Mod[];
   inDraft: boolean;
+  // How the optimizer treats it: pinned or excluded.
+  standing?: string;
   buildName: string;
   identify: (i: Item) => string;
   actions: (item: Item) => PopupActions;
@@ -173,11 +194,13 @@ export function ItemPopup({
   fuel: Item[];
   used: string[];
   close: () => void;
-  compare: () => void;
-  inspect: () => void;
+  // Both keep the perks being tried.
+  compare: (picks: Mod[]) => void;
+  inspect: (picks: Mod[]) => void;
   show: (item: Item) => void;
 }) {
   const box = useRef<HTMLDialogElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const heading = useId();
   const tipId = useId();
   const [asSheet] = useState(() => matchMedia(sheet).matches);
@@ -185,6 +208,7 @@ export function ItemPopup({
   const [tip, showTip] = useState<Tip>();
   const [pane, open] = useState<"tags" | "fuel">();
   const mods = overlay(roll, picks, item);
+  const changed = !sameMods(roll, mods);
   const gear = isGear(item);
   const weapon = item.kind === "weapon";
   const { issue, tags, toggle, swap } = actions(item);
@@ -200,16 +224,20 @@ export function ItemPopup({
   useLayoutEffect(() => {
     const dialog = box.current!;
     if (asSheet) dialog.showModal();
-    dialog.focus({ preventScroll: true });
+    // The part that scrolls, so Page Down moves the item and not the page.
+    body.current!.focus({ preventScroll: true });
     return () => {
       const held =
         dialog.contains(document.activeElement) ||
         document.activeElement === document.body;
       if (asSheet) dialog.close();
       // A click on another control keeps the focus it is about to take.
-      if (held && anchor.isConnected) anchor.focus({ preventScroll: true });
+      if (held)
+        (anchor.isConnected ? anchor : tileOf(item.id))?.focus({
+          preventScroll: true,
+        });
     };
-  }, [anchor, asSheet]);
+  }, [anchor, asSheet, item.id]);
 
   // Beside its tile: on the right for the left half of the screen, else on the
   // left. It moves with the page, and starts fully in view.
@@ -218,9 +246,10 @@ export function ItemPopup({
     const parent = dialog.offsetParent;
     if (asSheet || !parent) return;
     function place() {
-      if (!anchor.isConnected) return;
+      const from = anchor.isConnected ? anchor : tileOf(item.id);
+      if (!from) return;
       const origin = parent!.getBoundingClientRect();
-      const tile = anchor.getBoundingClientRect();
+      const tile = from.getBoundingClientRect();
       const { clientWidth: w, clientHeight: h } = document.documentElement;
       const width = dialog.offsetWidth;
       const right = tile.left + tile.width / 2 < w / 2;
@@ -244,7 +273,8 @@ export function ItemPopup({
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [anchor, asSheet, pane]);
+    // A new item object means a sync, which can move the tile.
+  }, [anchor, asSheet, pane, item]);
 
   const leave = useEffectEvent((e: Event) => {
     const target = e.target as Element;
@@ -273,12 +303,36 @@ export function ItemPopup({
     (s) => !/^(Perks|Intrinsic)$/.test(socketGroup(s)),
   );
   const intrinsic = sockets.filter((s) => socketGroup(s) === "Intrinsic");
-  const speed = item.stats.find((s) => rate.test(s.name));
+  const before = rows(item, []);
+  // A second rate counts only where the game gives it a bar.
+  const speeds = rows(item, mods).filter(
+    (s) => rate.test(s.name) && (s.value || s.unsupported),
+  );
+  const speed = speeds.filter((s, i) => !i || s.maximum != null);
   const archetype =
     item.kind === "armor" ? item.inspector?.archetype : undefined;
   const energy = item.inspector?.energy;
   const set = item.inspector?.setBonus;
-  const usable = !!selectedOption(item, mods);
+  const option = selectedOption(item, mods);
+  const spent =
+    energy &&
+    (option?.free != null ? energy.capacity - option.free : energy.used);
+  // Tab past either end goes back to the tile, not to the end of the board.
+  function leaveByTab(e: KeyPress) {
+    if (e.key !== "Tab" || asSheet) return;
+    const stops = box.current!.querySelectorAll<HTMLElement>(
+      "button:not(:disabled)",
+    );
+    const at = document.activeElement;
+    if (
+      e.shiftKey
+        ? at === body.current || at === stops[0]
+        : at === stops[stops.length - 1]
+    ) {
+      e.preventDefault();
+      close();
+    }
+  }
 
   function hints(plug: Plug, role: string, why?: string) {
     const at = (e: { currentTarget: HTMLElement }) =>
@@ -338,17 +392,16 @@ export function ItemPopup({
       {icon}
     </button>
   );
-  const place = identify(item);
   return (
     <dialog
       ref={box}
       open={asSheet ? undefined : true}
-      tabIndex={-1}
       className="item-popup"
       data-sheet={asSheet || undefined}
       data-rarity={item.rarity?.toLowerCase()}
       data-masterwork={(gear && item.state.masterworked) || undefined}
       aria-labelledby={heading}
+      onKeyDown={leaveByTab}
       onCancel={(e) => {
         e.preventDefault();
         close();
@@ -357,7 +410,7 @@ export function ItemPopup({
         if (asSheet && e.target === box.current) close();
       }}
     >
-      <div className="pop-body">
+      <div className="pop-body" ref={body} tabIndex={-1}>
         <header>
           <span className="pop-season" aria-hidden="true">
             <Season item={item} />
@@ -373,7 +426,7 @@ export function ItemPopup({
           <span className="pop-power">
             <ChampionIcon type={type} />
             <ElementIcon item={item} />
-            {item.power != null && <b>{item.power}</b>}
+            {gear && item.power != null && <b>{item.power}</b>}
           </span>
           <button className="pop-close" aria-label="Close" onClick={close}>
             <X size={18} />
@@ -385,21 +438,21 @@ export function ItemPopup({
               <div className="pop-acts">
                 <button
                   className="pop-main"
-                  disabled={!!issue || !usable || (inDraft && !picks.length)}
+                  disabled={!!issue || !option || (inDraft && !changed)}
                   onClick={() => swap(picks)}
                 >
-                  {inDraft && !picks.length ? (
+                  {inDraft && !changed ? (
                     <Check size={16} aria-hidden="true" />
                   ) : (
                     <Plus size={16} aria-hidden="true" />
                   )}
                   {inDraft
-                    ? picks.length
+                    ? changed
                       ? "Update build"
                       : "In build"
                     : "Add to build"}
                 </button>
-                {picks.length > 0 ? (
+                {changed ? (
                   <small className="pop-preview" role="status">
                     Preview only.
                     <button onClick={() => setPicks([])}>Reset</button>
@@ -414,7 +467,7 @@ export function ItemPopup({
                   <Tags size={16} aria-hidden="true" />
                   Tag
                 </button>
-                <button onClick={compare}>
+                <button onClick={() => compare(picks)}>
                   <ArrowLeftRight size={16} aria-hidden="true" />
                   Compare
                 </button>
@@ -425,7 +478,7 @@ export function ItemPopup({
                   <ChevronsUp size={16} aria-hidden="true" />
                   Infuse
                 </button>
-                <button onClick={inspect}>
+                <button onClick={() => inspect(picks)}>
                   <Expand size={16} aria-hidden="true" />
                   Full details
                 </button>
@@ -443,7 +496,11 @@ export function ItemPopup({
                     ) : (
                       <LockKeyholeOpen size={16} />
                     )}
-                    {item.state.locked ? "Locked" : "Unlocked"}
+                    {item.missingState
+                      ? "Lock unknown"
+                      : item.state.locked
+                        ? "Locked"
+                        : "Unlocked"}
                   </>,
                 )}
                 {move(
@@ -498,9 +555,11 @@ export function ItemPopup({
             {pane === "fuel" && (
               <div className="pop-fuel" role="group" aria-label="Infusion">
                 <p>
-                  {fuel.length
-                    ? "Higher Power gear for this slot. Infuse it in game."
-                    : "You have nothing with higher Power for this slot."}
+                  {item.power == null
+                    ? "Bungie sent no Power for this item, so there is nothing to compare."
+                    : fuel.length
+                      ? "Higher Power gear for this slot. Infuse it in game."
+                      : "No higher Power gear found for this slot."}
                 </p>
                 {fuel.slice(0, 8).map((i) => (
                   <button key={i.id} onClick={() => show(i)}>
@@ -509,6 +568,7 @@ export function ItemPopup({
                       <strong>{i.name}</strong>
                       <small>
                         {identify(i)}
+                        {i.location === "postmaster" && " · In the Postmaster"}
                         {i.state.locked && " · Locked"}
                       </small>
                     </span>
@@ -522,7 +582,9 @@ export function ItemPopup({
               <Tier item={item} />
               {!!item.gearTier && <b>Tier {item.gearTier}</b>}
               <span>
-                {[place, statesBeyond(item, place)].filter(Boolean).join(" · ")}
+                {[whereabouts(item, identify), standing]
+                  .filter(Boolean)
+                  .join(" · ")}
               </span>
             </p>
             {!gear && item.description && <p>{item.description}</p>}
@@ -543,11 +605,21 @@ export function ItemPopup({
                 <GameImage path={s.icon} />
                 <span>
                   <strong>{title(s)}</strong>
-                  {speed && s === intrinsic[0] && (
-                    <small>
-                      {speed.value} {units[speed.name]}
-                    </small>
-                  )}
+                  {s === intrinsic[0] &&
+                    speed.map((r) => (
+                      <small key={r.hash}>
+                        {r.unsupported ? "—" : r.value} {units[r.name]}{" "}
+                        <Delta
+                          amount={
+                            r.unsupported
+                              ? 0
+                              : r.value -
+                                (before.find((b) => b.hash === r.hash)?.value ??
+                                  r.value)
+                          }
+                        />
+                      </small>
+                    ))}
                 </span>
               </button>
             ))}
@@ -577,15 +649,13 @@ export function ItemPopup({
               <div
                 className="pop-energy"
                 role="img"
-                aria-label={
-                  energy.used + " of " + energy.capacity + " energy used"
-                }
+                aria-label={spent + " of " + energy.capacity + " energy used"}
               >
                 <b>
-                  {energy.used}/{energy.capacity}
+                  {spent}/{energy.capacity}
                 </b>
                 {Array.from({ length: energy.capacity }, (_, i) => (
-                  <i key={i} data-on={i < energy.used || undefined} />
+                  <i key={i} data-on={i < spent! || undefined} />
                 ))}
               </div>
             )}
@@ -598,7 +668,13 @@ export function ItemPopup({
                 {extras.map((s) => (
                   <button
                     key={s.index}
-                    aria-label={socketTitle(s) + " · " + title(choice(s, mods))}
+                    data-planned={choice(s, mods) !== s || undefined}
+                    aria-label={
+                      socketTitle(s) +
+                      " · " +
+                      title(choice(s, mods)) +
+                      (choice(s, mods) !== s ? " · Planned" : "")
+                    }
                     {...hints(choice(s, mods), socketTitle(s))}
                     onClick={(e) =>
                       showTip({
