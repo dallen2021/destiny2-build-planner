@@ -26,6 +26,19 @@ Use the existing distinction between a definition, an owned instance and a previ
 - Gear set thresholds count different slots. Draft previews recompute perk activity independently of equipped state.
 - Loading a build rechecks the saved instance, definition, slot, eligibility and outstanding changes. An already installed choice contributes through ItemStats. Missing or conflicting selections require manual replacement. The existing missing-items response carries the affected names. The saved document stays intact until the user saves.
 
+## Saving a build after an inventory refresh
+
+The optional `checkBuildSave(draft, selected, characterId, previous?)` helper in `src/lib/planner/library.ts` lets the planner check the current draft before submitting a save. Pass the actual selected items from the latest refresh, excluding hover previews. Use the saved entry as `previous` for Update build. Omit it for a new build or Save copy.
+
+- When `ok` is false, keep the draft open. List `unresolvedSlots` and offer a refresh or explicit replacement. Recheck on submit, since inventory can change while the dialog is open.
+- `orphanedPins` and `orphanedMods` flag choices on gear that has left the draft. Explain any removals before the user applies an optimizer result. Applying it and any agreed unpin should be one undoable edit.
+- Continue to enforce the planner’s completeness and account checks. The helper checks selected references. It has no account sync status and does not require filling a never-selected weapon slot.
+- `snapshot` keeps the draft intact and records metadata for verified copies. Use `readLocal(...).save` to persist the library. It rejects an unsafe change before writing, including a missing slot or a changed definition on the same instance. This protects existing builds even if the UI skips the check. The UI should handle expected validation problems before the generic storage error handler.
+
+The saved format and keys are unchanged. Opening, exporting or deleting an older incomplete record remains possible. Saving a different build can carry that record forward unchanged. A previously lost hash cannot be reconstructed safely from the item's name alone.
+
+Run `npm test -- src/lib/planner/save-safety.test.ts` to check partial refreshes, legacy migration, explicit replacements, optimizer pins and concurrent edits.
+
 ## Reproducing the data
 
 Use Node 22 and an English world SQLite file matching the version in `src/lib/planner/sample-manifest.json`. From the repository root run the following with the path substituted.
