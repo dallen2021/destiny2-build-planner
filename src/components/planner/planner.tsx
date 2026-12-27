@@ -1499,6 +1499,7 @@ function Workbench({
               request={request}
               equipped={original}
               current={totals(selected, draft, offset)}
+              draft={stored}
               selected={armor}
               close={closePanel}
               edit={() => setPanel("goals")}

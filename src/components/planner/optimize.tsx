@@ -276,6 +276,7 @@ export function Results({
   request,
   equipped,
   current,
+  draft: whole,
   selected,
   apply,
   edit,
@@ -284,6 +285,8 @@ export function Results({
   request: Request;
   equipped: number[];
   current: number[];
+  // With the mods that are already in game. The request leaves them out.
+  draft: Draft;
   selected: Item[];
   apply: (match: Match) => void;
   edit: () => void;
@@ -350,7 +353,7 @@ export function Results({
     ? pieces.map((piece) => ({
         piece,
         was: selected.find((s) => s.slotName === piece.slotName),
-        ...pieceChanges(draft, match, piece),
+        ...pieceChanges(whole, match, piece),
       }))
     : [];
   const modsLost = plan.reduce(

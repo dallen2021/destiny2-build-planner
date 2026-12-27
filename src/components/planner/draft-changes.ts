@@ -231,6 +231,20 @@ export type PieceChanges = {
   // Belonged to the piece that leaves this slot.
   discards: Mod[];
 };
+// The solver takes mods that are in game as given and does not return them. They
+// stay planned on a piece the draft keeps, unless the result fills their socket.
+function resultMods(plan: Draft, match: Match, piece: Item): Mod[] {
+  const added = match.mods[piece.id] ?? [];
+  const planned =
+    plan.selected[piece.slotName] === piece.id
+      ? (plan.mods[piece.id] ?? [])
+      : [];
+  return [
+    ...without(planned, added).filter((m) => installed(piece, m)),
+    ...added,
+  ];
+}
+// Pass the whole plan here too, so nothing leaves it without being listed.
 export function pieceChanges(
   draft: Draft,
   match: Match,
@@ -238,7 +252,7 @@ export function pieceChanges(
 ): PieceChanges {
   const was = draft.selected[piece.slotName];
   const before = (was && draft.mods[was]) || [];
-  const after = match.mods[piece.id] ?? [];
+  const after = resultMods(draft, match, piece);
   if (was !== piece.id)
     return { inserts: after, replaces: [], removes: [], discards: before };
   const at = (list: Mod[], index: number) =>
@@ -274,7 +288,14 @@ export function applyMatch(draft: Draft, match: Match, armor: Item[]): Draft {
   return {
     ...draft,
     pins: draft.pins.filter((id) => !broken.has(id)),
-    mods: { ...weaponMods(draft), ...match.mods },
+    mods: {
+      ...weaponMods(draft),
+      ...Object.fromEntries(
+        picked
+          .map((i) => [i.id, resultMods(draft, match, i)] as const)
+          .filter(([, mods]) => mods.length),
+      ),
+    },
     selected: {
       ...draft.selected,
       ...Object.fromEntries(picked.map((i) => [i.slotName, i.id])),

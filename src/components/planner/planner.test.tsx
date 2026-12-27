@@ -602,6 +602,35 @@ it("lists draft mods an optimizer result drops, and Undo restores them", async (
   expect(text(".draft-state")).toBe("Saved");
 });
 
+it("keeps a planned armor mod in game through an optimizer result", async () => {
+  const mods = options(nighthawk, true).find((o) => o.mods.length === 1)!.mods;
+  items = items.map((i) =>
+    i.id === nighthawk.id
+      ? {
+          ...i,
+          sockets: i.sockets.map((s) =>
+            s.index === mods[0].index ? { ...s, plugHash: mods[0].hash } : s,
+          ),
+        }
+      : i,
+  );
+  const pins = SLOTS.map((s) => draft.selected[s]);
+  await open(entry("a", { pins, mods: { [nighthawk.id]: mods } }));
+  await press("Optimize armor");
+  await wait();
+  expect(text("dialog")).not.toContain("your draft mod");
+  await press("Use in draft");
+  expect(text(".draft-state")).toBe("Saved");
+  // Another helmet takes the plan with it, and says so.
+  await press(/^Helmet · Celestial Nighthawk/);
+  await press("Unpin");
+  await press(/^Helmet · Celestial Nighthawk/);
+  await press("Try this piece");
+  await wait();
+  await press(/^Without Celestial/);
+  expect(text("dialog")).toContain("Discards your draft mod:");
+});
+
 it("says that a Without result drops the pin, then drops it", async () => {
   await open(entry("a", { pins: [nighthawk.id] }));
   await press(/^Helmet · Celestial Nighthawk.*Pinned/);

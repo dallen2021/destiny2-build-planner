@@ -246,6 +246,31 @@ describe("mods an optimizer result changes", () => {
     ).toEqual([mod]);
   });
 
+  it("keeps a planned mod that is in game unless its socket is filled", () => {
+    const piece = worn("Helmet");
+    const [mod, other] = statMods(piece);
+    const plan = { ...base, mods: { [piece.id]: [mod] } };
+    const inserted = armor.map((i) =>
+      i.id === piece.id
+        ? {
+            ...i,
+            sockets: i.sockets.map((s) =>
+              s.index === mod.index ? { ...s, plugHash: mod.hash } : s,
+            ),
+          }
+        : i,
+    );
+    const now = inserted.find((i) => i.id === piece.id)!;
+    const kept = match(current);
+    expect(applyMatch(plan, kept, inserted).mods).toEqual(plan.mods);
+    expect(pieceChanges(plan, kept, now).removes).toEqual([]);
+    const filled = match(current, { [piece.id]: [other] });
+    expect(applyMatch(plan, filled, inserted).mods).toEqual(filled.mods);
+    expect(pieceChanges(plan, filled, now).replaces).toEqual([
+      { from: mod, to: other },
+    ]);
+  });
+
   it("accounts for every draft mod that applying a real result drops", () => {
     for (const result of solve(request({ ...draft, allowMods: false }))
       .matches) {
