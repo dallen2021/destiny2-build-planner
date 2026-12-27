@@ -521,6 +521,8 @@ function Workbench({
   // Gear the current Guardian could wear.
   const inPool = (id: string) => pool.some((i) => i.id === id);
   const comparing = rival && items.find((i) => i.id === rival.id);
+  // A sync can drop it. The comparison must not come back by itself later.
+  if (rival && !comparing) setRival(undefined);
   const statBaseline = useMemo(
     () => armorBaseline(character, items),
     [character, items],
@@ -1099,6 +1101,7 @@ function Workbench({
     <Board
       items={items}
       characters={characters}
+      guardian={hero}
       currencies={data.currencies ?? []}
       tags={tagMap}
       draft={draft}

@@ -32,6 +32,9 @@
     scroll-margin-block: calc(var(--top, 170px) + 20px) 20px;
   }
 }
+.planner .board:has(.pair-rail) .tile {
+  scroll-margin-bottom: calc(var(--tabs) + 160px);
+}
 .planner .board-top .filter-panel {
   max-height: 40dvh;
 }
@@ -429,6 +432,10 @@
   height: 9px;
 }
 @media (min-width: 1001px) and (max-width: 1350px) {
+  .planner .tile-bar img {
+    width: 12px;
+    height: 12px;
+  }
   .planner .tile-bar:has(svg) b {
     font-size: 14px;
   }

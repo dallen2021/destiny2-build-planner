@@ -452,12 +452,69 @@ it("keeps the search when the Guardian changes", async () => {
 it("drops the popup for good when a sync loses its item", async () => {
   await open();
   const [w, every] = [weapon(), items];
+  // A pointer press would close the popup before the sync does.
+  const sync = async (next: Item[]) => {
+    items = next;
+    await act(async () => button("Refresh inventory").click());
+    await wait(60);
+  };
   await click(tile(w.id));
-  await refresh(items.filter((i) => i.id !== w.id));
+  await sync(every);
+  expect(popup()).toBeTruthy();
+  await sync(every.filter((i) => i.id !== w.id));
   expect(popup()).toBeNull();
-  await refresh(every);
+  await sync(every);
   expect(tile(w.id)).toBeTruthy();
   expect(popup()).toBeNull();
+});
+
+it("drops a comparison for good when a sync loses its item", async () => {
+  await open();
+  const [w, every] = [weapon(), items];
+  await click(tile(w.id));
+  await click(button("Compare"));
+  await refresh(every.filter((i) => i.id !== w.id));
+  await refresh(every);
+  expect(document.querySelector(".pair-rail")).toBeNull();
+  expect(all(".tile[data-faded]")).toHaveLength(0);
+});
+
+it("searches within a comparison", async () => {
+  await open();
+  const [a, b] = [helmet(1), helmet(1, 1)];
+  await click(tile(a.id));
+  await click(button("Compare"));
+  expect(tile(b.id).dataset.faded).toBeUndefined();
+  await type(a.name);
+  expect(tile(a.id).dataset.faded).toBeUndefined();
+  expect(tile(b.id).getAttribute("aria-label")).toContain("Not a match");
+});
+
+it("keeps the Tab stop on a faded tile the arrow keys reached", async () => {
+  await open();
+  await type(weapon().name);
+  const stop = () => all(".tile").filter((t) => t.tabIndex === 0);
+  await act(async () => stop()[0].focus());
+  for (let n = 0; n < 9 && !stop()[0].dataset.faded; n++)
+    await key("ArrowRight");
+  expect(stop()[0].dataset.faded).toBe("true");
+  expect(stop()).toEqual([document.activeElement]);
+});
+
+it("opens a phone on the Guardian being built", async () => {
+  narrow = true;
+  await open();
+  const { className } = SAMPLE.characters[1];
+  const pressed = () => text('.store-tabs [aria-pressed="true"]');
+  expect(pressed()).toBe(SAMPLE.characters[0].className);
+  await click(
+    all('[aria-label="Guardian"] button').find((b) =>
+      b.textContent!.includes(className),
+    )!,
+  );
+  expect(pressed()).toBe(className);
+  await click(button("Vault"));
+  expect(pressed()).toBe("Vault");
 });
 
 it("goes back to the tile when Tab leaves the popup", async () => {

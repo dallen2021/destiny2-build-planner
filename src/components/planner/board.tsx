@@ -106,6 +106,7 @@ const family = (i: Item) =>
 export function Board({
   items,
   characters,
+  guardian,
   currencies,
   tags,
   draft,
@@ -123,6 +124,8 @@ export function Board({
 }: {
   items: Item[];
   characters: CharacterSummary[];
+  // Whose build is open.
+  guardian: string;
   currencies: CurrencySummary[];
   tags: ItemTagMap;
   draft: Draft;
@@ -144,12 +147,15 @@ export function Board({
   const top = useRef<HTMLDivElement>(null);
   const narrow = useSheet();
   const [filtering, showFilters] = useState(false);
-  const [cursor, moveCursor] = useState("");
+  const [cursor, moveCursor] = useState({ id: "", view: "" });
   const [closed, close] = useState<string[]>(
     sections.filter((s) => s.closed).map((s) => s.name),
   );
   // Phones and tablets show one column at a time.
-  const [store, show] = useState(characters[0]?.id ?? vaultId);
+  // They start on the Guardian of the open build and follow it.
+  const [shown, setShown] = useState({ guardian, id: guardian });
+  const store = shown.guardian === guardian ? shown.id : guardian;
+  const show = (id: string) => setShown({ guardian, id });
   const current = characters.some((c) => c.id === store) ? store : vaultId;
   const { query, filters, sort, active, matches } = browse;
   const searching = !!query.trim() || filters.length > 0;
@@ -211,9 +217,13 @@ export function Board({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- built from the values below
   }, [stores, closed, hidden, hidden && hits, narrow, current]);
   const lit = (i: Item) =>
-    comparing ? canPair(comparing, i) : !hits || hits.has(i.id);
+    (!comparing || canPair(comparing, i)) && (!hits || hits.has(i.id));
+  // A new search moves the Tab stop to a match. Arrow keys may leave it.
+  const view = [lateQuery, active, comparing?.id, ...filters].join("|");
   const stop = (
-    reachable.find((i) => i.id === cursor && lit(i)) ??
+    reachable.find(
+      (i) => i.id === cursor.id && (cursor.view === view || lit(i)),
+    ) ??
     reachable.find(lit) ??
     reachable[0]
   )?.id;
@@ -233,13 +243,16 @@ export function Board({
   function tile(i: Item, n: number) {
     const tag = tags[i.id]?.[0];
     const element = i.damageType.name;
-    const faded = !lit(i);
     const picked = comparing?.id === i.id;
+    const faded = !picked && !lit(i);
     const pinned = draft.pins.includes(i.id);
     const excluded = draft.excluded.includes(i.id);
     const label = [
       picked && "Comparing",
-      faded && (comparing ? "Can’t be compared" : "Not a match"),
+      faded &&
+        (comparing && !canPair(comparing, i)
+          ? "Can’t be compared"
+          : "Not a match"),
       i.name,
       isGear(i) && (i.family ?? i.slotName),
       i.gearTier ? "Tier " + i.gearTier : "",
@@ -348,7 +361,7 @@ export function Board({
       }}
       onFocus={(e) => {
         const id = tileAt(e.target)?.dataset.id;
-        if (id) moveCursor(id);
+        if (id) moveCursor({ id, view });
       }}
       onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
         if (e.key === "Escape" && comparing && !openId) compare();
@@ -397,20 +410,6 @@ export function Board({
             Hide the rest
           </label>
         </ActiveFilters>
-        {comparing && (
-          <div className="pair-rail" role="status">
-            <ArrowLeftRight size={16} aria-hidden="true" />
-            <span>
-              Pick another {comparing.kind === "armor" && comparing.className}{" "}
-              {comparing.slotName.replace(/ Weapons$/, " weapon")} to compare
-              with {comparing.name}.
-            </span>
-            <button className="ghost" onClick={() => compare()}>
-              <X size={15} aria-hidden="true" />
-              Stop
-            </button>
-          </div>
-        )}
         <div className="store-tabs" role="group" aria-label="Show">
           {characters.map((c) => (
             <button
@@ -590,6 +589,20 @@ export function Board({
             })}
         </section>
       ))}
+      {comparing && (
+        <div className="pair-rail" role="status">
+          <ArrowLeftRight size={16} aria-hidden="true" />
+          <span>
+            Pick another {comparing.kind === "armor" && comparing.className}{" "}
+            {comparing.slotName.replace(/ Weapons$/, " weapon")} to compare with{" "}
+            {comparing.name}.
+          </span>
+          <button className="ghost" onClick={() => compare()}>
+            <X size={15} aria-hidden="true" />
+            Stop
+          </button>
+        </div>
+      )}
       {children}
     </section>
   );
