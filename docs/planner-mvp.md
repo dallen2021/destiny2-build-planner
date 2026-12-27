@@ -55,9 +55,6 @@ mouse effects and saves the motion preference. A reduced motion setting
 prevents autoplay. Scenes brighten around the Guardian and stay dim behind
 text, so check text contrast after changing a scene's colors.
 
-The app no longer uses the earlier WebP landscapes, `npm run render:horizon` or
-`scripts/landscapes`. The `*-rest.webp` Guardian posters are still in use.
-
 A shared link like `/?theme=starfall` shows the scene without changing a
 saved choice. Only selecting a tile writes the background preference.
 
