@@ -41,6 +41,32 @@
   gap: 14px;
   min-width: 0;
 }
+.library .files {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.library .incoming > label:first-child {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  min-height: var(--control);
+  cursor: pointer;
+}
+.library .incoming > label > input {
+  flex: none;
+  margin-top: 2px;
+}
+.library .incoming > label > span {
+  display: grid;
+  min-width: 0;
+  line-height: 1.35;
+}
+.library .incoming [data-off] strong {
+  color: var(--soft);
+}
 .library .search {
   display: flex;
   align-items: center;
@@ -283,6 +309,10 @@
   color: var(--gold);
 }
 
+.library .preview:disabled {
+  opacity: 0.5;
+}
+
 .library .blank {
   display: grid;
   justify-items: center;
@@ -309,6 +339,20 @@
 }
 
 @media (max-width: 720px) {
+  .library .files {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+  .library .files button {
+    flex: 1;
+  }
+  .library .incoming {
+    flex-wrap: wrap;
+  }
+  /* Doubled to outrank .piece-list. */
+  .library .incoming.incoming > div {
+    flex-basis: 100%;
+  }
   .library .find {
     flex: 1 1 100%;
   }

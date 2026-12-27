@@ -1617,3 +1617,151 @@ it("keeps the stats bar and its focus across the phone width", async () => {
     expect(document.activeElement).toBe(optimize);
   }
 });
+
+describe("importing builds", () => {
+  const saved = (id: string, name: string) => entry(id, { name });
+  // Choosing a file, as the browser's own dialog would.
+  async function choose(value: unknown, name = "backup.json") {
+    const input = document.querySelector<HTMLInputElement>("input[type=file]")!;
+    const body = typeof value === "string" ? value : JSON.stringify(value);
+    const file = new File([body], name);
+    Object.defineProperty(file, "text", { value: async () => body });
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [file],
+    });
+    await act(async () => {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await wait();
+  }
+  async function start() {
+    await open(entry("a"));
+    await press(/^Saved builds/);
+    button("Import").focus();
+  }
+  const pickFor = (name: string, value: string) =>
+    act(async () => {
+      const select = document.querySelector<HTMLSelectElement>(
+        `select[aria-label="What to do with ${name}"]`,
+      )!;
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+  it("adds the chosen builds and keeps the draft", async () => {
+    await start();
+    await choose([entry("a"), saved("b", "Second"), saved("c", "Third")]);
+    expect(text("dialog")).toContain("3 builds in backup.json");
+    expect(text("dialog")).toContain("Already saved.");
+    expect(library()).toHaveLength(1);
+    await act(async () =>
+      document
+        .querySelector<HTMLInputElement>('[aria-label="Import Third"]')!
+        .click(),
+    );
+    await press("Import 1 build");
+    expect(library().map((e: { id: string }) => e.id)).toEqual(["b", "a"]);
+    expect(text(".toast")).toBe("1 build imported");
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(document.activeElement).toBe(button("Import"));
+    await press(/^Planner/);
+    expect(text(".draft-state")).toBe("Saved");
+  });
+
+  it("replaces a saved build only when asked, and lets go of it", async () => {
+    await start();
+    await choose(entry("a", { targets: [9, 0, 0, 0, 0, 0] }));
+    expect(button("Nothing to import").disabled).toBe(true);
+    await pickFor("Mine", "replace");
+    await press("Import 1 build");
+    expect(library()).toHaveLength(1);
+    expect(library()[0].draft.targets[0]).toBe(9);
+    await press(/^Planner/);
+    // Update build would undo the import.
+    await press(/^Save build/);
+    expect(find("Update build")).toBeUndefined();
+  });
+
+  it("asks again when the file or the library changes", async () => {
+    await start();
+    const edited = (n: number) => entry("a", { targets: [n, 0, 0, 0, 0, 0] });
+    await choose(edited(9));
+    await pickFor("Mine", "replace");
+    await choose(edited(8));
+    expect(find("Nothing to import")).toBeDefined();
+    await pickFor("Mine", "replace");
+    localStorage.setItem(key, JSON.stringify([edited(7)]));
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    });
+    expect(find("Nothing to import")).toBeDefined();
+    expect(library()[0].draft.targets[0]).toBe(7);
+  });
+
+  it("explains a file it can't use and recovers with another", async () => {
+    await start();
+    await choose("not a build");
+    expect(text("dialog [role=alert]")).toContain("isn’t a build file");
+    await choose([saved("b", "Second"), { id: "broken" }]);
+    expect(text("dialog [role=alert]")).toContain("1 damaged build");
+    await press("Import 1 build");
+    expect(library()).toHaveLength(2);
+  });
+
+  it("keeps saving on when the storage is full", async () => {
+    await start();
+    await choose(saved("b", "Second"));
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    await press("Import 1 build");
+    expect(text(".notice")).toContain("storage is full");
+    expect(library()).toHaveLength(1);
+    expect(find("Open Second")).toBeUndefined();
+    vi.mocked(Storage.prototype.setItem).mockRestore();
+    await choose(saved("b", "Second"));
+    await press("Import 1 build");
+    expect(library()).toHaveLength(2);
+  });
+
+  it("moves focus to the library when an import can't be stored", async () => {
+    await start();
+    await choose(saved("b", "Second"));
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw Error("blocked");
+    });
+    await press("Import 1 build");
+    expect(button("Import").disabled).toBe(true);
+    expect(document.activeElement?.textContent).toBe("Account library");
+  });
+
+  it("exports a library that imports again", async () => {
+    await open(entry("a"), saved("b", "Second"));
+    await press(/^Saved builds/);
+    const blobs: Blob[] = [];
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, {
+        createObjectURL: (b: Blob) => (blobs.push(b), "blob:x"),
+        revokeObjectURL: () => {},
+      }),
+    );
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    await press("Export all");
+    expect(click).toHaveBeenCalledOnce();
+    const reader = new FileReader();
+    const body = await new Promise<string>((done) => {
+      reader.onload = () => done(reader.result as string);
+      reader.readAsText(blobs[0]);
+    });
+    expect(JSON.parse(body)).toEqual(library());
+    await press("Delete Second");
+    await press("Delete copy");
+    await choose(body);
+    await press("Import 1 build");
+    expect(library().map((e: { id: string }) => e.id)).toEqual(["b", "a"]);
+  });
+});

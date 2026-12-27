@@ -33,7 +33,7 @@ These replace `planner.css`, `arsenal.css` and `inspection.css`. `horizon.css` r
 - **Item detail**: art behind the page, sockets grouped by purpose, and a fixed effect panel with the only Preview button.
 - **A/B**: stats aligned by hash and sockets by purpose, with an option to show differences only. Raid, artifice and unknown sockets stay unmatched unless their plug category is the same. The footer names the copy its buttons change.
 - **Optimizer results**: equipped, draft and result side by side, with set gains and losses, every draft mod the result changes or drops, and any pin it cannot keep.
-- **Saved builds**: a preview with the exact gear, totals, unmet targets, where each piece is and what would change. It names the subclass behind the totals and says when definitions or the subclass changed since saving.
+- **Saved builds**: a preview with the exact gear, totals, unmet targets, where each piece is and what would change. It names the subclass behind the totals and says when definitions or the subclass changed since saving. "Export all" writes the library as it is stored. "Import" reads that file, a single exported build or a recovery file.
 - **Vault Clean**: protection and advice are separate, every reason is listed, and copies of one item sit together.
 
 ## Draft safety
@@ -49,6 +49,9 @@ These replace `planner.css`, `arsenal.css` and `inspection.css`. `horizon.css` r
 - Item detail stores only the sockets the user touched and lays them over the current plan, so a sync behind it cannot drop or bring back a choice.
 - With a saved build open, "Saved" compares the whole plan, including mods already in game. With none open, only differences from the equipped gear count as unsaved.
 - Saving is also off while the draft holds two Exotic weapons or two Exotic armor pieces.
+- An import never changes a saved build by default. Builds already saved are recognized by their plan, and a different version is skipped unless the user keeps both or replaces it. `reviewBuilds` in `library-file.ts` offers only what the library accepts, because it refuses a whole write over one bad build.
+- Replacing a saved build detaches any open draft of it, so Update build cannot undo the import.
+- When the browser's storage is full, the write is refused, the library stays as it was and saving stays on.
 - Reset closes the saved build and Undo opens it again, unless it was changed or deleted elsewhere.
 - A draft or saved build with an empty weapon or armor slot is called incomplete. It never reads as matching your equipped gear.
 - A preview says "Ready" only when every piece is found and usable and nothing around the build changed. `eligible` in `src/lib/planner/model.ts` decides what is usable.

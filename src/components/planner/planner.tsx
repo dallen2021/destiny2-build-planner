@@ -417,8 +417,17 @@ function Workbench({
     ready: tagsReady,
     storageError: tagError,
   } = useItemTags(data);
-  // A library refresh never replaces a draft in progress. Detach a changed
-  // or deleted entry so the next save cannot recreate or overwrite it.
+  // Detaches drafts from a changed or deleted entry, so the next save cannot
+  // recreate or overwrite it.
+  function release(altered: (id: string) => boolean) {
+    if (altered(openId)) open("");
+    setHistory((steps) => detach(steps, altered));
+    for (const cached of stash.current.values()) {
+      if (altered(cached.id)) cached.id = "";
+      cached.history = detach(cached.history, altered);
+    }
+  }
+  // A library refresh never replaces a draft in progress.
   const refreshLibrary = useEffectEvent((external: boolean) => {
     if (external)
       setPanel((current) =>
@@ -434,12 +443,7 @@ function Workbench({
           !!id &&
           JSON.stringify(library.find((e) => e.id === id)) !==
             JSON.stringify(latest.find((e) => e.id === id));
-        if (altered(openId)) open("");
-        setHistory((steps) => detach(steps, altered));
-        for (const cached of stash.current.values()) {
-          if (altered(cached.id)) cached.id = "";
-          cached.history = detach(cached.history, altered);
-        }
+        release(altered);
         notify(
           "Saved builds updated from another tab. Your draft is unchanged.",
         );
@@ -559,7 +563,15 @@ function Workbench({
       local.current.save(clean);
       setLibrary(clean);
       return true;
-    } catch {
+    } catch (error) {
+      // The write was refused whole, so what is stored still matches. Keep
+      // saving on, or the draft would be lost and nothing could be deleted.
+      if (error instanceof DOMException && /quota/i.test(error.name)) {
+        warn(
+          "This browser’s storage is full, so nothing was saved. Delete a build to make room.",
+        );
+        return false;
+      }
       disableSave(true);
       warn(storageError + " Reload if another tab changed your builds.");
       return false;
@@ -1457,6 +1469,21 @@ function Workbench({
               onExport={(entry) =>
                 exportFile(JSON.stringify(entry, null, 2), "d2-build.json")
               }
+              onExportAll={() =>
+                exportFile(
+                  JSON.stringify(library, null, 2),
+                  "d2-builds-" +
+                    new Date().toLocaleDateString("en-CA") +
+                    ".json",
+                )
+              }
+              onImport={({ entries, replaced, count }) => {
+                if (!persist(entries)) return;
+                release((id) => replaced.includes(id));
+                notify(
+                  count + (count === 1 ? " build" : " builds") + " imported",
+                );
+              }}
               onDelete={(entry) => {
                 remove(entry.id);
                 setPanel("delete");
