@@ -359,23 +359,33 @@ export function ClassIcon({ cls }: { cls: number | null }) {
 
 export function Subclass({
   item,
+  planned,
   onPick,
 }: {
   item?: Item;
+  // Set once the user has planned abilities, also for the same subclass.
+  planned?: { name: string; icon: string | null };
   onPick: () => void;
 }) {
+  const { name, icon } = planned ?? item ?? { name: "Choose one", icon: null };
   return (
     <button
       className="subclass-slot"
       onClick={onPick}
-      aria-label={"Subclass · " + (item?.name ?? "Unavailable")}
+      aria-label={
+        "Subclass · " +
+        name +
+        (planned ? " · Planned" : "") +
+        " · Plan abilities"
+      }
     >
       <span className="subclass-face">
-        <GameImage path={item?.icon} />
+        <GameImage path={icon} />
       </span>
       <span className="slot-text">
         <small>Subclass</small>
-        <strong>{item?.name ?? "Unavailable"}</strong>
+        <strong>{name}</strong>
+        {planned && <em>Planned</em>}
       </span>
     </button>
   );

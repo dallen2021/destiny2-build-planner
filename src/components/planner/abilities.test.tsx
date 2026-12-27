@@ -1,0 +1,641 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { abilityCatalog as catalog } from "@/lib/planner/abilities";
+import { armorHashes } from "@/lib/planner/gear";
+import {
+  baseDraft,
+  STATS,
+  totals,
+  values,
+  plus,
+  type Item,
+} from "@/lib/planner/model";
+import { SAMPLE } from "@/lib/planner/sample";
+import { search, type Request } from "@/lib/planner/search";
+import { Planner } from "./planner";
+
+vi.mock("./stage3d", () => ({ Stage3D: () => null }));
+vi.mock("next/image", () => ({ default: () => null }));
+
+const [hunter, titan] = SAMPLE.characters;
+const gunslinger = 2240888816;
+const prismatic = 4282591831;
+const shadebinder = 3291545503;
+
+// A subclass as Bungie reports it, with every socket, also the empty ones.
+function subclass(
+  hash: number,
+  character = hunter,
+  picks: string[] = [],
+  known = true,
+): Item {
+  const sub = catalog.subclasses[hash];
+  const model = SAMPLE.items.find(
+    (i) => i.bucketHash === 3284755031 && i.characterId === character.id,
+  )!;
+  const left = [...picks];
+  const sockets = sub.sockets.map((s) => {
+    const chosen = left.findIndex((name) =>
+      s.choices.some((h) => catalog.plugs[h].name === name),
+    );
+    const plugHash =
+      chosen >= 0
+        ? s.choices.find((h) => catalog.plugs[h].name === left[chosen])!
+        : (s.initial ?? s.empty[0] ?? s.choices[0]);
+    if (chosen >= 0) left.splice(chosen, 1);
+    return {
+      index: s.index,
+      plugHash,
+      name: catalog.plugs[plugHash]?.name ?? "Empty",
+      icon: null,
+      description: null,
+      category: null,
+      isEnabled: true,
+      isVisible: true,
+      reusablePlugHashes: [],
+      reusablePlugs: [],
+    };
+  });
+  if (left.length) throw Error("Not placed: " + left);
+  return {
+    ...model,
+    itemHash: hash,
+    name: sub.name,
+    classType: sub.classType,
+    sockets: known ? sockets : [],
+  };
+}
+const others = (id: string) =>
+  SAMPLE.items.filter(
+    (i) => i.bucketHash !== 3284755031 || i.characterId !== id,
+  );
+const wearing = (item: Item) => [...others(item.characterId!), item];
+
+// Reported totals for the equipped armor, so every adjustment is known.
+const reported = SAMPLE.characters.map((c) => {
+  const worn = SAMPLE.items.filter(
+    (i) => i.isEquipped && i.characterId === c.id && i.kind === "armor",
+  );
+  const sum = worn
+    .map(values)
+    .reduce(
+      plus,
+      totals([], baseDraft(SAMPLE.items, c), [20, 20, 20, 20, 20, 20]),
+    );
+  return {
+    ...c,
+    stats: STATS.map((name, i) => ({
+      name,
+      hash: armorHashes[i],
+      value: sum[i],
+      sortOrder: i,
+      display: "bar" as const,
+      maximum: 200,
+    })),
+  };
+});
+
+let root: Root;
+let items: Item[];
+// The page stays in the document behind the ability screen.
+const buttons = () =>
+  Array.from(
+    (document.querySelector(".ability-screen") ?? document).querySelectorAll(
+      "button",
+    ),
+  );
+const label = (b: Element) =>
+  b.getAttribute("aria-label") ?? b.textContent!.replace(/\s+/g, " ").trim();
+const find = (name: string | RegExp, all = buttons()) =>
+  all.find((b) =>
+    typeof name === "string" ? label(b) === name : name.test(label(b)),
+  );
+function button(name: string | RegExp) {
+  const found = find(name);
+  if (!found) throw Error("No button " + name);
+  return found;
+}
+const press = (name: string | RegExp) =>
+  act(async () => {
+    const target = button(name);
+    target.focus();
+    target.click();
+  });
+const text = (selector: string) =>
+  document.querySelector(selector)?.textContent?.replace(/\s+/g, " ") ?? "";
+const wait = (ms = 5) =>
+  act(async () => new Promise((done) => setTimeout(done, ms)));
+async function until(ready: () => unknown) {
+  for (let i = 0; i < 200 && !ready(); i++) await wait();
+  if (!ready()) throw Error("Timed out: " + ready);
+}
+const screen = () => text(".ability-screen");
+const status = () => text(".ability-foot [role=status]");
+const tab = (name: string) =>
+  act(async () =>
+    Array.from(document.querySelectorAll<HTMLElement>("[role=tab]"))
+      .find((t) => t.textContent!.startsWith(name))!
+      .click(),
+  );
+async function type(selector: string, value: string) {
+  const input = document.querySelector<HTMLInputElement>(selector)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+// Opens a slot, looks at one option and takes it.
+async function choose(slot: RegExp, name: string) {
+  await press(slot);
+  await look(name);
+  await press("Use " + name);
+}
+const look = (name: string) =>
+  act(async () => {
+    const row = Array.from(
+      document.querySelectorAll<HTMLElement>(".option-row"),
+    ).find((r) => r.querySelector("strong")!.textContent === name);
+    if (!row) throw Error("No option " + name);
+    if (row.ariaExpanded !== "true") row.click();
+  });
+const card = (title: string) =>
+  Array.from(document.querySelectorAll(".advice-tab .advice-card"))
+    .find((c) => c.querySelector("h4")!.textContent === title)
+    ?.textContent?.replace(/\s+/g, " ");
+const stat = (name: string) =>
+  Array.from(document.querySelectorAll(".ability-stats li"))
+    .find((l) => l.textContent!.startsWith(name))!
+    .textContent!.slice(name.length);
+
+async function start(next = items, plan = true) {
+  items = next;
+  await act(async () =>
+    root.render(<Planner signedIn membership="1000" accounts={[]} />),
+  );
+  await until(
+    () => find("Refresh inventory") && document.querySelector(".intel"),
+  );
+  if (plan) await press(/^Subclass · /);
+}
+async function refresh(next: Item[]) {
+  items = next;
+  await press("Refresh inventory");
+  await wait();
+}
+const back = async () => {
+  await press("Back to build");
+  await until(() => !document.querySelector(".ability-screen"));
+};
+
+beforeEach(() => {
+  items = SAMPLE.items;
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  vi.stubGlobal("scrollTo", () => {});
+  vi.stubGlobal("fetch", async () =>
+    Response.json({
+      ...SAMPLE,
+      items,
+      characters: reported,
+      membershipId: "1000",
+      membershipType: 3,
+      loadoutItems: [],
+      partial: false,
+      manifestMissingDefinitionCount: 0,
+      fetchedAt: new Date(0).toISOString(),
+    }),
+  );
+  vi.stubGlobal(
+    "Worker",
+    class {
+      onmessage?: (e: { data: unknown }) => void;
+      postMessage(request: Request) {
+        asked = request;
+        const data = search(request);
+        setTimeout(() => this.onmessage?.({ data }), 0);
+      }
+      terminate() {}
+    },
+  );
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+});
+let asked: Request | undefined;
+afterEach(() => {
+  act(() => root.unmount());
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  localStorage.clear();
+  window.history.replaceState(null, "", "/");
+});
+
+const fiveFragments = [
+  "Knock 'Em Down",
+  "On Your Mark",
+  "Ember of Mercy",
+  "Ember of Resolve",
+  "Ember of Singeing",
+  "Ember of Beams",
+  "Ember of Ashes",
+];
+
+describe("the subclass editor", () => {
+  it("shows the equipped setup and keeps fragments that lose their point", async () => {
+    await start(wearing(subclass(gunslinger, hunter, fiveFragments)));
+    expect(screen()).toContain("5 of 5 points");
+    expect(button(/^Aspect 2/).textContent).toContain("Equipped");
+    await press(/^Aspect 2 · On Your Mark/);
+    await look("Gunpowder Gamble");
+    // The consequence is there before the choice is made.
+    expect(text(".option-detail .effects")).toContain(
+      "Fragment points 5 of 5" + "5 of 4",
+    );
+    expect(status()).toContain("Fragments 5 of 5");
+    await press("Use Gunpowder Gamble");
+    expect(status()).toContain("Fragments 5 of 4");
+    expect(status()).toContain("1 to fix");
+    expect(text(".problems")).toContain("Remove 1 fragment");
+    // Nothing was dropped on the player's behalf.
+    expect(document.querySelectorAll(".fragments .socket-clear")).toHaveLength(
+      5,
+    );
+    expect(button(/^Aspect 2/).textContent).toContain("Planned");
+
+    await press("Undo last change");
+    expect(status()).toContain("Fragments 5 of 5");
+    expect(button(/^Aspect 2/).textContent).toContain("On Your Mark");
+
+    await choose(/^Aspect 2/, "Gunpowder Gamble");
+    await press("Remove Ember of Ashes");
+    expect(status()).toContain("Fragments 4 of 4");
+    expect(document.querySelector(".problems")).toBeNull();
+    await press("Reset to equipped");
+    expect(status()).toContain("Fragments 5 of 5");
+    expect(button("Reset to equipped").ariaDisabled).toBe("true");
+  });
+
+  it("keeps focus on the slot after a removal and on the row after a choice", async () => {
+    await start(wearing(subclass(gunslinger, hunter, fiveFragments)));
+    await press("Remove Ember of Ashes");
+    expect(label(document.activeElement!)).toContain("Empty, choose one");
+    await choose(/^Grenade/, "Healing Grenade");
+    expect(document.activeElement!.textContent).toContain("Healing Grenade");
+  });
+
+  it("doesn't call unverified abilities equipped", async () => {
+    await start(wearing(subclass(gunslinger, hunter, [], false)));
+    expect(screen()).toContain("couldn’t be verified");
+    expect(screen()).toContain("Default");
+    expect(document.querySelector('[data-state="equipped"]')).toBeNull();
+    expect(stat("Health")).toBe("–");
+    await press("Suggest fragments");
+    expect(text(".suggest")).toContain("haven’t set any");
+  });
+
+  it("offers all six subclasses of the class and remembers each one", async () => {
+    await start(wearing(subclass(gunslinger, hunter, fiveFragments)));
+    expect(document.querySelectorAll(".subclasses button")).toHaveLength(6);
+    await choose(/^Grenade/, "Healing Grenade");
+    await press("Prismatic Hunter");
+    expect(find(/^Transcendent grenade/)!.textContent).toContain("Fixed");
+    expect(screen()).toContain("another subclass equipped");
+    expect(stat("Health")).toBe("–");
+    await press(/^Gunslinger · Equipped/);
+    expect(button(/^Grenade/).textContent).toContain("Healing Grenade");
+  });
+
+  it("shows what a fragment swap costs, once", async () => {
+    const warlock = SAMPLE.characters[2];
+    await start(
+      wearing(
+        subclass(shadebinder, warlock, [
+          "Iceflare Bolts",
+          "Glacial Harvest",
+          "Whisper of Conduction",
+        ]),
+      ),
+      false,
+    );
+    await press(/^Warlock/);
+    await until(() => find("Plan abilities · Shadebinder"));
+    await press("Plan abilities · Shadebinder");
+    const before = [stat("Health"), stat("Super"), stat("Melee")].map(Number);
+    await press(/^Fragment 1/);
+    await look("Whisper of Hunger");
+    const effects = text(".option-detail .effects");
+    expect(effects).toContain("−10 Health");
+    expect(effects).toContain("−10 Super");
+    expect(effects).toContain("−20 Melee");
+    await press("Use Whisper of Hunger");
+    expect([stat("Health"), stat("Super"), stat("Melee")]).toEqual([
+      before[0] - 10 + "−10",
+      before[1] - 10 + "−10",
+      before[2] - 20 + "−20",
+    ]);
+    // Looking at the numbers again, or syncing, doesn't add them twice.
+    await tab("Stats");
+    await tab("Subclass");
+    expect(stat("Melee")).toBe(before[2] - 20 + "−20");
+    await back();
+    await refresh([...items]);
+    await press("Plan abilities · Shadebinder");
+    expect(stat("Melee")).toBe(before[2] - 20 + "−20");
+  });
+});
+
+describe("fragment suggestions", () => {
+  const conduction = [
+    "Iceflare Bolts",
+    "Glacial Harvest",
+    "Whisper of Conduction",
+  ];
+  async function warlock(known = true) {
+    const guardian = SAMPLE.characters[2];
+    await start(
+      wearing(subclass(shadebinder, guardian, conduction, known)),
+      false,
+    );
+    await press(/^Warlock/);
+    await until(() => find("Plan abilities · Shadebinder"));
+    await press("Edit targets");
+    await type('[aria-label="Health minimum"]', "200");
+    await press("Set targets");
+    await press("Plan abilities · Shadebinder");
+    await press("Suggest fragments");
+  }
+  it("previews one change, keeps what is there and can be undone", async () => {
+    await warlock();
+    const panel = text(".suggest");
+    expect(panel).toContain("Health");
+    expect(panel).toMatch(/Still short|Meets every target/);
+    const add = button(/^Add \d fragment/);
+    expect(status()).toContain("Fragments 1 of");
+    await act(async () => add.click());
+    expect(button(/^Fragment 1/).textContent).toContain(
+      "Whisper of Conduction",
+    );
+    expect(
+      document.querySelectorAll(".fragments .socket-clear").length,
+    ).toBeGreaterThan(1);
+    await press("Undo ability change");
+    expect(document.querySelectorAll(".fragments .socket-clear")).toHaveLength(
+      1,
+    );
+  });
+  it("holds back without a verified baseline", async () => {
+    await warlock(false);
+    expect(text(".suggest")).toContain("couldn’t be verified");
+    expect(find(/^Add \d fragment/)).toBeUndefined();
+  });
+});
+
+describe("the artifact", () => {
+  const prismaticHunter = () =>
+    wearing(subclass(prismatic, hunter, ["Silence and Squall"]));
+  async function three() {
+    await start(prismaticHunter());
+    await tab("Artifact");
+    await type(".points-field input", "4");
+    for (const p of ["Hand Cannon", "Sniper Rifle"])
+      await press("Pick Anti-Barrier " + p);
+    await press("Pick Overload Pulse Rifle");
+  }
+  it("opens a tier with enough picks and keeps picks when it locks again", async () => {
+    await start(prismaticHunter());
+    await tab("Artifact");
+    const charge = /^(Pick|Remove) Gravitic-Voltaic Charge/;
+    expect(button(charge).ariaDisabled).toBe("true");
+    await type(".points-field input", "4");
+    for (const p of [
+      "Anti-Barrier Hand Cannon",
+      "Anti-Barrier Sniper Rifle",
+      "Overload Pulse Rifle",
+    ])
+      await press("Pick " + p);
+    expect(button(charge).ariaDisabled).toBeNull();
+    await press("Pick Gravitic-Voltaic Charge");
+    // Out of points now, so nothing else can go in.
+    expect(button(/^Pick Expert Handling/).ariaDisabled).toBe("true");
+    await press(/^Pick Expert Handling/);
+    expect(status()).toContain("Artifact 4 of 4");
+
+    await press("Remove Overload Pulse Rifle");
+    expect(text(".problems")).toContain("Tier 2 is locked. Pick 1 more");
+    expect(button(charge).getAttribute("aria-pressed")).toBe("true");
+    await press("Undo last change");
+    expect(document.querySelector(".problems")).toBeNull();
+  });
+  it("links the Super to the perk, and drops the link with another Super", async () => {
+    await three();
+    await press("Pick Gravitic-Voltaic Charge");
+    await tab("Advice");
+    expect(card("Gravitic-Voltaic Charge")).toContain(
+      "requires an Arc or Void Super",
+    );
+    await tab("Subclass");
+    await press(/^Super/);
+    await look("Storm's Edge");
+    expect(text(".option-detail .effects")).toContain("Resolves the mismatch");
+    await press("Use Storm's Edge");
+    await tab("Advice");
+    expect(card("Gravitic-Voltaic Charge")).toContain("In your build");
+  });
+  it("reports going over the points without removing a pick", async () => {
+    await three();
+    await type(".points-field input", "2");
+    expect(text(".problems")).toContain(
+      "3 perks picked with 2 points. Remove 1",
+    );
+    expect(status()).toContain("Artifact 3 of 2");
+    await type(".points-field input", "2.5");
+    expect(text(".problems")).toContain("whole number");
+    await type(".points-field input", "");
+    expect(document.querySelector(".problems")).toBeNull();
+    expect(screen()).toContain("Enter your total points");
+    expect(document.querySelectorAll(".tier li[data-picked]")).toHaveLength(3);
+  });
+  it("says that it is a simulation", async () => {
+    await start(prismaticHunter());
+    await tab("Artifact");
+    expect(screen()).toContain("isn’t connected to your account");
+    expect(screen()).not.toContain("Unlocked");
+  });
+});
+
+describe("advice", () => {
+  // Trust, first without the trait it could have and then with it.
+  const trait = 4293542123;
+  function trust(hash: number): Item[] {
+    const kinetic = SAMPLE.items.find(
+      (i) =>
+        i.slotName === "Kinetic Weapons" &&
+        i.isEquipped &&
+        i.characterId === hunter.id,
+    )!;
+    const plug = {
+      index: 3,
+      plugHash: trait,
+      name: "Incandescent",
+      icon: null,
+      description: null,
+      category: "frames",
+      isEnabled: true,
+      isVisible: true,
+    };
+    const plain = { ...plug, plugHash: 1, name: "Plain" };
+    const [on, off] = hash === trait ? [plug, plain] : [plain, plug];
+    const weapon: Item = {
+      ...kinetic,
+      itemHash: 810474118,
+      name: "Trust",
+      sockets: [
+        {
+          ...on,
+          reusablePlugHashes: [off.plugHash],
+          reusablePlugs: [{ ...off, canInsert: true }],
+        },
+      ],
+    };
+    return wearing(
+      subclass(gunslinger, hunter, [
+        "Healing Grenade",
+        "Weighted Throwing Knife",
+      ]),
+    ).map((i) =>
+      i.id === kinetic.id
+        ? weapon
+        : i.kind === "weapon" && i.isEquipped
+          ? { ...i, sockets: [] }
+          : i,
+    );
+  }
+  it("counts a trait only when it is selected on the weapon", async () => {
+    await start(trust(1));
+    await tab("Advice");
+    expect(card("Weighted Throwing Knife")).toBeUndefined();
+    await back();
+    await refresh(trust(trait));
+    await press("Plan abilities · Gunslinger");
+    await tab("Advice");
+    expect(card("Weighted Throwing Knife")).toContain("ignite");
+    expect(card("Weighted Throwing Knife")).toContain("On Trust");
+  });
+
+  it("previews one fix, applies it and works everything out again", async () => {
+    await start(
+      wearing(subclass(gunslinger, hunter, ["Golden Gun: Marksman"])).map(
+        (i) => i,
+      ),
+      false,
+    );
+    // The sample Hunter wears Celestial Nighthawk, which wants Golden Gun.
+    await press("Plan abilities · Gunslinger");
+    await choose(/^Super/, "Blade Barrage");
+    expect(status()).toContain("1 mismatch");
+    await back();
+    const first = document.querySelector(".intel .advice-card")!;
+    expect(first.getAttribute("data-status")).toBe("mismatch");
+    await press(/^Preview · Switch to Golden Gun/);
+    expect(text(".intel .effects")).toContain("Resolves the mismatch");
+    await press(/^Switch to Golden Gun/);
+    expect(
+      document.querySelector('.intel [data-status="mismatch"]'),
+    ).toBeNull();
+    // The button went with the advice. Focus stays in the section.
+    expect(document.activeElement!.closest(".intel")).not.toBeNull();
+    await press("Undo ability change");
+    expect(
+      document.querySelector('.intel [data-status="mismatch"]'),
+    ).not.toBeNull();
+  });
+});
+
+describe("a plan next to the rest of the planner", () => {
+  const setup = () => wearing(subclass(gunslinger, hunter, fiveFragments));
+  const planned = async () => {
+    await start(setup());
+    await choose(/^Grenade/, "Healing Grenade");
+    await back();
+  };
+  it("follows the game until it is edited, and never after", async () => {
+    await start(setup());
+    await back();
+    await refresh(wearing(subclass(prismatic)));
+    expect(find("Plan abilities · Prismatic Hunter")).toBeDefined();
+    await press("Plan abilities · Prismatic Hunter");
+    await choose(/^Super/, "Storm's Edge");
+    await back();
+    await refresh(setup());
+    expect(find(/^Subclass · Prismatic Hunter · Planned/)).toBeDefined();
+    await press("Plan abilities · Prismatic Hunter");
+    expect(button(/^Super/).textContent).toContain("Storm's Edge");
+  });
+  it("keeps one plan per Guardian", async () => {
+    await planned();
+    await press(new RegExp("^" + titan.className));
+    await until(() => find("Plan abilities · Striker"));
+    expect(find(/^Subclass · Striker/)!.textContent).not.toContain("Planned");
+    await press(new RegExp("^" + hunter.className));
+    await press("Plan abilities · Gunslinger");
+    expect(button(/^Grenade/).textContent).toContain("Healing Grenade");
+  });
+  it("survives other views, saving and a search, and stays out of both", async () => {
+    await planned();
+    await press(/^Inventory/);
+    expect(document.querySelector(".intel")).toBeNull();
+    await press("PlannerPlanner");
+    await press(/^Save build/);
+    expect(text("dialog")).toContain("aren’t saved with it");
+    await act(async () => {
+      document
+        .querySelector("dialog form")!
+        .dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+    });
+    const saved = localStorage.getItem("d2bp:builds:v2:3:1000")!;
+    expect(JSON.parse(saved)).toHaveLength(1);
+    expect(saved).not.toMatch(/sockets|perkHashes|subclassHash/);
+    await press("Optimize armor");
+    await wait(20);
+    expect(JSON.stringify(asked)).not.toContain("perkHashes");
+    await press("Close");
+    await press("Plan abilities · Gunslinger");
+    expect(button(/^Grenade/).textContent).toContain("Healing Grenade");
+  });
+  it("closes with the browser's Back button", async () => {
+    await start(setup());
+    await act(async () => window.history.back());
+    await until(() => !document.querySelector(".ability-screen"));
+    expect(document.querySelector(".intel")).not.toBeNull();
+  });
+  it("still answers what is missing from the stats", async () => {
+    await start(
+      setup().filter(
+        (i) =>
+          !(
+            i.isEquipped &&
+            i.slotName === "Legs" &&
+            i.characterId === hunter.id
+          ),
+      ),
+      false,
+    );
+    await press("What’s missing");
+    expect(screen()).toContain("no reading from your equipped legs");
+  });
+});
