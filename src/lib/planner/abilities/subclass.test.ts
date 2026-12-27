@@ -237,6 +237,21 @@ describe("stat provenance and target planning", () => {
     expect(plan.sockets[8]).toBeUndefined();
     expect(suggestFragments(applied, goals)).toBeNull();
   });
+  it("spends no fragment points on negative totals with no minimum", () => {
+    const plan = withSockets(stasis, { 5: 668903196 });
+    const totals = [0, -5, 0, 0, -10, 0];
+    expect(
+      suggestFragments(plan, { totals, targets: zeros, priority: 1 }),
+    ).toBeNull();
+    const suggestion = suggestFragments(plan, {
+      totals,
+      targets: [0, 5, 0, 0, 0, 0],
+      priority: 4,
+    });
+    expect(suggestion?.edits).toHaveLength(1);
+    expect(suggestion?.gaps).toEqual(zeros);
+  });
+
   it("breaks equal improvements by priority then synergy and ignores conditional gains", () => {
     const plan = withSockets(prism, { 7: 2835214901, 9: 124726498 });
     const goals = { totals: zeros, targets: [10, 0, 0, 10, 0, 0], priority: 3 };

@@ -1,10 +1,10 @@
 # Subclass, artifact and build advice
 
-## Proposal for UI review
+## Library and UI handoff
 
-Claude owns the interface. The proposed engine lives in `src/lib/planner/abilities/`. This branch adds no imports to the app and changes no existing contracts. Start with a separate in-memory plan per character. Coordinate the persistence format, optimizer connection and Bungie response changes before wiring them. Existing `Draft`, `LibraryEntry.subclass`, library versions, URL formats, inventory objects and worker messages keep their current meanings.
+The planning engine lives in `src/lib/planner/abilities/`. The current app does not import it. Claude owns the interface. Start with a separate in-memory plan per character. Coordinate the persistence format, optimizer connection and Bungie response changes before wiring them. Existing `Draft`, `LibraryEntry.subclass`, library versions, URL formats, inventory objects and worker messages keep their current meanings.
 
-The public entry point is `@/lib/planner/abilities`. Importing it on demand keeps the English catalog off the initial page. The types in [types.ts](../src/lib/planner/abilities/types.ts) and the exports in [index.ts](../src/lib/planner/abilities/index.ts) define the proposal.
+The public entry point is `@/lib/planner/abilities`. Importing it on demand keeps the English catalog off the initial page. The types in [types.ts](../src/lib/planner/abilities/types.ts) and the exports in [index.ts](../src/lib/planner/abilities/index.ts) define the library contract.
 
 ```ts
 type AbilityPlan = {
@@ -26,7 +26,7 @@ type AbilityPlan = {
 | `evaluatePlan(plan, context)` | Read `issues`, `selected`, `fragments`, `stats`, `artifact` and `recommendations`. Recompute after each edit, gear change or roll change. If identity validation fails, resolved views are null. |
 | `suggestFragments(plan, {totals, targets, priority}, context)` | Preview the returned `edits`, `delta` and remaining `gaps` as one change. Null means there is no safe improvement from supported additions. |
 
-Pass the guardian's `characterClass`, only the draft's selected `gear: Item[]`, and `mods: draft.mods`. Optional `equipped: {item, manifestVersion}` must refer to the original same-character subclass item from the same inventory refresh. Supply `artifactPoints` as the **total** simulated budget, or pass validated `artifactProgress` from the adapter below. Progress takes precedence. A missing budget stays unknown.
+Pass the guardian's `characterClass`, only the draft's selected `gear: Item[]`, and `mods: draft.mods`. Optional `equipped: {item, manifestVersion}` must refer to the original same-character subclass item from the same inventory refresh. The engine recognizes choices already installed in a visible, enabled socket even after the alternative disappears from the pool. Supply `artifactPoints` as the **total** simulated budget, or pass validated `artifactProgress` from the adapter below. Progress takes precedence. A missing budget stays unknown.
 
 ## Interaction guidance
 
@@ -41,7 +41,7 @@ Pass the guardian's `characterClass`, only the draft's selected `gear: Item[]`, 
 
 Use the existing planner vector order of Weapons, Health, Class, Grenade, Super and Melee. Display order is independent. `stats.sources` preserves socket index, plug hash, stat hash, signed value and the conditional flag. `stats.unconditional` is the planned fragment subtotal. Character adjustment already includes residual effects. Only `stats.adjustmentDelta` could be added **once** to the original adjustment in a future integration. It is a preview of the planned subtotal minus the equipped subtotal. A missing or incompatible baseline, invalid selections or a changed set of conditional stat sources withhold it. The live optimizer is untouched.
 
-Target search expects current raw totals including already selected fragments. It enumerates affordable additions, preserves every occupied slot, and ignores conditional or negative investments. It minimizes total points missing, then the priority deficit, then new picks, then favors existing synergies. This optimizes additions with the current aspects and gear fixed. Skip the feature when reliable current totals are unavailable.
+Target search expects current raw totals including already selected fragments. It enumerates affordable additions, preserves every occupied slot, and ignores conditional or negative investments. It minimizes total points missing, then the priority deficit, then new picks, then favors existing synergies. This optimizes additions with the current aspects and gear fixed. A target of zero leaves that stat unconstrained even when the total is negative. Skip suggestions when reliable current totals are unavailable.
 
 The authored rules distinguish producers from consumers. For example, Weighted Throwing Knife needs a scorched target. A selected Incandescent can supply Scorch. A weapon merely offering Incandescent supplies no evidence. Rules cover selected interactions across all six subclass families, three reviewed armor intrinsics, weapon traits, helmet Ammo Finders and all 35 indexed artifact perks. Missing advice does not imply incompatibility. Champion counters remain potential matches. Intrinsic priority, encounter rules, activation uptime and exact damage or energy savings require separate evidence. No combat proc or discount changes the armor solver.
 

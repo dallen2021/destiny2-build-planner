@@ -131,6 +131,35 @@ describe("evidence-based build links", () => {
       ),
     ).toBe(false);
   });
+  it("retains a saved Trust interaction after Incandescent is installed in game", () => {
+    const plan = build(solar, { 3: 4016776975, 4: 1841016428, 5: 3066103998 });
+    const trust = catalogDetail(810474118)!.item;
+    const hash = 4293542123;
+    const { index } = trust.sockets.find((s) =>
+      s.reusablePlugHashes.includes(hash),
+    )!;
+    const equipped = {
+      ...trust,
+      id: "owned",
+      itemInstanceId: "owned",
+      location: "equipped" as const,
+      isEquipped: true,
+      sockets: trust.sockets.map((s) =>
+        s.index === index
+          ? { ...s, plugHash: hash, reusablePlugs: [], reusablePlugHashes: [] }
+          : s,
+      ),
+    };
+    const mods = { owned: [{ index, hash }] };
+    const trigger = () =>
+      links(plan, { gear: [equipped], mods }).find(
+        (r) => r.id === "scorch-knife",
+      );
+    expect(trigger()?.evidence).toEqual([810474118, hash, 4016776975]);
+    equipped.sockets.find((s) => s.index === index)!.isEnabled = false;
+    expect(trigger()).toBeUndefined();
+  });
+
   it("requires an actual Scorch source and does not displace a chosen fragment", () => {
     const plan = build(solar, {
       3: 4016776975,

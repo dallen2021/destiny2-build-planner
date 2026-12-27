@@ -65,7 +65,10 @@ export function suggestFragments(
       const delta = armorHashes.map(
         (h) => plug.investments.find((i) => i.statHash === h)?.value ?? 0,
       );
-      if (!delta.some((n, i) => n > 0 && totals[i] < targets[i])) return [];
+      if (
+        !delta.some((n, i) => n > 0 && targets[i] > 0 && totals[i] < targets[i])
+      )
+        return [];
       return [{ hash, delta, cost: plug.cost! }];
     })
     .sort((a, b) => a.hash - b.hash);
@@ -79,7 +82,7 @@ export function suggestFragments(
     synergies: number,
   ) {
     const gaps = targets.map((target, i) =>
-      Math.max(0, target - totals[i] - delta[i]),
+      target > 0 ? Math.max(0, target - totals[i] - delta[i]) : 0,
     );
     const score = [
       gaps.reduce((sum, g) => sum + g, 0),

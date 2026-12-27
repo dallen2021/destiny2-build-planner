@@ -1,4 +1,5 @@
 import { choice, validRoll } from "../gear";
+import { pendingMods } from "../library-records";
 import { WEAPONS } from "../model";
 import type { AbilityContext, Plug } from "./types";
 
@@ -40,8 +41,8 @@ export function triggers(
           w.classType === context.characterClass),
     )
     .flatMap((w) => {
-      const mods = context.mods?.[w.id] ?? [];
-      if (!validRoll(w, mods)) return [];
+      const mods = pendingMods(w, context.mods?.[w.id] ?? []);
+      if (!mods || !validRoll(w, mods)) return [];
       return w.sockets.flatMap((s) => {
         if (!s.isEnabled || !s.isVisible) return [];
         const p = choice(s, mods);
