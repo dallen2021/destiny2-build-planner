@@ -122,9 +122,7 @@ export function evaluateVaultItem({
     };
   }
 
-  if (item.setData) {
-    reasons.push("Has set-bonus metadata.");
-  }
+
 
   if (item.kind === "armor") {
     if (item.statTotal >= ARMOR_STAT_TOTAL_RULES.highArmorStatTotal) {
@@ -186,4 +184,21 @@ export function evaluateVaultItems(
       tags: tagMap[item.id] ?? [],
     }),
   );
+}
+
+export function reviewVault(items:NormalizedDestinyItem[],tags:ItemTagMap,protectedBy:Map<string,string[]>,incomplete:boolean){
+ const signals=evaluateVaultItems(items,tags);
+ return new Map(items.map((item,i)=>{
+   const reasons=[...(protectedBy.get(item.id)??[])];
+   if(item.isEquipped||item.location==="equipped")reasons.push("Equipped");
+   if(item.state.locked)reasons.push("Locked");
+   if(item.tier==="Exotic"||item.rarity==="Exotic")reasons.push("Exotic");
+   for(const tag of tags[item.id]??[])if(PROTECTIVE_TAGS.includes(tag))reasons.push("Tag · "+tag);
+   if(item.state.crafted)reasons.push("Crafted");
+   if(item.state.masterworked)reasons.push("Masterwork");
+   const unknown=incomplete||item.missingState||!item.itemInstanceId||!item.name||item.location==="postmaster";
+   const signal=signals[i];
+   const group=reasons.length?"Protected":unknown?"Verify":signal.action==="save"?"Keep":"Review";
+   return [item.id,{group,reasons:reasons.length?Array.from(new Set(reasons)):unknown?["Incomplete data · verify in game"]:signal.reasons}] as const;
+ }));
 }

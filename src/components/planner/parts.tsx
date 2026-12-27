@@ -1,47 +1,155 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import Image from "next/image";
+/* eslint-disable @next/next/no-img-element -- Bungie PNG layers are already sized and served from their CDN. */
+import { shownStat, unproven, whyUnproven, type StatRows } from "./stat-check";
 import {
-  Box,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
+import {
+  ArrowLeftRight,
   Check,
   ChevronDown,
-  Crosshair,
-  Flame,
-  Grip,
-  HeartPulse,
-  Orbit,
+  ChevronsUp,
+  Hammer,
+  LockKeyhole,
   Pin,
-  Shield,
-  Sparkle,
-  Swords,
   X,
-  Zap,
 } from "lucide-react";
 import { STATS, type Item } from "@/lib/planner/model";
+import {
+  asset,
+  armorHashes,
+  game,
+  itemStates,
+  order,
+} from "@/lib/planner/gear";
 
-export function Icon({ item }: { item: Item }) {
-  const [failed, setFailed] = useState(false);
+export function GameImage({
+  path,
+  alt = "",
+  className = "",
+  fallback = null,
+}: {
+  path?: string | null;
+  alt?: string;
+  className?: string;
+  fallback?: ReactNode;
+}) {
+  const [failed, setFailed] = useState("");
+  const src = asset(path);
+  return src && failed !== src ? (
+    <img
+      alt={alt}
+      draggable={false}
+      className={className}
+      src={src}
+      onError={() => setFailed(src)}
+    />
+  ) : (
+    <>{fallback}</>
+  );
+}
+// Every state has a glyph or text as well as a color. Small tiles keep only the
+// rim, so the caller must name the item and its state nearby.
+// The place label often says "Vault" already, so don't repeat the location.
+export function statesBeyond(item: Item, place: string) {
+  const said = place.split(" · ")[0].toLowerCase();
+  return itemStates(item)
+    .split(" · ")
+    .filter((state) => state.toLowerCase() !== said)
+    .join(" · ");
+}
+export function Icon({ item, small }: { item: Item; small?: boolean }) {
+  const layers = item.iconLayers;
+  const { masterworked, locked, crafted, enhanced } = item.state;
   return (
     <span
-      className={
-        "item-icon " + (item.rarity === "Exotic" ? "exotic" : "legendary")
-      }
+      className={"tile-icon" + (small ? " small" : "")}
+      data-rarity={item.rarity?.toLowerCase()}
+      data-masterwork={masterworked || undefined}
+      title={itemStates(item)}
     >
-      {item.icon && !failed ? (
-        <Image
-          unoptimized
-          width={64}
-          height={64}
-          alt=""
-          src={"https://www.bungie.net" + item.icon}
-          onError={() => setFailed(true)}
-        />
-      ) : item.kind === "armor" ? (
-        <Shield />
-      ) : (
-        <Crosshair />
+      <GameImage
+        path={item.icon}
+        className="tile-face"
+        fallback={<small aria-hidden="true">{item.name}</small>}
+      />
+      <GameImage path={layers?.overlay} className="tile-layer" />
+      <GameImage
+        path={
+          layers?.ornamentWatermark ??
+          layers?.watermark ??
+          layers?.featuredWatermark
+        }
+        className="tile-layer"
+      />
+      {!small && (
+        <>
+          {locked && (
+            <span className="tile-lock" role="img" aria-label="Locked">
+              <LockKeyhole size={11} />
+            </span>
+          )}
+          {(item.isEquipped || crafted || enhanced) && (
+            <span className="tile-marks">
+              {item.isEquipped && (
+                <span className="on" role="img" aria-label="Equipped">
+                  <Check size={11} strokeWidth={3.5} />
+                </span>
+              )}
+              {crafted && (
+                <span role="img" aria-label="Crafted">
+                  <Hammer size={11} />
+                </span>
+              )}
+              {enhanced && (
+                <span role="img" aria-label="Enhanced">
+                  <ChevronsUp size={11} />
+                </span>
+              )}
+            </span>
+          )}
+          {masterworked && (
+            <span className="tile-mw" role="img" aria-label="Masterwork">
+              MW
+            </span>
+          )}
+        </>
       )}
     </span>
   );
+}
+export function StatIcon({
+  index,
+  hash,
+  icon,
+}: {
+  index?: number;
+  hash?: number;
+  icon?: string | null;
+}) {
+  const stat = game.stats[hash ?? armorHashes[index ?? -1]];
+  return (
+    <span className="stat-glyph" title={stat?.description}>
+      <GameImage path={asset(icon) ? icon : stat?.icon} />
+    </span>
+  );
+}
+export function useDialog() {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    const origin = document.activeElement;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (origin instanceof HTMLElement && origin.isConnected)
+        origin.focus({ preventScroll: true });
+    };
+  }, []);
+  return ref;
 }
 export function Modal({
   title,
@@ -54,18 +162,16 @@ export function Modal({
   close: () => void;
   wide?: boolean;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = ref.current!;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
+  const ref = useDialog();
   return (
     <dialog
       ref={ref}
       className={"planner-modal" + (wide ? " wide" : "")}
       aria-labelledby="planner-dialog"
-      onCancel={close}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
       onClick={(e) => {
         if (e.target === ref.current) close();
       }}
@@ -77,13 +183,12 @@ export function Modal({
             <X size={20} />
           </button>
         </div>
-        {children}
+        <div className="modal-body">{children}</div>
       </section>
     </dialog>
   );
 }
 
-const statIcons = [Crosshair, HeartPulse, Shield, Orbit, Sparkle, Swords];
 const statHelp = [
   "Handling, reload and enemy damage. Above 100, ammo and boss or Guardian damage.",
   "Orb healing and flinch resistance. Above 100, shield recovery and capacity against combatants.",
@@ -92,111 +197,146 @@ const statHelp = [
   "Super energy gains. Above 100, Super damage.",
   "Melee cooldown and energy. Above 100, melee damage.",
 ];
-export function StatIcon({ index }: { index: number }) {
-  const Glyph = statIcons[index];
-  return <Glyph size={17} strokeWidth={1.8} />;
-}
 export function StatBar({
   stats,
   base,
   targets,
+  rows,
   edit,
 }: {
   stats: number[];
-  base: number[];
+  // Null where the change can't be known.
+  base: (number | null)[];
   targets: number[];
+  rows: StatRows;
   edit: () => void;
 }) {
   return (
     <div className="stat-lines">
-      {STATS.map((name, i) => {
+      {order.map((i) => {
+        const name = STATS[i];
         const n = stats[i];
-        const diff = n - base[i];
+        const from = base[i];
+        const diff = from === null ? 0 : n - from;
+        const target = targets[i];
+        const unknown = unproven(rows, i);
+        const short = !unknown && target > n;
+        const why = unknown && "Armor only: " + whyUnproven(rows[i]) + ".";
         return (
           <button
             key={name}
             onClick={edit}
             aria-label={
               name +
-              " " +
+              (unknown ? " about " : " ") +
               n +
-              " of 200, target " +
-              targets[i] +
+              " of 200, " +
+              (why ? "not verified. " + why + " Target " : "target ") +
+              target +
+              (diff ? ", " + (diff > 0 ? "+" : "") + diff : "") +
               ". Edit targets"
             }
-            title={statHelp[i] + " Target " + targets[i]}
+            title={
+              (why ? why + " " : "") +
+              statHelp[i] +
+              (target ? " Target " + target + "." : " No target.")
+            }
             className="stat-row"
+            data-short={short || undefined}
+            data-estimate={unknown || undefined}
           >
             <StatIcon index={i} />
-            <span>{name}</span>
-            <span className="meter">
+            <span className="stat-name">{name}</span>
+            <span
+              className="meter"
+              data-over={(!unknown && n > 100) || undefined}
+            >
               <span
                 style={{ width: Math.max(0, Math.min(100, n / 2)) + "%" }}
               />
-              <i />
-              {targets[i] > 0 && <b style={{ left: targets[i] / 2 + "%" }} />}
+              {target > 0 && <b style={{ left: target / 2 + "%" }} />}
             </span>
-            <strong>{n}</strong>
-            {diff !== 0 && (
-              <small className={diff > 0 ? "positive" : "negative"}>
-                {diff > 0 ? "+" : ""}
-                {diff}
-              </small>
-            )}
+            <strong>{shownStat(n, rows, i)}</strong>
+            <small className={diff > 0 ? "positive" : "negative"}>
+              {diff ? (diff > 0 ? "+" : "−") + Math.abs(diff) : ""}
+            </small>
           </button>
         );
       })}
     </div>
   );
 }
+
 export function GearSlot({
   item,
   slot,
   active,
   onPick,
+  onInspect,
   pinned,
+  issue,
+  status,
 }: {
   item?: Item;
   slot: string;
   active: boolean;
   onPick: () => void;
+  onInspect: () => void;
   pinned: boolean;
+  // Selected, but this copy could not be verified.
+  issue?: { name: string; note: string };
+  status?: "Draft" | "Preview";
 }) {
+  const label = slot.replace(" Weapons", "");
   return (
-    <button
-      onClick={onPick}
-      aria-pressed={active}
-      className={"gear-slot" + (active ? " active" : "")}
-      aria-label={
-        slot +
-        " · " +
-        (item?.name ?? "Select gear") +
-        (pinned ? " · Pinned" : "")
-      }
-      title={slot + " · " + (item?.name ?? "Select gear")}
-    >
-      {item ? (
-        <Icon key={item.id} item={item} />
-      ) : (
-        <span className="empty-gear">
-          <Box />
+    <div className="slot" data-active={active || undefined}>
+      <button
+        className="slot-open"
+        onClick={item ? onInspect : onPick}
+        aria-label={
+          slot +
+          " · " +
+          (item?.name ?? issue?.name ?? "Choose gear") +
+          (issue ? " · " + issue.note : "") +
+          (item ? " · " + itemStates(item) : "") +
+          (pinned ? " · Pinned" : "") +
+          (status === "Draft"
+            ? " · Changed in draft"
+            : status
+              ? " · Previewing"
+              : "")
+        }
+        title={item ? "Inspect " + item.name : "Select " + slot}
+      >
+        {item ? (
+          <Icon item={item} />
+        ) : (
+          <span className="tile-empty">{issue ? "?" : "+"}</span>
+        )}
+        <span className="slot-text">
+          <small>
+            <GameImage path={item?.damageType.icon} />
+            {label}
+            {pinned && <Pin size={12} aria-hidden="true" />}
+          </small>
+          <strong data-exotic={item?.rarity === "Exotic" || undefined}>
+            {item?.name ?? issue?.name ?? "Choose gear"}
+          </strong>
+          {(status || issue) && <em>{issue?.note ?? status}</em>}
         </span>
-      )}
-      {pinned && (
-        <span className="pin-mark">
-          <Pin size={11} fill="currentColor" />
-        </span>
-      )}
-      <span className="gear-label">
-        <small>{slot.replace(" Weapons", "")}</small>
-        <strong className={item?.rarity === "Exotic" ? "gold" : ""}>
-          {item?.name ?? "Choose gear"}
-        </strong>
-      </span>
-    </button>
+      </button>
+      <button
+        className="slot-browse"
+        onClick={onPick}
+        aria-pressed={active}
+        aria-label={"Browse " + slot}
+        title={"Change " + label}
+      >
+        <ArrowLeftRight size={15} />
+      </button>
+    </div>
   );
 }
-
 export function ClassIcon({ cls }: { cls: number | null }) {
   return (
     <svg
@@ -216,6 +356,7 @@ export function ClassIcon({ cls }: { cls: number | null }) {
     </svg>
   );
 }
+
 export function Subclass({
   item,
   onPick,
@@ -223,22 +364,18 @@ export function Subclass({
   item?: Item;
   onPick: () => void;
 }) {
-  const n = item?.name ?? "Subclass";
-  const solar = /gunslinger|sunbreaker|dawnblade/i.test(n);
-  const arc = /striker|stormcaller|arcstrider/i.test(n);
-  const Glyph = solar ? Flame : arc ? Zap : Grip;
   return (
     <button
-      className={"subclass " + (solar ? "solar" : arc ? "arc" : "void")}
+      className="subclass-slot"
       onClick={onPick}
-      aria-label={"Subclass · " + n}
+      aria-label={"Subclass · " + (item?.name ?? "Unavailable")}
     >
-      <span className="element">
-        <Glyph fill="currentColor" size={27} />
+      <span className="subclass-face">
+        <GameImage path={item?.icon} />
       </span>
-      <span className="gear-label">
+      <span className="slot-text">
         <small>Subclass</small>
-        <strong>{n}</strong>
+        <strong>{item?.name ?? "Unavailable"}</strong>
       </span>
     </button>
   );
@@ -249,17 +386,20 @@ export function Select({
   onChange,
   children,
   icon,
+  ref,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   children: ReactNode;
   icon?: ReactNode;
+  ref?: Ref<HTMLSelectElement>;
 }) {
   return (
     <label className="planner-select">
       {icon}
       <select
+        ref={ref}
         aria-label={label}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -269,7 +409,4 @@ export function Select({
       <ChevronDown size={15} />
     </label>
   );
-}
-export function Tick({ show }: { show: boolean }) {
-  return show ? <Check size={14} /> : null;
 }

@@ -1,75 +1,56 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-
+import { useEffect, useRef, useState } from "react";
 import {
   createTagStorageKey,
-  parseStoredTagMap,
   toggleItemTagInMap,
   type ItemTag,
   type ItemTagMap,
+  readTagMap,
 } from "@/lib/destiny/tags";
+import { readLocal } from "@/lib/planner/storage";
 
 export function useItemTags(
-  scope:
-    | {
-        membershipId: string;
-        membershipType: number;
-      }
-    | null
-    | undefined,
+  scope: { membershipId: string; membershipType: number } | null | undefined,
 ) {
-  const storageKey = useMemo(
-    () => (scope ? createTagStorageKey(scope) : null),
-    [scope],
-  );
-  const [tagMap, setTagMap] = useState<ItemTagMap>({});
-  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const key = scope ? createTagStorageKey(scope) : null;
+  const [tagMap, setTags] = useState<ItemTagMap>({});
+  const ref = useRef<ReturnType<typeof readLocal> | null>(null);
+  const [loaded, setLoaded] = useState<string | null>(null);
   const [storageError, setError] = useState(false);
-
   useEffect(() => {
-    const timeoutId = window.setTimeout(() => {
-      if (!storageKey) {
-        setTagMap({});
-        setLoadedKey(null);
-        return;
-      }
-
+    const timer = setTimeout(() => {
       try {
-        setTagMap(parseStoredTagMap(window.localStorage.getItem(storageKey)));
-        setLoadedKey(storageKey);
+        ref.current = key ? readLocal(localStorage, key) : null;
+        setTags(readTagMap(ref.current?.initial ?? null));
+        setLoaded(key);
         setError(false);
       } catch {
-        setTagMap({});
+        setTags({});
         setError(true);
+        setLoaded(null);
       }
     }, 0);
-
-    return () => window.clearTimeout(timeoutId);
-  }, [storageKey]);
-
-  useEffect(() => {
-    if (!storageKey) {
-      return;
+    function changed(e: StorageEvent) {
+      if (!e.key || e.key === key || e.key === key?.replace(":v1:", ":v2:"))
+        setError(true);
     }
-    if (loadedKey !== storageKey) {
-      return;
-    }
-
+    window.addEventListener("storage", changed);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("storage", changed);
+    };
+  }, [key]);
+  const ready = !!key && loaded === key && !storageError;
+  function toggleTag(itemId: string, tag: ItemTag) {
+    if (!ready || !ref.current) return;
     try {
-      window.localStorage.setItem(storageKey, JSON.stringify(tagMap));
+      const next = toggleItemTagInMap(tagMap, itemId, tag);
+      ref.current.save(next);
+      setTags(next);
     } catch {
-      queueMicrotask(() => setError(true));
+      setError(true);
     }
-  }, [loadedKey, storageKey, tagMap]);
-
-  const toggleTag = useCallback((itemId: string, tag: ItemTag) => {
-    setTagMap((currentMap) => toggleItemTagInMap(currentMap, itemId, tag));
-  }, []);
-
-  return {
-    tagMap,
-    storageError,
-    toggleTag,
-  };
+  }
+  return { tagMap, storageError, toggleTag, ready };
 }

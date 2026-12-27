@@ -5,6 +5,7 @@ import { readWorld } from "@/lib/bungie/world";
 import {
   collectInventoryDefinitionHashes,
   normalizeDestinyInventory,
+  protectedLoadoutItems,
   type DestinyProfileResponse,
 } from "@/lib/destiny/inventory";
 import { readSessionCookie, setSessionCookie } from "@/lib/session/cookies";
@@ -79,6 +80,7 @@ export async function GET(request: NextRequest) {
       headers.set("Content-Type", "application/json");
       const payload = JSON.stringify({
         ...data,
+        loadoutItems: protectedLoadoutItems(profile),
         armor: undefined,
         weapons: undefined,
         postmasterItems: undefined,

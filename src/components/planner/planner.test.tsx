@@ -1,0 +1,1619 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Item } from "@/lib/planner/model";
+import { baseDraft, options, SLOTS, STATS } from "@/lib/planner/model";
+import { snapshot } from "@/lib/planner/library";
+import { SAMPLE } from "@/lib/planner/sample";
+import { search, type Request } from "@/lib/planner/search";
+import { activeSubclass } from "./build-check";
+import { Planner } from "./planner";
+
+vi.mock("./stage3d", () => ({ Stage3D: () => null }));
+vi.mock("next/image", () => ({ default: () => null }));
+
+const key = "d2bp:builds:v2:3:1000";
+const hunter = SAMPLE.characters[0];
+const base = baseDraft(SAMPLE.items, hunter, true);
+const draft = { ...base, name: "Mine", targets: [0, 0, 0, 0, 0, 0] };
+const kinetic = draft.selected["Kinetic Weapons"];
+const nighthawk = SAMPLE.items.find((i) => i.name === "Celestial Nighthawk")!;
+const entry = (id: string, change: Partial<typeof draft> = {}) =>
+  snapshot(
+    id,
+    { ...draft, ...change },
+    SAMPLE.items.filter((i) => Object.values(draft.selected).includes(i.id)),
+    hunter.id,
+    SAMPLE.manifestVersion,
+    activeSubclass(SAMPLE.items, hunter.id),
+  );
+
+let root: Root;
+let items: Item[];
+let partial: boolean;
+let guardians: typeof SAMPLE.characters;
+const buttons = () => Array.from(document.querySelectorAll("button"));
+const find = (name: string | RegExp) =>
+  buttons().find((b) => {
+    const label = b.getAttribute("aria-label") ?? b.textContent!.trim();
+    return typeof name === "string" ? label === name : name.test(label);
+  });
+function button(name: string | RegExp) {
+  const found = find(name);
+  if (!found) throw Error("No button " + name);
+  return found;
+}
+// A real press also moves focus.
+const press = (name: string | RegExp) =>
+  act(async () => {
+    const target = button(name);
+    target.focus();
+    target.click();
+  });
+const text = (selector: string) =>
+  document.querySelector(selector)?.textContent?.replace(/\s+/g, " ");
+const saveButton = () => document.querySelector<HTMLButtonElement>(".save")!;
+const library = () => JSON.parse(localStorage.getItem(key)!);
+const wait = (ms = 5) =>
+  act(async () => new Promise((done) => setTimeout(done, ms)));
+async function refresh(next: Item[], incomplete = false) {
+  items = next;
+  partial = incomplete;
+  await press("Refresh inventory");
+  await wait();
+}
+async function open(...entries: ReturnType<typeof entry>[]) {
+  localStorage.setItem(key, JSON.stringify(entries));
+  await act(async () =>
+    root.render(
+      <Planner signedIn membership="1000" accounts={[]} view="library" />,
+    ),
+  );
+  // The inventory and then the saved builds load after the first render.
+  const name = "Open " + entries[0].draft.name;
+  for (let i = 0; i < 50 && !find(name); i++) await wait();
+  await press(name);
+}
+
+beforeEach(() => {
+  items = SAMPLE.items;
+  partial = false;
+  guardians = SAMPLE.characters;
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  vi.stubGlobal("scrollTo", () => {});
+  vi.stubGlobal("fetch", async () =>
+    Response.json({
+      ...SAMPLE,
+      items,
+      characters: guardians,
+      membershipId: "1000",
+      membershipType: 3,
+      loadoutItems: [],
+      partial,
+      manifestMissingDefinitionCount: 0,
+      fetchedAt: new Date(0).toISOString(),
+    }),
+  );
+  // The solver runs in a worker. Run the same search in place.
+  vi.stubGlobal(
+    "Worker",
+    class {
+      onmessage?: (e: { data: unknown }) => void;
+      postMessage(request: Request) {
+        const data = search(request);
+        setTimeout(() => this.onmessage?.({ data }), 0);
+      }
+      terminate() {}
+    },
+  );
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+});
+afterEach(() => {
+  act(() => root.unmount());
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  localStorage.clear();
+  window.history.replaceState(null, "", "/");
+});
+
+it("does not save a build while one of its weapons is missing", async () => {
+  await open(entry("a"));
+  expect(text(".draft-state")).toBe("Saved");
+  await refresh(items.filter((i) => i.id !== kinetic));
+  expect(text(".draft-state")).toBe("Gear missing");
+  expect(saveButton().disabled).toBe(true);
+  expect(text(".notice")).toContain("Ace of Spades");
+  await press(/^Compare build/);
+  expect(text("dialog")).not.toContain("matches your equipped gear");
+  await press("Close");
+  await refresh(SAMPLE.items);
+  expect(text(".draft-state")).toBe("Saved");
+  await press(/^Save build/);
+  await press("Update build");
+  expect(library()).toHaveLength(1);
+  expect(library()[0].names[kinetic]).toBe("Ace of Spades");
+});
+
+it("blocks an update when a refresh lands behind the save dialog", async () => {
+  await open(entry("a"));
+  await act(async () => saveButton().click());
+  await refresh(items.filter((i) => i.id !== kinetic));
+  expect(button("Update build").disabled).toBe(true);
+  await act(async () =>
+    document
+      .querySelector("dialog form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+  expect(library()[0].names[kinetic]).toBe("Ace of Spades");
+});
+
+it("keeps a planned mod through inserting it in game and taking it out", async () => {
+  const mod = options(nighthawk, true).find((o) => o.mods.length)!.mods[0];
+  const inserted = SAMPLE.items.map((i) =>
+    i.id === nighthawk.id
+      ? {
+          ...i,
+          sockets: i.sockets.map((s) =>
+            s.index === mod.index ? { ...s, plugHash: mod.hash } : s,
+          ),
+        }
+      : i,
+  );
+  items = inserted;
+  await open(entry("a", { mods: { [nighthawk.id]: [mod] } }));
+  expect(text(".draft-state")).toBe("Saved");
+  expect(text(".notice")).toBeUndefined();
+  expect(button(/^Compare build/).ariaLabel).not.toContain("changed");
+  await press(/^Save build/);
+  await press("Update build");
+  expect(library()[0].draft.mods).toEqual({ [nighthawk.id]: [mod] });
+  await refresh(SAMPLE.items);
+  expect(text(".draft-state")).toBe("Saved");
+  expect(button(/^Compare build/).ariaLabel).toContain("1 changed");
+});
+
+it("does not call a mod removed that was inserted while targets were open", async () => {
+  const mod = options(nighthawk, true).find((o) => o.mods.length)!.mods[0];
+  await open(
+    entry("a", { pins: [nighthawk.id], mods: { [nighthawk.id]: [mod] } }),
+  );
+  await press("Edit targets");
+  await refresh(
+    items.map((i) =>
+      i.id === nighthawk.id
+        ? {
+            ...i,
+            sockets: i.sockets.map((s) =>
+              s.index === mod.index ? { ...s, plugHash: mod.hash } : s,
+            ),
+          }
+        : i,
+    ),
+  );
+  // The one in the dialog. The page has its own.
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("dialog .primary")!.click(),
+  );
+  await wait();
+  expect(text("dialog")).toContain(nighthawk.name);
+  expect(text("dialog")).not.toContain("your draft mod");
+});
+
+describe("weapon perks that are planned and already in game", () => {
+  const weapon = SAMPLE.items.find(
+    (i) => i.id === draft.selected["Energy Weapons"],
+  )!;
+  const perk = (index: number) => {
+    const socket = weapon.sockets.find((s) => s.index === index)!;
+    const plug = socket.reusablePlugs.find(
+      (p) => p.canInsert && p.isEnabled && p.plugHash !== socket.plugHash,
+    )!;
+    return { index, hash: plug.plugHash };
+  };
+  const [done, todo] = [perk(2), perk(3)];
+  const plan = { [weapon.id]: [done, todo] };
+  const inserted = SAMPLE.items.map((i) =>
+    i.id === weapon.id
+      ? {
+          ...i,
+          sockets: i.sockets.map((s) =>
+            s.index === done.index
+              ? {
+                  ...s,
+                  plugHash: done.hash,
+                  name: s.reusablePlugs.find((p) => p.plugHash === done.hash)!
+                    .name,
+                }
+              : s,
+          ),
+        }
+      : i,
+  );
+  async function saved() {
+    await press(/^Save build/);
+    await press("Update build");
+    return library()[0].draft.mods;
+  }
+  const inDialog = (selector: string) =>
+    act(async () =>
+      document.querySelector<HTMLElement>("dialog " + selector)!.click(),
+    );
+
+  it("stay after an optimizer result is used", async () => {
+    items = inserted;
+    await open(entry("a", { mods: plan }));
+    await press("Optimize armor");
+    await wait();
+    await press("Use in draft");
+    expect(await saved()).toMatchObject(plan);
+    // Taken out in game, both perks are changes to make again.
+    await refresh(SAMPLE.items);
+    await press(/^Compare build/);
+    expect(text("dialog")?.match(/Insert /g)).toHaveLength(2);
+  });
+
+  it("stay when armor mod changes are turned off", async () => {
+    items = inserted;
+    const mods = {
+      ...plan,
+      [nighthawk.id]: options(nighthawk, true).find((o) => o.mods.length)!.mods,
+    };
+    await open(entry("a", { mods, allowMods: true }));
+    await press("Edit targets");
+    await inDialog(".check-row input");
+    expect(text("dialog")).toContain("removes 1 armor mod from your draft");
+    await press("Set targets");
+    expect(await saved()).toEqual(plan);
+  });
+
+  it("stay when a refresh lands while targets are open", async () => {
+    items = inserted;
+    await open(entry("a", { mods: plan }));
+    await press("Edit targets");
+    await refresh(structuredClone(inserted));
+    await press("Set targets");
+    expect(await saved()).toEqual(plan);
+  });
+
+  // The sample leaves the installed plug out of its choices. Live data has both.
+  const socket = weapon.sockets.find((s) => s.index === done.index)!;
+  const magazine = {
+    ...socket.reusablePlugs[0],
+    name: socket.name,
+    plugHash: socket.plugHash,
+  };
+  const choices = (list: Item[]) =>
+    list.map((i) =>
+      i.id === weapon.id
+        ? {
+            ...i,
+            sockets: i.sockets.map((s) =>
+              s.index === done.index
+                ? { ...s, reusablePlugs: [...s.reusablePlugs, magazine] }
+                : s,
+            ),
+          }
+        : i,
+    );
+  const only = (mod: { index: number; hash: number }) => ({
+    [weapon.id]: [mod],
+  });
+  async function choosePerk(slot: RegExp, plug: string) {
+    if (button(slot).getAttribute("aria-expanded") !== "true")
+      await press(slot);
+    await press(new RegExp("^" + plug));
+    if (find(/^(Preview|Restore)/)) await press(/^(Preview|Restore)/);
+  }
+  const details = () => press(/^Energy Weapons · CALUS/);
+
+  it("stay when another perk of the same weapon changes", async () => {
+    items = inserted;
+    await open(entry("a", { mods: only(done) }));
+    await details();
+    await choosePerk(/^Trait 1/, "Threat Detector");
+    await press("Apply preview");
+    expect(await saved()).toEqual(plan);
+  });
+
+  it("stay when a refresh behind item details shows one was taken out", async () => {
+    items = inserted;
+    await open(entry("a", { mods: only(done) }));
+    await details();
+    await refresh(SAMPLE.items);
+    await choosePerk(/^Trait 1/, "Threat Detector");
+    await press("Apply preview");
+    expect(await saved()).toEqual(plan);
+  });
+
+  it("go when the user resets a perk that a refresh then shows inserted", async () => {
+    items = choices(SAMPLE.items);
+    await open(entry("a", { mods: only(done) }));
+    await details();
+    await press("Reset roll");
+    await refresh(choices(inserted));
+    await press("Apply preview");
+    expect(await saved()).toEqual(
+      only({ index: done.index, hash: magazine.plugHash }),
+    );
+  });
+
+  it("return when the user goes back to the saved, installed perk", async () => {
+    items = choices(inserted);
+    await open(entry("a", { mods: only(done) }));
+    await details();
+    await choosePerk(/^Magazine/, magazine.name);
+    await press("Apply preview");
+    expect(text(".draft-state")).toBe("Unsaved draft");
+    await details();
+    await press("Reset roll");
+    await press("Apply preview");
+    expect(text(".draft-state")).toBe("Saved");
+    expect(await saved()).toEqual(only(done));
+  });
+
+  it("stay when another choice is tried and the installed one restored", async () => {
+    await open(entry("a"));
+    await details();
+    await choosePerk(/^Magazine/, "Extended Mag");
+    await press("Apply preview");
+    await refresh(choices(inserted));
+    await details();
+    await choosePerk(/^Magazine/, magazine.name);
+    await choosePerk(/^Magazine/, "Extended Mag");
+    await choosePerk(/^Trait 1/, "Threat Detector");
+    await press("Apply preview");
+    expect(await saved()).toEqual(plan);
+  });
+
+  it("are not invented when a sync changes a perk that was tried and put back", async () => {
+    items = choices(SAMPLE.items);
+    await open(entry("a"));
+    await details();
+    await choosePerk(/^Magazine/, "Extended Mag");
+    await choosePerk(/^Magazine/, magazine.name);
+    await refresh(choices(inserted));
+    expect(find("Apply preview")).toBeUndefined();
+    await press("Done");
+    // Leaving goes through the browser's history, which answers later.
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(document.body.textContent).not.toContain("Preview discarded");
+  });
+
+  it("leave no preview to discard once a sync installs the previewed perk", async () => {
+    await open(entry("a"));
+    await details();
+    await choosePerk(/^Magazine/, "Extended Mag");
+    await refresh(inserted);
+    await press("Done");
+    // Leaving goes through the browser's history, which answers later.
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(document.body.textContent).not.toContain("Preview discarded");
+  });
+
+  it.each([
+    [
+      "is disabled",
+      (i: Item) => i.sockets.map((s) => ({ ...s, isEnabled: false })),
+    ],
+    ["is missing", () => []],
+  ])("can be reset when a sync says their socket %s", async (_, sockets) => {
+    await open(entry("a", { mods: only(done) }));
+    await refresh(
+      inserted.map((i) =>
+        i.id === weapon.id ? { ...i, sockets: sockets(i) } : i,
+      ),
+    );
+    expect(document.body.textContent).toContain(
+      "aren’t available on: CALUS Mini-Tool",
+    );
+    await details();
+    await press("Reset roll");
+    await press("Apply preview");
+    expect(text(".draft-state")).toBe("Unsaved draft");
+  });
+
+  it("are unsaved until the saved build has them too", async () => {
+    await open(entry("a"), {
+      ...entry("b"),
+      draft: { ...draft, name: "Other" },
+    });
+    await details();
+    await choosePerk(/^Magazine/, "Extended Mag");
+    await press("Apply preview");
+    await refresh(inserted);
+    expect(text(".draft-state")).toBe("Unsaved draft");
+    expect(button(/^Compare build/).ariaLabel).not.toContain("changed");
+    await press(/^Saved builds/);
+    await press("Open Other");
+    expect(text("dialog")).toContain("haven’t saved");
+  });
+
+  it("are not unsaved work when no saved build is open", async () => {
+    await open(entry("a"));
+    await press("Reset build");
+    await press("Reset draft");
+    await details();
+    await choosePerk(/^Magazine/, "Extended Mag");
+    await press("Apply preview");
+    expect(text(".draft-state")).toBe("Unsaved draft");
+    await refresh(inserted);
+    expect(text(".draft-state")).toBe("Equipped gear");
+  });
+});
+
+it("counts armor mods already in game when mod changes are turned off", async () => {
+  const mods = options(nighthawk, true).find((o) => o.mods.length === 1)!.mods;
+  items = items.map((i) =>
+    i.id === nighthawk.id
+      ? {
+          ...i,
+          sockets: i.sockets.map((s) =>
+            s.index === mods[0].index ? { ...s, plugHash: mods[0].hash } : s,
+          ),
+        }
+      : i,
+  );
+  await open(entry("a", { allowMods: true, mods: { [nighthawk.id]: mods } }));
+  await press("Edit targets");
+  await act(async () =>
+    document.querySelector<HTMLElement>("dialog .check-row input")!.click(),
+  );
+  expect(text("dialog")).toContain("removes 1 armor mod from your draft");
+});
+
+it("does not add an item that a refresh behind its details removed", async () => {
+  await open(entry("a"));
+  await press(/^Energy Weapons · CALUS/);
+  await refresh(items.filter((i) => i.id !== draft.selected["Energy Weapons"]));
+  expect(text("dialog")).toContain("Not in your latest inventory");
+  expect(find("Use in draft")).toBeUndefined();
+});
+
+it("brings back an installed planned mod when its piece returns", async () => {
+  const mods = options(nighthawk, true).find((o) => o.mods.length === 1)!.mods;
+  items = items.map((i) =>
+    i.id === nighthawk.id
+      ? {
+          ...i,
+          sockets: i.sockets.map((s) =>
+            s.index === mods[0].index ? { ...s, plugHash: mods[0].hash } : s,
+          ),
+        }
+      : i,
+  );
+  await open(entry("a", { mods: { [nighthawk.id]: mods } }));
+  const other = items.find(
+    (x) =>
+      x.slotName === "Helmet" &&
+      x.id !== nighthawk.id &&
+      x.classType === hunter.classType,
+  )!;
+  for (const i of [other, nighthawk]) {
+    const tile = Array.from(
+      document.querySelectorAll<HTMLElement>(".open-gear"),
+    ).find((b) => b.ariaLabel!.startsWith(i.name))!;
+    await act(async () => tile.click());
+    await press("Use in draft");
+  }
+  expect(text(".draft-state")).toBe("Saved");
+});
+
+it("does not count differences nobody can see as unsaved", async () => {
+  const legs = draft.selected.Legs;
+  await open(entry("a", { pins: [nighthawk.id, legs] }));
+  for (let i = 0; i < 2; i++) {
+    await press(/^Helmet · Celestial Nighthawk/);
+    await press(i ? "Pin" : "Unpin");
+  }
+  expect(text(".draft-state")).toBe("Saved");
+});
+
+it("opens an old sample build as saved", async () => {
+  // Its mods still have the numbers that opening translates.
+  await open(
+    entry("a", { mods: { [nighthawk.id]: [{ index: 0, hash: 1005 }] } }),
+  );
+  expect(text("h1")).toBe("Mine");
+  expect(text(".draft-state")).toBe("Saved");
+});
+
+it("follows a new subclass in an untouched draft", async () => {
+  // Sample names are fixed, so this one uses the account rule.
+  await open(entry("a"));
+  await press("Reset build");
+  await press("Reset draft");
+  expect(text("h1")).toBe("Gunslinger build");
+  await refresh(
+    items.map((i) =>
+      i.bucketHash === 3284755031 && i.characterId === hunter.id
+        ? { ...i, name: "Nightstalker" }
+        : i,
+    ),
+  );
+  expect(text("h1")).toBe("Nightstalker build");
+  expect(text(".draft-state")).toBe("Equipped gear");
+});
+
+it("never calls gear equipped while a slot is empty everywhere", async () => {
+  // Bungie left the kinetic weapon out of this sync and the build has none.
+  const selected = { ...draft.selected };
+  delete selected["Kinetic Weapons"];
+  items = items.filter((i) => i.id !== kinetic);
+  await open(entry("a", { selected }));
+  await press(/^Compare build/);
+  expect(text("dialog")).toContain("Nothing chosen for Kinetic");
+  expect(text("dialog")).toContain("Changes to make in gameUnknown");
+  expect(text("dialog")).not.toContain("matches your equipped gear");
+  await press("Close");
+  await press("Reset build");
+  await press("Reset draft");
+  expect(text(".draft-state")).toBe("Incomplete gear");
+  await press(/^Saved builds/);
+  await press("Preview Mine");
+  expect(text("dialog")).toContain("incomplete. Nothing saved for Kinetic");
+  expect(text("dialog")).not.toContain("already have this gear equipped");
+});
+
+it("explains a disabled Save next to an older notice", async () => {
+  const mod = options(nighthawk, true).find((o) => o.mods.length)!.mods[0];
+  await open({
+    ...entry("a", { mods: { [nighthawk.id]: [mod] } }),
+    version: "older",
+  });
+  expect(text(".notice")).toContain("Game definitions changed");
+  expect(saveButton().disabled).toBe(false);
+  await refresh(
+    items.map((i) =>
+      i.id === nighthawk.id
+        ? { ...i, sockets: i.sockets.map((s) => ({ ...s, reusablePlugs: [] })) }
+        : i,
+    ),
+  );
+  expect(saveButton().disabled).toBe(true);
+  expect(text(".notice")).toContain("Game definitions changed");
+  expect(text(".notice")).toContain(
+    "mods or perks aren’t available on: Celestial Nighthawk",
+  );
+});
+
+it("lists draft mods an optimizer result drops, and Undo restores them", async () => {
+  const mods = Object.fromEntries(
+    SLOTS.map((s) => {
+      const item = items.find((i) => i.id === draft.selected[s])!;
+      return [
+        item.id,
+        options(item, true).find((o) => o.mods.length === 1)!.mods,
+      ];
+    }),
+  );
+  await open(entry("a", { mods }));
+  await press("Optimize armor");
+  await wait();
+  const dialog = text("dialog")!;
+  expect(dialog.match(/(Discards|Removes) your draft mod:/g)).toHaveLength(5);
+  expect(dialog).toContain("changes or removes 5 mods");
+  await press("Use in draft");
+  expect(text(".draft-state")).toBe("Unsaved draft");
+  await press("Undo");
+  expect(text(".draft-state")).toBe("Saved");
+});
+
+it("keeps a planned armor mod in game through an optimizer result", async () => {
+  const mods = options(nighthawk, true).find((o) => o.mods.length === 1)!.mods;
+  items = items.map((i) =>
+    i.id === nighthawk.id
+      ? {
+          ...i,
+          sockets: i.sockets.map((s) =>
+            s.index === mods[0].index ? { ...s, plugHash: mods[0].hash } : s,
+          ),
+        }
+      : i,
+  );
+  const pins = SLOTS.map((s) => draft.selected[s]);
+  await open(entry("a", { pins, mods: { [nighthawk.id]: mods } }));
+  await press("Optimize armor");
+  await wait();
+  expect(text("dialog")).not.toContain("your draft mod");
+  await press("Use in draft");
+  expect(text(".draft-state")).toBe("Saved");
+  // Another helmet takes the plan with it, and says so.
+  await press(/^Helmet · Celestial Nighthawk/);
+  await press("Unpin");
+  await press(/^Helmet · Celestial Nighthawk/);
+  await press("Try this piece");
+  await wait();
+  await press(/^Without Celestial/);
+  expect(text("dialog")).toContain("Discards your draft mod:");
+});
+
+it("says that a Without result drops the pin, then drops it", async () => {
+  await open(entry("a", { pins: [nighthawk.id] }));
+  await press(/^Helmet · Celestial Nighthawk.*Pinned/);
+  await press("Try this piece");
+  await wait();
+  await press(/^Without Celestial/);
+  expect(text("dialog")).toContain("unpins Celestial Nighthawk");
+  await press("Use in draft");
+  expect(buttons().some((b) => /Pinned/.test(b.ariaLabel ?? ""))).toBe(false);
+  await press("Optimize armor");
+  await wait();
+  expect(document.querySelectorAll(".piece-list li")).toHaveLength(5);
+  await press("Close");
+  await press("Undo");
+  expect(text(".draft-state")).toBe("Saved");
+  button(/^Helmet · Celestial Nighthawk.*Pinned/);
+});
+
+it("reconnects a saved build when a reset is undone", async () => {
+  await open(entry("a"));
+  await press("Reset build");
+  await press("Reset draft");
+  expect(text(".draft-state")).toBe("Equipped gear");
+  await press(/^Save build/);
+  expect(find("Update build")).toBeUndefined();
+  await press("Close");
+  await press("Undo");
+  expect(text(".draft-state")).toBe("Saved");
+  await press(/^Save build/);
+  expect(button("Update build").disabled).toBe(false);
+});
+
+it("keeps a build saved here open when another tab deletes a different one", async () => {
+  await open(entry("a"), { ...entry("b"), draft: { ...draft, name: "Other" } });
+  await press(/^Save build/);
+  await press("Update build");
+  localStorage.setItem(key, JSON.stringify([library()[0]]));
+  await act(async () => {
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  });
+  expect(text(".draft-state")).toBe("Saved");
+  localStorage.setItem(key, "[]");
+  await act(async () => {
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  });
+  expect(text(".draft-state")).not.toBe("Saved");
+  await press(/^Save build/);
+  expect(find("Update build")).toBeUndefined();
+});
+
+it("keeps an item's draft mod when it is pinned after a refresh", async () => {
+  const mods = options(nighthawk, true).find((o) => o.mods.length)!.mods;
+  await open(entry("a", { mods: { [nighthawk.id]: mods } }));
+  await press(/^Helmet · Celestial Nighthawk/);
+  // The same gear, but new objects, as after a real refresh.
+  await refresh(structuredClone(SAMPLE.items));
+  await press("Pin");
+  await press("Done");
+  button(/^Helmet · Celestial Nighthawk.*Pinned/);
+  expect(button(/^Compare build/).ariaLabel).toContain("1 changed");
+});
+
+it.each([
+  ["Kinetic Weapons", "Kinetic"],
+  ["Helmet", "Helmet"],
+])("does not call a draft without a %s equipped gear", async (slot, label) => {
+  const selected = { ...draft.selected };
+  delete selected[slot];
+  await open(entry("a", { selected }));
+  await press(/^Compare build/);
+  expect(text("dialog")).toContain("Nothing chosen for " + label);
+  expect(text("dialog")).not.toContain("matches your equipped gear");
+});
+
+it("does not save two Exotic weapons", async () => {
+  await open(entry("a"));
+  expect(saveButton().disabled).toBe(false);
+  const power = draft.selected["Power Weapons"];
+  await refresh(
+    items.map((i) => (i.id === power ? { ...i, rarity: "Exotic" } : i)),
+  );
+  expect(saveButton().disabled).toBe(true);
+  expect(text(".notice")).toContain("Only one Exotic weapon");
+});
+
+// Another piece is worn in game, so the equipped stats stay complete without the
+// drafted one.
+const wearing = (name: string, from = SAMPLE.items): Item[] => {
+  const piece = SAMPLE.items.find((i) => i.name === name)!;
+  return from.map((i) =>
+    i.slotName !== piece.slotName || i.characterId !== hunter.id
+      ? i
+      : {
+          ...i,
+          isEquipped: i.id === piece.id,
+          location: i.id === piece.id ? "equipped" : "carried",
+        },
+  );
+};
+
+describe("a saved build while Bungie is still syncing", () => {
+  const without = (...ids: string[]) =>
+    SAMPLE.items.filter((i) => !ids.includes(i.id));
+  const gun = SAMPLE.items.find(
+    (i) => i.id === draft.selected["Energy Weapons"],
+  )!;
+  const socket = gun.sockets.find((s) =>
+    s.reusablePlugs.some((p) => p.canInsert && p.isEnabled),
+  )!;
+  const perk = {
+    index: socket.index,
+    hash: socket.reusablePlugs.find((p) => p.canInsert && p.isEnabled)!
+      .plugHash,
+  };
+  const helmetMods = options(nighthawk, true).find(
+    (o) => o.mods.length === 1,
+  )!.mods;
+  async function choose(item: Item) {
+    const tile = Array.from(
+      document.querySelectorAll<HTMLElement>(".open-gear"),
+    ).find((b) => b.ariaLabel!.startsWith(item.name))!;
+    await act(async () => tile.click());
+    await press("Use in draft");
+  }
+  async function start(change: Partial<typeof draft>, ...gone: string[]) {
+    items = without(...gone);
+    partial = true;
+    await open(entry("a", change));
+  }
+
+  it.each([
+    ["a weapon and its perk", gun, { mods: { [gun.id]: [perk] } }],
+    [
+      "a pinned helmet and its mod",
+      nighthawk,
+      { pins: [nighthawk.id], mods: { [nighthawk.id]: helmetMods } },
+    ],
+  ])("recovers %s", async (_, item, change) => {
+    await start(change, item.id);
+    expect(text(".draft-state")).toBe("Waiting for sync");
+    expect(text(".notice")).toContain("sync: " + item.name);
+    expect(saveButton().disabled).toBe(true);
+    await refresh(SAMPLE.items);
+    expect(text(".draft-state")).toBe("Saved");
+    expect(text(".notice")).toBeUndefined();
+    await press(/^Save build/);
+    await press("Update build");
+    expect(library()).toHaveLength(1);
+    expect(library()[0].draft).toMatchObject(change);
+    expect(library()[0].draft.selected).toEqual(draft.selected);
+    await press(/^Compare build/);
+    expect(text("dialog")?.match(/Insert /g)).toHaveLength(1);
+  });
+
+  it("never takes another copy of the same weapon", async () => {
+    await start({}, gun.id);
+    const copy = { ...gun, id: "copy", itemInstanceId: "copy" };
+    await refresh([...without(gun.id), { ...copy, isEquipped: false }]);
+    expect(text(".draft-state")).toBe("Gear missing");
+    button("Energy Weapons · CALUS Mini-Tool · Not found");
+    await refresh([...SAMPLE.items, { ...copy, isEquipped: false }]);
+    expect(text(".draft-state")).toBe("Saved");
+  });
+
+  it("keeps a new name and new targets when the gear arrives", async () => {
+    await start({}, gun.id);
+    const type = (selector: string, value: string) =>
+      act(async () => {
+        const input = document.querySelector<HTMLInputElement>(selector)!;
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    await press("Mine");
+    await type("dialog input", "Renamed");
+    await press("Rename");
+    await press("Edit targets");
+    await type("dialog input[type=number]", "30");
+    await press("Set targets");
+    await refresh(SAMPLE.items);
+    expect(text("h1")).toBe("Renamed");
+    expect(text(".draft-state")).toBe("Unsaved draft");
+    await press(/^Save build/);
+    await press("Update build");
+    expect(library()[0].draft).toMatchObject({
+      name: "Renamed",
+      selected: draft.selected,
+    });
+    expect(library()[0].draft.targets).toContain(30);
+  });
+
+  it("keeps a replacement when the first item returns", async () => {
+    await start({ pins: [nighthawk.id] }, nighthawk.id);
+    const other = items.find(
+      (i) => i.slotName === "Helmet" && i.classType === hunter.classType,
+    )!;
+    await choose(other);
+    expect(text(".draft-state")).toBe("Unsaved draft");
+    await refresh(SAMPLE.items);
+    button(new RegExp("^Helmet · " + other.name));
+    // The replacement can be late as well, and is still recognized.
+    await refresh(without(other.id), true);
+    button("Helmet · " + other.name + " · Waiting for sync");
+    await refresh(SAMPLE.items);
+    await press(/^Save build/);
+    await press("Update build");
+    expect(library()[0].draft.selected.Helmet).toBe(other.id);
+    expect(library()[0].draft.pins).toEqual([]);
+  });
+
+  it("explains a blocked update in the dialog and allows it again", async () => {
+    await open(entry("a"));
+    await press(/^Save build/);
+    await refresh(without(gun.id), true);
+    expect(text("dialog")).toContain("sync: CALUS Mini-Tool");
+    expect(button("Update build").disabled).toBe(true);
+    expect(button("Save copy").disabled).toBe(true);
+    await refresh(SAMPLE.items);
+    expect(text("dialog")).not.toContain("sync:");
+    await press("Save copy");
+    expect(library()).toHaveLength(2);
+    expect(library()[0].names[gun.id]).toBe("CALUS Mini-Tool");
+  });
+
+  it("recovers a draft whose build another tab deleted, as a new build", async () => {
+    await start({ mods: { [gun.id]: [perk] } }, gun.id);
+    localStorage.setItem(key, "[]");
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    });
+    expect(text(".draft-state")).toBe("Waiting for sync");
+    await refresh(SAMPLE.items);
+    await press(/^Save build/);
+    expect(find("Update build")).toBeUndefined();
+    await act(async () =>
+      document.querySelector<HTMLElement>("dialog .primary")!.click(),
+    );
+    expect(library()).toHaveLength(1);
+    expect(library()[0].id).not.toBe("a");
+    expect(library()[0].draft.mods).toEqual({ [gun.id]: [perk] });
+  });
+
+  it("recognizes gear in a draft that was never saved", async () => {
+    await open(entry("a"));
+    await press("Reset build");
+    await press("Reset draft");
+    await refresh(without(gun.id), true);
+    button("Energy Weapons · CALUS Mini-Tool · Waiting for sync");
+    await refresh(
+      SAMPLE.items.map((i) => (i.id === gun.id ? { ...i, itemHash: 1 } : i)),
+    );
+    expect(text(".notice")).toContain("No longer the copy");
+    await refresh(SAMPLE.items);
+    expect(text(".draft-state")).toBe("Equipped gear");
+  });
+
+  it("recognizes the equipped gear a new draft starts from", async () => {
+    await act(async () =>
+      root.render(<Planner signedIn membership="1000" accounts={[]} />),
+    );
+    for (let i = 0; i < 50 && !find("Reset build"); i++) await wait();
+    await refresh(without(gun.id), true);
+    button("Energy Weapons · CALUS Mini-Tool · Waiting for sync");
+    await refresh(SAMPLE.items);
+    expect(text(".draft-state")).toBe("Equipped gear");
+  });
+
+  it("fills a new draft that started from a partial sync", async () => {
+    [items, partial] = [without(gun.id), true];
+    await act(async () =>
+      root.render(<Planner signedIn membership="1000" accounts={[]} />),
+    );
+    for (let i = 0; i < 50 && !find("Reset build"); i++) await wait();
+    button("Energy Weapons · Choose gear");
+    await refresh(SAMPLE.items);
+    button(/^Energy Weapons · CALUS Mini-Tool/);
+    expect(text(".draft-state")).toBe("Equipped gear");
+    // The slot is known now, so it can be late again.
+    await refresh(without(gun.id), true);
+    button("Energy Weapons · CALUS Mini-Tool · Waiting for sync");
+  });
+
+  it("keeps a late weapon and its perk through an optimizer result", async () => {
+    await start({ mods: { [gun.id]: [perk] } }, gun.id);
+    await press("Optimize armor");
+    await wait();
+    await press("Use in draft");
+    await refresh(SAMPLE.items);
+    await press(/^Save build/);
+    await press("Update build");
+    expect(library()[0].draft.selected["Energy Weapons"]).toBe(gun.id);
+    expect(library()[0].draft.mods[gun.id]).toEqual([perk]);
+  });
+
+  it("says when an optimizer result replaces late armor", async () => {
+    await start({ mods: { [nighthawk.id]: helmetMods } }, nighthawk.id);
+    await refresh(wearing("Bushido Cowl", items), true);
+    await press("Optimize armor");
+    await wait();
+    expect(text("dialog")).toContain(
+      "Using this replaces Celestial Nighthawk. Waiting for sync.",
+    );
+    expect(text("dialog")).toContain("Replaces Celestial Nighthawk ·");
+    expect(text("dialog")).toContain("changes or removes 1 mod");
+  });
+
+  it("does not search around late armor that is pinned", async () => {
+    await start({ pins: [nighthawk.id] }, nighthawk.id);
+    await refresh(wearing("Bushido Cowl", items), true);
+    await press("Optimize armor");
+    await wait();
+    expect(text("dialog")).toContain("pinned item is missing");
+    expect(find("Use in draft")).toBeUndefined();
+  });
+
+  it("protects late gear of another Guardian's draft in Vault Clean", async () => {
+    await start({}, gun.id);
+    // Only the draft still points to it.
+    localStorage.setItem(key, "[]");
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    });
+    await act(async () =>
+      document
+        .querySelector<HTMLElement>(`.guardians [title^="Titan"]`)!
+        .click(),
+    );
+    await refresh([
+      ...without(gun.id),
+      { ...gun, isEquipped: false, location: "vault", characterId: null },
+    ]);
+    await press(/^Vault Clean/);
+    const tile = Array.from(
+      document.querySelectorAll<HTMLElement>(".open-gear"),
+    ).find((b) => b.ariaLabel!.startsWith(gun.name + " · Vault"))!;
+    expect(tile.ariaLabel).toContain("Other draft");
+  });
+
+  const other = (item: Item, change: Partial<Item>) =>
+    SAMPLE.items.map((i) => (i.id === item.id ? { ...i, ...change } : i));
+
+  it.each([
+    [
+      "choosing it",
+      async () => {
+        await press(/^Browse Energy/);
+        await choose(gun);
+      },
+    ],
+    [
+      "a reset",
+      async () => {
+        await press("Reset build");
+        await press("Reset draft");
+      },
+    ],
+  ])("accepts a copy that changed behind its id after %s", async (_, act) => {
+    items = other(gun, { itemHash: 1 });
+    await open(entry("a"));
+    expect(text(".draft-state")).toBe("Needs attention");
+    expect(saveButton().disabled).toBe(true);
+    await act();
+    expect(text(".notice")).toBeUndefined();
+    expect(saveButton().disabled).toBe(false);
+    await press("Undo");
+    expect(text(".draft-state")).toBe("Needs attention");
+  });
+
+  it("can reset a build whose Guardian is gone", async () => {
+    await open(entry("a"));
+    guardians = SAMPLE.characters.slice(1);
+    await refresh(items);
+    expect(text(".notice")).toContain("Guardian isn’t on the connected");
+    await press("Reset build");
+    await press("Reset draft");
+    expect(text(".draft-state")).toBe("Equipped gear");
+    expect(saveButton().disabled).toBe(false);
+    await press(/^Save build/);
+    await act(async () =>
+      document.querySelector<HTMLElement>("dialog .primary")!.click(),
+    );
+    expect(library()[0].character).toBe(guardians[0].id);
+  });
+
+  it("leaves gear in the Postmaster out of totals and set bonuses", async () => {
+    const vest = SAMPLE.items.find((i) => i.id === draft.selected.Chest)!;
+    items = wearing("Bushido Vest").map((i) =>
+      i.id === vest.id ? { ...i, location: "postmaster" } : i,
+    );
+    await open(entry("a"));
+    expect(text(".stat-status")).toContain("Partial totals");
+    expect(text(".set-lines")).not.toContain("Techsec");
+    await press("Optimize armor");
+    await wait();
+    expect(text("dialog")).not.toContain("Loses Techsec");
+    await press("Cancel");
+    await press(/^Legs · /);
+    expect(text("dialog")).toContain("Partial totals.");
+    await press("Done");
+    await press(/^Saved builds/);
+    expect(text("[data-build]")).toContain(
+      "Needs attention: Techsec Vest (in the postmaster)",
+    );
+  });
+
+  it("does not bring back a pinned copy that was replaced", async () => {
+    items = other(nighthawk, { itemHash: 1 });
+    await open(entry("a", { pins: [nighthawk.id] }));
+    const helmet = items.find(
+      (i) =>
+        i.slotName === "Helmet" &&
+        i.classType === hunter.classType &&
+        i.id !== nighthawk.id,
+    )!;
+    await choose(helmet);
+    await press(/^Save build/);
+    expect(button("Update build").disabled).toBe(false);
+  });
+
+  it("offers to remove a pin that nothing in the build uses", async () => {
+    await open(entry("a", { pins: ["gone"] }));
+    await press(/^Save build/);
+    expect(button("Update build").disabled).toBe(true);
+    expect(text("dialog")).toContain("isn’t in this draft");
+    await act(async () =>
+      document
+        .querySelector("dialog form")!
+        .dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        ),
+    );
+    expect(library()[0].draft.pins).toEqual(["gone"]);
+    await press("Remove them");
+    await press("Update build");
+    expect(library()[0].draft.pins).toEqual([]);
+  });
+
+  it("tells late gear from missing gear in Saved builds", async () => {
+    await start({}, gun.id);
+    await press(/^Saved builds/);
+    expect(text("[data-build]")).toContain("Waiting for sync: CALUS Mini-Tool");
+    await press("Preview Mine");
+    expect(text("dialog")).toContain("Not ready yet.");
+    expect(text("dialog")).toContain("Bungie hasn’t sent everything yet");
+    await press("Close");
+    await refresh(without(gun.id));
+    expect(text("[data-build]")).toContain("1 item not found");
+    await press("Preview Mine");
+    expect(text("dialog")).toContain("Not ready. Not in your latest inventory");
+  });
+});
+
+// The sample Hunter's adjustments are +10, +10, 0, −10, +10 and 0.
+describe("armor stats that can't be verified", () => {
+  const worn = (slot: string) =>
+    SAMPLE.items.find((i) => i.id === draft.selected[slot])!;
+  const wormhusk = SAMPLE.items.find(
+    (i) => i.name === "Wormhusk Crown" && i.classType === hunter.classType,
+  )!;
+  const targets = (change: Partial<Record<number, number>>) =>
+    STATS.map((_, i) => change[i] ?? 0);
+  const [Weapons, Health, , Grenade] = STATS.keys();
+  // Bungie left one stat out of a piece.
+  const without = (slot: string, name: string) =>
+    SAMPLE.items.map((i) =>
+      i.id === worn(slot).id
+        ? { ...i, stats: i.stats.filter((s) => s.name !== name) }
+        : i,
+    );
+  // Bungie left one stat out of the character sheet.
+  const sheetWithout = (name: string, id = hunter.id) =>
+    SAMPLE.characters.map((c) =>
+      c.id === id ? { ...c, stats: c.stats.filter((s) => s.name !== name) } : c,
+    );
+  const bar = (name: string) =>
+    buttons().find(
+      (b) =>
+        b.className === "stat-row" &&
+        b.getAttribute("aria-label")!.startsWith(name + " "),
+    )!;
+  const label = (name: string) => bar(name).getAttribute("aria-label")!;
+  const line = (stat: string, scope = "dialog") =>
+    Array.from(document.querySelectorAll(scope + " tbody tr"))
+      .find((r) => r.querySelector("th")!.textContent === stat)
+      ?.textContent?.replace(/\s+/g, " ");
+  const primary = () =>
+    document.querySelector<HTMLButtonElement>("dialog .primary")!;
+  let searches: Request[];
+  beforeEach(() => {
+    searches = [];
+    const Original = Worker;
+    vi.stubGlobal(
+      "Worker",
+      class extends (Original as unknown as new () => {
+        postMessage(r: Request): void;
+      }) {
+        postMessage(request: Request) {
+          searches.push(request);
+          super.postMessage(request);
+        }
+      },
+    );
+  });
+
+  it("counts a verified replacement exactly, negative adjustment included", async () => {
+    const plan = { ...draft.selected, Helmet: wormhusk.id };
+    items = SAMPLE.items;
+    await open(
+      snapshot(
+        "a",
+        { ...draft, selected: plan, targets: targets({ [Grenade]: 125 }) },
+        SAMPLE.items.filter((i) => Object.values(plan).includes(i.id)),
+        hunter.id,
+        SAMPLE.manifestVersion,
+        activeSubclass(SAMPLE.items, hunter.id),
+      ),
+    );
+    expect(label("Weapons")).toMatch(/^Weapons 92 of 200/);
+    expect(label("Grenade")).toMatch(/^Grenade 119 of 200, target 125/);
+    expect(bar("Grenade").dataset.short).toBe("true");
+    expect(text(".stat-status")).toContain("Grenade −6");
+    expect(text(".stat-proof")).toBeUndefined();
+  });
+
+  it("marks an unread drafted stat without blocking a verified replacement", async () => {
+    const plan = { ...draft.selected, Helmet: wormhusk.id };
+    items = SAMPLE.items.map((i) =>
+      i.id === wormhusk.id
+        ? {
+            ...i,
+            stats: i.stats.filter((s) => s.name !== "Grenade"),
+          }
+        : i,
+    );
+    await open(
+      snapshot(
+        "a",
+        { ...draft, selected: plan, targets: targets({ [Grenade]: 125 }) },
+        SAMPLE.items.filter((i) => Object.values(plan).includes(i.id)),
+        hunter.id,
+        SAMPLE.manifestVersion,
+      ),
+    );
+    expect(label("Grenade")).toContain("no reading from your planned helmet");
+    expect(label("Weapons")).toMatch(/^Weapons 92 of 200/);
+    expect(bar("Grenade").dataset.short).toBeUndefined();
+    expect(text(".stat-status")).toContain("Grenade not verified");
+    expect(saveButton().disabled).toBe(false);
+    await press(/^Compare build/);
+    expect(line("Grenade")).toMatch(/^Grenade110~[0-9]+—125/);
+    expect(text("dialog")).toContain("no reading from your planned helmet");
+    await press("Close");
+    await press("Optimize armor");
+    await wait();
+    expect(searches).toHaveLength(1);
+    expect(line("Grenade")).toMatch(/^Grenade110~[0-9]+—125/);
+    expect(line("Grenade")!.match(/~/g)).toHaveLength(1);
+    expect(find("Use in draft")).toBeDefined();
+  });
+
+  it("cannot silently confirm a changed copy through an automatic result", async () => {
+    items = SAMPLE.items.map((i) =>
+      i.id === nighthawk.id ? { ...i, itemHash: 1 } : i,
+    );
+    await open(entry("a"));
+    await press("Optimize armor");
+    await wait();
+    expect(searches[0].excluded).toContain(nighthawk.id);
+    expect(text("dialog")).toContain("Using this replaces Celestial Nighthawk");
+    await press("Use in draft");
+    expect(saveButton().disabled).toBe(false);
+    await press("Undo");
+    expect(saveButton().disabled).toBe(true);
+  });
+
+  it("cannot optimize with a pin whose saved identity changed", async () => {
+    items = SAMPLE.items.map((i) =>
+      i.id === nighthawk.id ? { ...i, itemHash: 1 } : i,
+    );
+    await open(entry("a", { pins: [nighthawk.id] }));
+    await press("Optimize armor");
+    await wait();
+    expect(text("dialog")).toContain("pinned item");
+    expect(find("Use in draft")).toBeUndefined();
+  });
+
+  it("does not guess when the equipped helmet is missing", async () => {
+    const plan = { ...draft.selected, Helmet: wormhusk.id };
+    items = SAMPLE.items.filter((i) => i.id !== nighthawk.id);
+    partial = true;
+    await open(
+      snapshot(
+        "a",
+        { ...draft, selected: plan, targets: targets({ [Grenade]: 125 }) },
+        SAMPLE.items.filter((i) => Object.values(plan).includes(i.id)),
+        hunter.id,
+        SAMPLE.manifestVersion,
+        activeSubclass(SAMPLE.items, hunter.id),
+      ),
+    );
+    // The build itself is whole, so it can still be saved.
+    expect(text(".draft-state")).toBe("Saved");
+    expect(saveButton().disabled).toBe(false);
+    expect(label("Weapons")).toMatch(/^Weapons about 82 of 200, not verified/);
+    expect(label("Weapons")).not.toMatch(/, [+-]\d/);
+    expect(label("Grenade")).toContain("no reading from your equipped helmet");
+    expect(bar("Grenade").dataset.short).toBeUndefined();
+    expect(text(".stat-status")).toContain("Grenade not verified");
+    expect(text(".stat-status")).not.toMatch(/met|−/);
+    expect(text(".quick-stats")).toContain("~82");
+    // Bungie's own total stands for the equipped gear, but the difference
+    // between that and an estimate means nothing.
+    await press(/^Compare build/);
+    const reported = hunter.stats.find((s) => s.name === "Weapons")!.value;
+    expect(line("Weapons")).toBe("Weapons" + reported + "~82——");
+    await press("Close");
+    await press(/^Legs · /);
+    const cells = Array.from(
+      document.querySelectorAll(".armor-measure strong"),
+    );
+    expect(cells.map((c) => c.textContent![0]).join("")).toBe("~~~~~~");
+    expect(text("dialog")).toContain("Numbers marked ~ count armor only.");
+    await press("Done");
+    await wait();
+    await press("Optimize armor");
+    expect(searches).toEqual([]);
+    expect(text("dialog")).toContain("Can’t check your Grenade target yet.");
+    // Nothing is verified, so no other priority would help.
+    expect(text("dialog")).not.toContain("Pick another priority");
+    await press("Close");
+    await refresh(SAMPLE.items);
+    expect(label("Weapons")).toMatch(/^Weapons 92 of 200/);
+    expect(text(".stat-status")).toContain("Grenade −6");
+    await press("Optimize armor");
+    await wait();
+    expect(searches).toHaveLength(1);
+    expect(searches[0].offset).toEqual([10, 10, 0, -10, 10, 0]);
+  });
+
+  it.each([
+    ["the helmet", () => (items = without("Helmet", "Grenade")), "helmet"],
+    [
+      "the character sheet",
+      () => (guardians = sheetWithout("Grenade")),
+      "character total",
+    ],
+  ])(
+    "keeps the other stats when Grenade is missing from %s",
+    async (_, drop, why) => {
+      drop();
+      await open(
+        entry("a", { targets: targets({ [Grenade]: 200, [Health]: 200 }) }),
+      );
+      expect(label("Grenade")).toContain(why);
+      expect(label("Weapons")).not.toContain("not verified");
+      expect(bar("Health").dataset.short).toBe("true");
+      expect(bar("Grenade").dataset.short).toBeUndefined();
+      expect(text(".stat-status")).toMatch(
+        /Health −\d+ · Grenade not verified/,
+      );
+      expect(text(".stat-status")).not.toContain("met");
+      await press(/^Compare build/);
+      expect(line("Grenade")).toContain("?");
+      expect(document.querySelector('dialog [aria-label="Met"]')).toBeNull();
+      expect(text("dialog")).toContain(why);
+    },
+  );
+
+  it("tells a verified zero from an unknown adjustment", async () => {
+    guardians = sheetWithout("Melee");
+    await open(entry("a", { targets: targets({ 2: 1 }) }));
+    expect(text(".stat-status")).toContain("Targets met");
+    await press("What’s missing");
+    expect(line("Class")).toMatch(/0$/);
+    expect(line("Grenade")).toMatch(/−10$/);
+    expect(line("Weapons")).toMatch(/\+10$/);
+    expect(line("Melee")).toMatch(/UnknownUnavailable$/);
+    expect(text("dialog")).toContain("Melee: no character total from Bungie.");
+  });
+
+  it("does not search by an unknown priority, but still checks targets", async () => {
+    guardians = sheetWithout("Grenade");
+    await open(
+      entry("a", { targets: targets({ [Health]: 1 }), priority: Grenade }),
+    );
+    expect(text(".stat-status")).toContain("Targets met");
+    await press("Optimize armor");
+    expect(searches).toEqual([]);
+    expect(text("dialog")).toContain("Can’t rank by Grenade yet.");
+    expect(primary().disabled).toBe(true);
+    // A piece that is tried goes through the same check.
+    await press("Close");
+    await press(/^Helmet · /);
+    await press("Try this piece");
+    expect(searches).toEqual([]);
+    expect(text("dialog")).toContain("Can’t rank by Grenade yet.");
+  });
+
+  it("searches when only an unrelated stat is unknown", async () => {
+    guardians = sheetWithout("Grenade");
+    await open(
+      entry("a", { targets: targets({ [Health]: 1 }), priority: Health }),
+    );
+    await press("Optimize armor");
+    await wait();
+    expect(searches).toHaveLength(1);
+    expect(text("dialog")).toContain("Targets met");
+    expect(line("Grenade")).toContain("~");
+    expect(line("Health")).not.toContain("~");
+    expect(text("dialog .facts")).toContain("Over 200Unknown");
+  });
+
+  it("checks the targets in the form, and saves them without a search", async () => {
+    guardians = sheetWithout("Grenade");
+    await open(entry("a", { priority: Health }));
+    await press("Edit targets");
+    const type = (name: string, value: string) =>
+      act(async () => {
+        const input = document.querySelector<HTMLInputElement>(
+          `[aria-label="${name} minimum"]`,
+        )!;
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    expect(primary().disabled).toBe(false);
+    await type("Grenade", "100");
+    expect(primary().disabled).toBe(true);
+    expect(primary().getAttribute("aria-describedby")).toBe("no-search");
+    expect(text("#no-search")).toContain("Can’t check your Grenade target");
+    await press("Set targets");
+    expect(text(".stat-status")).toContain("Grenade not verified");
+    // Unknown stats never stop a save.
+    expect(saveButton().disabled).toBe(false);
+    await press(/^Save build/);
+    await press("Update build");
+    expect(library()[0].draft.targets[Grenade]).toBe(100);
+    await press("Edit targets");
+    await type("Grenade", "0");
+    await type("Weapons", "5");
+    await act(async () => primary().click());
+    await wait();
+    expect(searches).toHaveLength(1);
+    expect(searches[0].draft.targets).toEqual(targets({ [Weapons]: 5 }));
+  });
+
+  it("checks again from the dialog that explains the gap", async () => {
+    guardians = sheetWithout("Grenade");
+    await open(entry("a", { targets: targets({ [Grenade]: 1 }) }));
+    await press("Edit targets");
+    expect(primary().disabled).toBe(true);
+    // The reason comes before the form.
+    expect(document.querySelector("#no-search + p")?.textContent).toMatch(
+      /^Minimum points/,
+    );
+    guardians = SAMPLE.characters;
+    await act(async () => {
+      const again = document.querySelector<HTMLButtonElement>(
+        "dialog .check-again button",
+      )!;
+      again.focus();
+      again.click();
+    });
+    await wait();
+    expect(text("#no-search")).toBe("Ready to optimize.");
+    expect(primary().disabled).toBe(false);
+    await wait(40);
+    expect(document.activeElement).toBe(primary());
+  });
+
+  it("keeps each Guardian's own evidence", async () => {
+    const titan = SAMPLE.characters.find((c) => c.className === "Titan")!;
+    guardians = sheetWithout("Grenade", titan.id);
+    await open(entry("a"));
+    expect(text(".stat-proof")).toBeUndefined();
+    await press(/^Titan/);
+    expect(text(".stat-proof")).toContain("Can’t verify Grenade yet");
+    await press(/^Hunter/);
+    expect(text(".stat-proof")).toBeUndefined();
+    // The Hunter's preview does not depend on who is active.
+    await press(/^Titan/);
+    await press(/^Saved builds/);
+    await press("Preview Mine");
+    expect(text("dialog")).toContain("Ready.");
+    expect(text("dialog")).not.toContain("~");
+  });
+
+  it("does not call a saved build ready when its target can't be checked", async () => {
+    guardians = sheetWithout("Grenade");
+    await open(entry("a", { targets: targets({ [Grenade]: 1 }) }));
+    await press(/^Titan/);
+    await press(/^Saved builds/);
+    await press("Preview Mine");
+    expect(text("dialog")).not.toContain("Ready.");
+    expect(text("dialog")).toContain("Gear found, but check the stats first.");
+    expect(text("dialog")).toContain("Can’t check the Grenade target yet.");
+    expect(document.querySelector('dialog [aria-label="Met"]')).toBeNull();
+  });
+
+  it.each([
+    [
+      "armor left",
+      () => {
+        items = SAMPLE.items.filter((i) => i.id !== wormhusk.id);
+      },
+    ],
+    [
+      "a needed stat got lost",
+      () => {
+        // Its adjustment is zero, so the numbers sent stay the same.
+        guardians = sheetWithout("Class");
+      },
+    ],
+  ])(
+    "does not offer results from before a sync in which %s",
+    async (_, change) => {
+      await open(entry("a", { targets: targets({ 2: 1 }), priority: 2 }));
+      await press("Optimize armor");
+      await wait();
+      expect(find("Use in draft")).toBeDefined();
+      change();
+      await refresh(items);
+      expect(find("Use in draft")).toBeUndefined();
+      expect(text("dialog")).toContain("Your inventory changed");
+      expect(text("dialog")).not.toContain("Targets met");
+    },
+  );
+
+  it("names no change when the piece that leaves has no reading", async () => {
+    items = without("Helmet", "Grenade");
+    await open(
+      entry("a", { targets: targets({ [Health]: 1 }), priority: Health }),
+    );
+    const tile = Array.from(
+      document.querySelectorAll<HTMLElement>(".open-gear"),
+    ).find((b) => b.ariaLabel!.startsWith("Wormhusk Crown"))!;
+    await act(async () => tile.focus());
+    expect(text(".stat-status")).toContain("Preview · Wormhusk Crown");
+    // The piece's own Grenade would look like a gain.
+    expect(label("Grenade")).toMatch(/Target 0\. Edit/);
+    expect(label("Weapons")).toMatch(/, -8\. Edit/);
+    await act(async () => tile.blur());
+    await press("Optimize armor");
+    await wait();
+    expect(line("Grenade")).toMatch(/——$/);
+    expect(line("Weapons")).not.toMatch(/——$/);
+  });
+
+  it("keeps the change when both sides lack the same character total", async () => {
+    guardians = sheetWithout("Grenade");
+    await open(
+      entry("a", { targets: targets({ [Health]: 1 }), priority: Health }),
+    );
+    await press("Optimize armor");
+    await wait();
+    expect(line("Grenade")).toMatch(/[+−]\d+—$/);
+  });
+
+  it("calls a piece that can't fit just that", async () => {
+    await open(entry("a", { sets: { Bushido: 5 } }));
+    await press(/^Helmet · /);
+    await press("Try this piece");
+    await wait();
+    expect(text("dialog .options")).toContain("No combination");
+    expect(text("dialog .options")).not.toContain("Couldn’t search");
+  });
+
+  it("does not repeat a try for a piece that left", async () => {
+    await open(entry("a"));
+    const tile = Array.from(
+      document.querySelectorAll<HTMLElement>(".open-gear"),
+    ).find((b) => b.ariaLabel!.startsWith("Wormhusk Crown"))!;
+    await act(async () => tile.click());
+    await press("Try this piece");
+    await wait();
+    expect(text("dialog h2")).toBe("Try this piece");
+    await refresh(SAMPLE.items.filter((i) => i.id !== wormhusk.id));
+    expect(text("dialog")).toContain("Wormhusk Crown isn’t in your inventory");
+    expect(document.activeElement).toBe(button("Search again"));
+    await press("Search again");
+    await wait();
+    expect(searches.at(-1)!.tryId).toBeUndefined();
+    expect(text("dialog h2")).toBe("Armor combinations");
+  });
+
+  it("keeps results through a sync that changed nothing", async () => {
+    await open(entry("a"));
+    await press("Optimize armor");
+    await wait();
+    await refresh(SAMPLE.items);
+    await press("Use in draft");
+    expect(searches).toHaveLength(1);
+    expect(find("Use in draft")).toBeUndefined();
+  });
+
+  it("shows only the error of a search that could not run", async () => {
+    vi.stubGlobal(
+      "Worker",
+      class {
+        onmessage?: (e: { data: unknown }) => void;
+        postMessage() {
+          const withItem = {
+            matches: [],
+            complete: true,
+            error: "Equipped armor stats are missing.",
+          };
+          setTimeout(() => this.onmessage?.({ data: { withItem } }), 0);
+        }
+        terminate() {}
+      },
+    );
+    await open(entry("a"));
+    await press("Optimize armor");
+    await wait();
+    expect(text("dialog")).toContain("Equipped armor stats are missing.");
+    expect(text("dialog")).not.toMatch(/combination checked|Time limit|met/);
+  });
+});
+
+it("does not offer to overwrite a build that another tab edited", async () => {
+  await open(entry("a"));
+  const edited = library();
+  edited[0].draft.targets = [1, 1, 1, 1, 1, 1];
+  localStorage.setItem(key, JSON.stringify(edited));
+  await act(async () => {
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  });
+  await press(/^Save build/);
+  expect(find("Update build")).toBeUndefined();
+});
+
+it("focuses the build when deleting it fails", async () => {
+  await open(entry("a"), { ...entry("b"), draft: { ...draft, name: "Other" } });
+  await press(/^Saved builds/);
+  button("Delete Other").focus();
+  await press("Delete Other");
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw Error("full");
+  });
+  await press("Delete copy");
+  expect(button("Delete Other").disabled).toBe(true);
+  expect(document.activeElement?.getAttribute("data-build")).toBe("b");
+});
+
+it("does not move focus to a build whose Guardian is gone", async () => {
+  const gone = { ...entry("b"), character: "gone" };
+  gone.draft = { ...draft, name: "Other" };
+  await open(entry("a"), gone);
+  await press(/^Saved builds/);
+  await press("Open Other");
+  await press("Open Other");
+  await press("Dismiss");
+  expect(document.activeElement).not.toBe(button("Delete Other"));
+});
+
+it("keeps the stats bar and its focus across the phone width", async () => {
+  const media = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal("matchMedia", () => media);
+  await open(entry("a"));
+  const optimize = button("Optimize");
+  const stage = document.querySelector(".stage");
+  optimize.focus();
+  for (const matches of [true, false]) {
+    await act(async () => {
+      media.matches = matches;
+      media.dispatchEvent(new Event("change"));
+    });
+    const bar = document.querySelector(".quickbar")!;
+    expect(matches ? bar.nextSibling : bar.previousSibling).toBe(stage);
+    expect(document.activeElement).toBe(optimize);
+  }
+});

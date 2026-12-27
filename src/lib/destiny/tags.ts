@@ -98,3 +98,10 @@ export function parseStoredTagMap(rawValue: string | null): ItemTagMap {
     return {};
   }
 }
+
+export function readTagMap(raw:string|null):ItemTagMap{
+ if(raw===null)return {};
+ const parsed=JSON.parse(raw);
+ if(!parsed||typeof parsed!=='object'||Array.isArray(parsed)||Object.values(parsed).some(tags=>!Array.isArray(tags)||tags.some(t=>typeof t!=='string'||!isItemTag(t))))throw Error("Cannot verify tags");
+ return parseStoredTagMap(raw);
+}

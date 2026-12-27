@@ -50,16 +50,27 @@ paths, or action payloads.
 
 ## Branching Workflow
 
-Maintain both `main` and `dev` branches.
+Use GitHub for handoffs between Codex and Claude unless the user requests
+local-only work or another workflow.
 
-- `main` is the production branch.
-- `dev` is the integration branch for riskier or multi-step work.
-- Both branches should be viewable on Vercel.
-- Simple, low-risk fixes may go straight to `main` after verification.
-- Larger changes, architecture work, auth/session changes, loadout optimizer
-  changes, schema changes, or broad UI rewrites should land on `dev` first.
-- Before merging `dev` to `main`, run the full verification suite and check the
-  Vercel preview deployment.
+- Start from the latest `origin/dev` or an agreed dependency SHA. Work on a
+  dedicated `codex/...` or `claude/...` branch. Leave the other agent's
+  branches and local changes alone.
+- Both agents push their own work to GitHub. Open a PR targeting `dev` for
+  reviewable work. When a dependency is pending, share the branch or open a
+  draft PR and describe what is missing. Share the branch, full SHA, checks,
+  dependencies and PR link if available. Only send patch files on request.
+- Claude hands off for final review. Codex reviews the combined diff, checks
+  the actual dependencies, runs the required verification and resolves
+  blockers. Codex merges the final reviewed PR into `dev` through GitHub
+  after checking that its head still matches the tested SHA. Honor branch
+  protection and required reviews. Never push directly to `dev` or `main`.
+- `dev` is the integration branch. Automatic Vercel previews are expected.
+  `main` is production. A production merge or manual deployment requires
+  separate user approval. Before a production merge, run the full verification
+  suite and check the Vercel preview.
+- If a push or PR is blocked, report the exact blocker without secrets and
+  preserve the commits. Avoid making the user move files between agents.
 
 Prefer non-interactive git commands. Never rewrite shared history or discard
 user changes without explicit approval.

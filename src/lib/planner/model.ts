@@ -1,3 +1,4 @@
+import { armorHashes, validRoll } from "./gear";
 import type {
   CharacterSummary,
   NormalizedDestinyItem,
@@ -72,6 +73,40 @@ export function baseDraft(
   };
 }
 
+// A missing row isn't an observed zero. Keep that distinction until we know
+// whether the caller needs a verified adjustment or just the known points.
+function normalizedStat(item: Pick<Item, "stats">, index: number) {
+  const name = STATS[index];
+  const hash = armorHashes[index];
+  let row: Item["stats"][number] | null = null;
+  for (const stat of item.stats) {
+    if (stat.hash !== hash && stat.name !== name) continue;
+    if (
+      row !== null ||
+      stat.name !== name ||
+      (stat.hash !== hash && armorHashes.some((h) => h === stat.hash)) ||
+      // Bungie reports both character and item stats as signed int32.
+      !Number.isInteger(stat.value) ||
+      stat.value < -0x80000000 ||
+      stat.value > 0x7fffffff
+    )
+      return null;
+    row = stat;
+  }
+  return row;
+}
+
+// The summary ranker supports legacy stats identified by normalized name.
+// Inferring a residual or simulating plugs also needs the exact stat hash.
+export function reportedStat(item: Pick<Item, "stats">, index: number) {
+  const row = normalizedStat(item, index);
+  return row?.hash === armorHashes[index] ? row.value : null;
+}
+
+function completeStats(item: Item) {
+  return STATS.every((_, index) => reportedStat(item, index) !== null);
+}
+
 export function eligible(item: Item, cls: number | null) {
   return (
     !!item.itemInstanceId &&
@@ -82,7 +117,7 @@ export function eligible(item: Item, cls: number | null) {
     (item.state.canEquip || item.isEquipped) &&
     (item.kind === "weapon" ||
       (item.kind === "armor" &&
-        item.stats.some((s) => STATS.some((n) => n === s.name))))
+        STATS.some((_, index) => normalizedStat(item, index) !== null)))
   );
 }
 
@@ -121,74 +156,220 @@ export function swapIssue(
 }
 
 export function values(item: Pick<Item, "stats">) {
-  return STATS.map(
-    (name) => item.stats.find((s) => s.name === name)?.value ?? 0,
-  );
+  return STATS.map((_, index) => normalizedStat(item, index)?.value ?? 0);
 }
 export function plus(a: number[], b: number[]) {
   return a.map((n, i) => n + b[i]);
 }
-export function adjustment(character: CharacterSummary, equipped: Item[]) {
-  const subtotal = equipped
-    .filter((i) => i.kind === "armor")
-    .reduce(
-      (a, i) => plus(a, values(i)),
-      STATS.map(() => 0),
-    );
-  return STATS.map((s, i) => {
-    const total = character.stats.find((v) => v.name === s)?.value;
-    return total == null ? 0 : total - subtotal[i];
+
+// Both equipped and preview totals require one unambiguous copy per slot.
+// Don't choose arbitrarily between conflicting sightings during a refresh.
+function armorBySlot(items: Item[]) {
+  const armor = items.filter((item) => item.kind === "armor");
+  return SLOTS.map((slot) => {
+    const matches = armor.filter((item) => item.slotName === slot);
+    if (matches.length !== 1) return;
+    const [piece] = matches;
+    if (!piece.id || piece.id !== piece.itemInstanceId) return;
+    if (
+      armor.some(
+        (other) =>
+          other !== piece &&
+          (other.id === piece.id || other.itemInstanceId === piece.id),
+      )
+    )
+      return;
+    return piece;
   });
+}
+
+export function equippedArmorStats(
+  characterId: string,
+  cls: number | null,
+  items: Item[],
+) {
+  const equipped = armorBySlot(
+    items.filter((item) => item.isEquipped && item.characterId === characterId),
+  ).map((item) =>
+    item &&
+    item.location === "equipped" &&
+    item.id !== "0" &&
+    (item.classType === cls || item.classType === 3)
+      ? item
+      : undefined,
+  );
+  return STATS.map((name, index) => {
+    const unverifiedSlots: string[] = [];
+    let subtotal = 0;
+    for (const [slot, item] of equipped.entries()) {
+      const value = item ? reportedStat(item, index) : null;
+      if (value === null) unverifiedSlots.push(SLOTS[slot]);
+      else subtotal += value;
+    }
+    return {
+      name,
+      armor: unverifiedSlots.length ? null : subtotal,
+      unverifiedSlots,
+    };
+  });
+}
+
+// Character stats include the equipped pieces. Subtracting a partial set
+// would carry a missing piece's points into every replacement and search.
+export function armorBaseline(character: CharacterSummary, items: Item[]) {
+  const rows = equippedArmorStats(character.id, character.classType, items).map(
+    (row, index) => {
+      const reported = reportedStat(character, index);
+      const adjustment =
+        row.armor === null || reported === null ? null : reported - row.armor;
+      return { ...row, reported, adjustment };
+    },
+  );
+  return {
+    rows,
+    complete: rows.every((row) => row.adjustment !== null),
+    offset: rows.map((row) => row.adjustment ?? 0),
+  };
+}
+
+export type ArmorEvidence = ReturnType<typeof armorBaseline>["rows"][number] & {
+  unverifiedDraftSlots?: string[];
+};
+
+export function unverifiedStat(row: ArmorEvidence) {
+  return row.adjustment === null || !!row.unverifiedDraftSlots?.length;
+}
+
+// Attach evidence to the exact set used for totals. A valid character offset
+// still belongs in the estimate, even when a replacement lacks a reading.
+// Search eligibility uses the original baseline so it can try other pieces.
+export function armorProjection(
+  baseline: ReturnType<typeof armorBaseline>,
+  pieces: Item[],
+) {
+  const armor = armorBySlot(pieces);
+  const rows = baseline.rows.map((row, i) => ({
+    ...row,
+    unverifiedDraftSlots: SLOTS.filter((_, j) => {
+      const piece = armor[j];
+      return !piece || reportedStat(piece, i) === null;
+    }),
+  }));
+  return {
+    ...baseline,
+    rows,
+    complete: rows.every((row) => !unverifiedStat(row)),
+  };
+}
+
+export function adjustment(character: CharacterSummary, equipped: Item[]) {
+  return armorBaseline(character, equipped).offset;
+}
+
+// Call before reducing the character sheet to a numeric worker offset. The
+// priority can be unknown even when every requested minimum is verifiable.
+export function armorGoalStatus(
+  { rows }: ReturnType<typeof armorBaseline>,
+  { targets, priority }: Pick<Draft, "targets" | "priority">,
+) {
+  const unverifiedTargets = rows
+    .filter((row, i) => targets[i] > 0 && unverifiedStat(row))
+    .map((row) => row.name);
+  const unverifiedPriority = unverifiedStat(rows[priority])
+    ? rows[priority].name
+    : null;
+  const canVerifyTargets = unverifiedTargets.length === 0;
+  return {
+    canVerifyTargets,
+    canOptimize: canVerifyTargets && unverifiedPriority === null,
+    unverifiedTargets,
+    unverifiedPriority,
+  };
 }
 
 export type Option = { stats: number[]; mods: Mod[]; free: number | null };
 const tuning = "core.gear_systems.armor_tiering.plugs.tuning.mods";
+const general = "enhancements.v2_general";
+// The empty entry in Bungie's general stat plug set has no energyCost block.
+function emptyStatSocket(plug: NormalizedPlug) {
+  return plug.category === general && plug.plugHash === 1980618587;
+}
 function cost(plug: NormalizedPlug) {
-  return plug.cost ?? (plug.category === tuning ? 0 : undefined);
+  const value =
+    plug.cost ??
+    (plug.category === tuning || emptyStatSocket(plug) ? 0 : undefined);
+  return value != null && Number.isInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+function hasContribution(plug: NormalizedPlug) {
+  return (
+    emptyStatSocket(plug) || STATS.some((name) => plug.changes?.[name] != null)
+  );
 }
 
 // Enumerate only the changes supported by this instance. Fixed combat mods,
 // masterwork and the active stat plug are already included in ItemStats.
 export function options(item: Item, allowMods: boolean): Option[] {
+  return armorOptions(item, allowMods);
+}
+
+// An inspector or restored build asks for just one assignment. The solver
+// enumerates all assignments using the same plug and energy checks.
+function armorOptions(
+  item: Item,
+  allowMods: boolean,
+  requested?: Mod[],
+): Option[] {
   const energy = item.inspector?.energy;
+  const known =
+    energy &&
+    Number.isInteger(energy.capacity) &&
+    energy.capacity > 0 &&
+    Number.isInteger(energy.used) &&
+    energy.used >= 0 &&
+    energy.used <= energy.capacity;
   let variants: Option[] = [
     {
       stats: values(item),
       mods: [],
-      free: energy ? energy.capacity - energy.used : null,
+      free: known ? energy.capacity - energy.used : null,
     },
   ];
-  if (!allowMods || !energy) return variants;
+  if (!allowMods || !known || !completeStats(item)) return variants;
   for (const s of item.sockets) {
+    const wanted = requested?.find((m) => m.index === s.index);
+    if (requested && !wanted) continue;
     const paid = cost(s);
     if (
       !s.isEnabled ||
       !s.isVisible ||
       paid == null ||
-      ![tuning, "enhancements.v2_general"].includes(s.category ?? "")
+      ![tuning, general].includes(s.category ?? "") ||
+      !hasContribution(s)
     )
       continue;
-    if (!s.changes && !s.name.startsWith("Empty ")) continue;
-    const expanded = variants.slice();
+    const expanded = wanted ? [] : variants.slice();
     for (const plug of s.reusablePlugs) {
+      if (wanted && wanted.hash !== plug.plugHash) continue;
       const required = cost(plug);
       if (
         !plug.canInsert ||
         !plug.isEnabled ||
+        !plug.isVisible ||
+        plug.index !== s.index ||
         plug.category !== s.category ||
         required == null ||
         plug.plugHash === s.plugHash ||
-        !plug.changes
+        !hasContribution(plug)
       )
         continue;
       for (const v of variants) {
         const free = v.free! + paid - required;
-        if (free < 0) continue;
         const stats = v.stats.map(
           (n, i) =>
             n - (s.changes?.[STATS[i]] ?? 0) + (plug.changes?.[STATS[i]] ?? 0),
         );
-        if (stats.some((n) => n < 0)) continue;
         expanded.push({
           stats,
           free,
@@ -198,16 +379,25 @@ export function options(item: Item, allowMods: boolean): Option[] {
     }
     variants = expanded;
   }
-  return variants;
+  // A later replacement may refund energy or offset a signed tuning change.
+  // Validate the simultaneous result, independent of socket traversal order.
+  return variants.filter(
+    (v) =>
+      !v.mods.length ||
+      (v.free != null &&
+        v.free >= 0 &&
+        v.free <= energy.capacity &&
+        v.stats.every((n) => Number.isFinite(n) && n >= 0)),
+  );
 }
 export function selectedOption(item: Item, mods: Mod[] = []) {
-  const choices = options(item, mods.length > 0);
-  return choices.find(
-    (v) =>
-      v.mods.length === mods.length &&
-      v.mods.every((m) =>
-        mods.some((n) => m.index === n.index && m.hash === n.hash),
-      ),
+  if (item.kind === "weapon")
+    return validRoll(item, mods)
+      ? { stats: values(item), free: null, mods }
+      : undefined;
+  if (new Set(mods.map((m) => m.index)).size !== mods.length) return undefined;
+  return armorOptions(item, mods.length > 0, mods).find(
+    (v) => v.mods.length === mods.length,
   );
 }
 export function modLabel(item: Item, m: Mod) {
@@ -225,16 +415,21 @@ export function bonuses(items: Item[]) {
   const names = Array.from(new Set(items.map(setName).filter(Boolean)));
   return names.map((name) => {
     const pieces = items.filter((i) => setName(i) === name);
+    const count = new Set(pieces.map((piece) => piece.slotName)).size;
     return {
       name,
-      count: pieces.length,
-      perks: pieces[0].inspector!.setBonus!.perks,
+      count,
+      // Bungie's active flags describe equipped gear, not a trial set.
+      perks: pieces[0].inspector!.setBonus!.perks.map((perk): typeof perk => ({
+        ...perk,
+        active: count >= perk.requiredCount,
+      })),
     };
   });
 }
 export function totals(items: Item[], draft: Draft, offset: number[]) {
-  return items
-    .filter((i) => i.kind === "armor")
+  return armorBySlot(items)
+    .filter((i) => i !== undefined)
     .reduce(
       (t, i) =>
         plus(t, selectedOption(i, draft.mods[i.id])?.stats ?? values(i)),
@@ -243,7 +438,9 @@ export function totals(items: Item[], draft: Draft, offset: number[]) {
 }
 export function deficits(stats: number[], targets: number[]) {
   return STATS.flatMap((s, i) =>
-    stats[i] < targets[i] ? [s + " −" + (targets[i] - stats[i])] : [],
+    targets[i] > 0 && stats[i] < targets[i]
+      ? [s + " −" + (targets[i] - stats[i])]
+      : [],
   );
 }
 export function applyItem(draft: Draft, item: Item): Draft {

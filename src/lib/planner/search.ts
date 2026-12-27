@@ -3,6 +3,7 @@ import {
   STATS,
   eligible,
   options,
+  reportedStat,
   setName,
   type Draft,
   type Item,
@@ -37,6 +38,15 @@ export type Result = {
   visited: number;
 };
 
+const noCombination =
+  "No legal combination. Check your set requirements, pins and Exotic slots.";
+
+// A proof that the constraints cannot be met can happen before the first
+// visit. Keep that outcome distinct from validation errors on the same wire.
+export function searchBlocked(result: Result) {
+  return !!result.error && result.error !== noCombination;
+}
+
 export function solve(
   { items, draft, cls, offset, excluded, character }: Request,
   budgetMs = 1600,
@@ -45,13 +55,13 @@ export function solve(
   const result: Result = { matches: [], complete: true, visited: 0 };
   const fail = (error: string) => ({ ...result, error });
   const skips = new Set([...draft.excluded, ...excluded]);
-  const valid = items.filter(
+  const eligibleItems = items.filter(
     (i) => i.kind === "armor" && eligible(i, cls) && !skips.has(i.id),
   );
-  const pins = valid.filter((i) => draft.pins.includes(i.id));
+  const pins = eligibleItems.filter((i) => draft.pins.includes(i.id));
   if (pins.length !== draft.pins.length)
     return fail(
-      "A pinned item is missing or excluded. Check your pins and Slop tags.",
+      "A pinned item is missing, unverified or excluded. Check your inventory, pins and Slop tags.",
     );
   if (new Set(pins.map((i) => i.slotName)).size !== pins.length)
     return fail("Two pieces are pinned to the same slot.");
@@ -59,6 +69,25 @@ export function solve(
     return fail("Only one Exotic armor piece can be equipped.");
   const sets = Object.entries(draft.sets).filter(([, count]) => count > 0);
   const { targets, priority, ranking = "stat" } = draft;
+  // Character-bound searches require real readings for each objective.
+  // The standalone summary ranker also accepts legacy, name-only stats.
+  const required = STATS.map((_, i) => i).filter(
+    (i) => targets[i] > 0 || priority === i,
+  );
+  const valid = character
+    ? eligibleItems.filter((item) =>
+        required.every((i) => reportedStat(item, i) !== null),
+      )
+    : eligibleItems;
+  const unchecked = pins.find((item) => !valid.includes(item));
+  if (unchecked) {
+    const missing = required
+      .filter((i) => reportedStat(unchecked, i) === null)
+      .map((i) => STATS[i]);
+    return fail(
+      `Refresh inventory to verify ${missing.join(", ")} on the pinned ${unchecked.slotName}.`,
+    );
+  }
   const edits = (r: Pick) =>
     r.mods.length + Number(draft.selected[r.item.slotName] !== r.item.id);
   const rank = (
@@ -101,6 +130,15 @@ export function solve(
     return { slot, rows };
   }).sort((a, b) => a.rows.length - b.rows.length);
   const empty = groups.filter((g) => !g.rows.length);
+  const incomplete = empty.filter((g) =>
+    eligibleItems.some((i) => i.slotName === g.slot),
+  );
+  if (incomplete.length)
+    return fail(
+      "Refresh inventory to verify the required stats for " +
+        incomplete.map((g) => g.slot).join(", ") +
+        ".",
+    );
   if (empty.length)
     return fail(
       "No eligible gear for " + empty.map((g) => g.slot).join(", ") + ".",
@@ -145,7 +183,8 @@ export function solve(
     let missing = 0;
     const upper = bounds[depth];
     for (let j = 0; j < 6; j++)
-      missing += Math.max(0, targets[j] - stats[j] - (upper?.[j] ?? 0));
+      if (targets[j] > 0)
+        missing += Math.max(0, targets[j] - stats[j] - (upper?.[j] ?? 0));
     if (
       last &&
       (missing > last.missing ||
@@ -201,9 +240,7 @@ export function solve(
     }
   }
   visit(0, false);
-  if (result.complete && !matches.length)
-    result.error =
-      "No legal combination. Check your set requirements, pins and Exotic slots.";
+  if (result.complete && !matches.length) result.error = noCombination;
   return result;
 }
 

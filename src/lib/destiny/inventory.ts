@@ -19,6 +19,7 @@ export type DestinyDisplayProperties = {
 };
 
 export type DestinyItemDefinition = {
+  stats?: { statGroupHash?: number };
   classType?: DestinyClassType;
   collectibleHash?: number;
   displayProperties?: DestinyDisplayProperties;
@@ -123,6 +124,7 @@ export type DestinyEquipableItemSetDefinition = {
 };
 
 export type DestinyDefinitionBundle = {
+  statGroups?: Record<string,{scaledStats?:{statHash:number; maximumValue:number; displayAsNumeric:boolean; displayInterpolation?:{value:number;weight:number}[]}[]}>;
   buckets?: Record<string, DestinyInventoryBucketDefinition>;
   damageTypes?: Record<string, DestinyDamageTypeDefinition>;
   equipableItemSets?: Record<string, DestinyEquipableItemSetDefinition>;
@@ -161,6 +163,9 @@ type DestinyItemReusablePlugComponent = {
 };
 
 export type DestinyProfileResponse = {
+  characterLoadouts?: {
+    data?:Record<string,{loadouts?:{items?:{itemInstanceId?:string}[]}[]}>;
+  };
   characters?: {
     data?: Record<
       string,
@@ -225,6 +230,9 @@ export type DestinyProfileResponse = {
 };
 
 export type NormalizedStat = {
+  icon?: string | null;
+  maximum?: number;
+  linear?: boolean;
   /** Intrinsic value before mod/masterwork contributions (armor only). */
   base?: number;
   display: "bar" | "number";
@@ -244,7 +252,7 @@ export type CharacterSummary = {
   stats: NormalizedStat[];
 };
 
-export type ItemLocation = "equipped" | "carried" | "vault" | "postmaster";
+export type ItemLocation = "catalog" | "equipped" | "carried" | "vault" | "postmaster";
 export type GearLocation = ItemLocation;
 export type ItemKind =
   | "weapon"
@@ -289,6 +297,8 @@ export type NormalizedIconLayers = {
 };
 
 export type NormalizedPlug = {
+  investments?: Record<number,number>;
+  enhanced?: boolean;
   cost?: number;
   changes?: Record<string, number>;
   canInsert?: boolean;
@@ -303,6 +313,7 @@ export type NormalizedPlug = {
 };
 
 export type NormalizedSocket = NormalizedPlug & {
+  role?: string;
   reusablePlugHashes: number[];
   reusablePlugs: NormalizedPlug[];
 };
@@ -327,6 +338,11 @@ export type NormalizedItemState = {
 };
 
 export type NormalizedDestinyItem = {
+  art?: string | null;
+  baseArt?: string | null;
+  family?: string;
+  flavor?: string;
+  missingState?: boolean;
   renderHash?: number;
   appliedDyes?: number[];
   bucket: NormalizedBucket;
@@ -383,7 +399,7 @@ export type ItemInspectorExtras = {
     name: string;
     equippedCount: number;
     requiredForFull: number;
-    perks: { name?: string; description: string; requiredCount: number; active: boolean }[];
+    perks: { icon?: string | null; name?: string; description: string; requiredCount: number; active: boolean }[];
   } | null;
   shader?: { name: string; icon: string | null } | null;
   ornament?: { name: string; icon: string | null } | null;
@@ -419,7 +435,26 @@ export type NormalizedDestinyInventory = {
   weapons: NormalizedWeaponItem[];
 };
 
+// Loadouts are private. Only return the instance IDs needed for advisory
+// protection. If a character's loadouts cannot be read, withhold suggestions.
+export function protectedLoadoutItems(profile:DestinyProfileResponse){
+ const characters=Object.keys(profile.characters?.data??{});
+ const loadouts=profile.characterLoadouts?.data;
+ if(!loadouts||!characters.length||characters.some(id=>!Array.isArray(loadouts[id]?.loadouts)))return null;
+ const ids=new Set<string>();
+ for(const character of Object.values(loadouts)){
+  for(const entry of character.loadouts??[]){
+   for(const i of entry.items??[]){
+    const id=i.itemInstanceId;
+    if(id&&id!=="0")ids.add(id);
+   }
+  }
+ }
+ return Array.from(ids);
+}
+
 export type DestinyInventoryApiPayload = NormalizedDestinyInventory & {
+  loadoutItems?:string[]|null;
   definitionSource: "manifest" | "manifest+entity-fallback";
   fetchedAt: string;
   manifestDefinitionCount: number;
@@ -812,7 +847,7 @@ function normalizeItemStats({
     rawStats: Object.fromEntries(
       Object.entries(
         profile.itemComponents?.stats?.data?.[itemInstanceId]?.stats ?? {},
-      ).map(([hash, stat]) => [hash, stat.value ?? 0]),
+      ).flatMap(([hash, stat]) => stat.value == null ? [] : [[hash,stat.value]]),
     ),
   });
 }
@@ -836,6 +871,7 @@ function normalizeRawStats({
         : manifestName?.trim() || "Unknown Stat";
 
       return {
+        icon: statDefinition?.displayProperties?.icon,
         display: getStatDisplayMode(name),
         hash: statHash,
         name,
@@ -846,7 +882,7 @@ function normalizeRawStats({
         value,
       };
     })
-    .filter((stat) => stat.value > 0 || (isArmor && stat.value < 0))
+    .filter((stat) => stat.value > 0 || (isArmor && (stat.value < 0 || !!ARMOR_3_STAT_NAME_BY_HASH[String(stat.hash)])))
     .sort((first, second) => first.sortOrder - second.sortOrder);
 }
 
@@ -862,12 +898,16 @@ function normalizePlug(
   const plugDefinition = getInventoryDefinition(definitions, plugHash);
 
   const changes: Record<string,number> = {};
+  const investments:Record<number,number>={};
   for (const stat of plugDefinition?.investmentStats ?? []) {
+    if(stat.statTypeHash && !stat.isConditionallyActive && stat.value && stat.statTypeHash!==3578062600) investments[stat.statTypeHash] = stat.value;
     const name = ARMOR_3_STAT_NAME_BY_HASH[String(stat.statTypeHash)];
     if (name && !stat.isConditionallyActive && stat.value != null) changes[name] = stat.value;
   }
   return {
     ...(Object.keys(changes).length ? {changes} : {}),
+    ...(Object.keys(investments).length ? {investments} : {}),
+    enhanced: plugDefinition?.itemTypeDisplayName?.startsWith("Enhanced") || undefined,
     cost: plugDefinition?.plug?.energyCost?.energyCost,
     category: plugDefinition?.plug?.plugCategoryIdentifier ?? null,
     description: plugDefinition?.displayProperties?.description ?? null,
@@ -901,7 +941,7 @@ function normalizeSockets({
     profile.itemComponents?.reusablePlugs?.data?.[itemInstanceId]?.plugs ?? {};
 
   return socketComponent.flatMap((socket, index) => {
-    if (socket.plugHash == null) {
+    if (socket.plugHash == null && !socket.isVisible) {
       return [];
     }
 
@@ -911,7 +951,8 @@ function normalizeSockets({
       .filter((plugHash): plugHash is number => plugHash != null);
 
     return {
-      ...normalizePlug(definitions, socket.plugHash, index, socket),
+      ...normalizePlug(definitions, socket.plugHash ?? 0, index, socket),
+      ...(socket.plugHash == null ? {name:"Empty socket"} : {}),
       reusablePlugHashes,
       reusablePlugs: candidates.flatMap(plug => plug.plugItemHash == null ? [] : [{
         ...normalizePlug(definitions, plug.plugItemHash, index, {isEnabled:plug.enabled}),
@@ -1126,13 +1167,11 @@ function buildInspectorExtras({
   instance,
   kind,
   sockets,
-  stats,
 }: {
   definition: DestinyItemDefinition;
   instance: DestinyItemInstanceComponent | undefined;
   kind: ItemKind;
   sockets: NormalizedSocket[];
-  stats: NormalizedStat[];
 }): ItemInspectorExtras | null {
   const extras: ItemInspectorExtras = {};
 
@@ -1156,11 +1195,7 @@ function buildInspectorExtras({
     const ornament = findPlugByCategory(sockets, /ornament|skin/);
     if (ornament) extras.ornament = {name:ornament.name, icon:ornament.icon};
     if (intrinsic) {
-      const ranked = stats
-        .filter((stat) => stat.value > 0)
-        .sort((first, second) => second.value - first.value);
-      // The intrinsic description usually states the authoritative focus
-      // ("Primary Stat: X Secondary Stat: Y"); fall back to the top stats.
+      // A tuned roll can change stat rank without changing the archetype.
       const description = intrinsic.description ?? "";
       const primaryMatch = description.match(/primary stat:\s*([a-z]+)/i);
       const secondaryMatch = description.match(/secondary stat:\s*([a-z]+)/i);
@@ -1168,8 +1203,8 @@ function buildInspectorExtras({
         name: intrinsic.name,
         description: intrinsic.description,
         icon: intrinsic.icon,
-        primaryStat: primaryMatch?.[1] ?? ranked[0]?.name ?? null,
-        secondaryStat: secondaryMatch?.[1] ?? ranked[1]?.name ?? null,
+        primaryStat: primaryMatch?.[1] ?? null,
+        secondaryStat: secondaryMatch?.[1] ?? null,
       };
     }
   }
@@ -1221,6 +1256,14 @@ function normalizeItem({
     itemInstanceId,
     profile,
   });
+  const scale = getByHash(definitions.statGroups,definition.stats?.statGroupHash);
+  for(const stat of stats){
+    const info=scale?.scaledStats?.find(s=>s.statHash===stat.hash);
+    if (!info) continue;
+    stat.maximum=info.maximumValue;
+    stat.display=info.displayAsNumeric?"number":"bar";
+    stat.linear=!!info.displayInterpolation?.length&&info.displayInterpolation.every(p=>p.value===p.weight);
+  }
   if (kind === "armor") {
     applyArmorStatBases({ definitions, sockets, stats });
   }
@@ -1241,6 +1284,11 @@ function normalizeItem({
       definition.flavorText ??
       null,
     gearTier,
+    art:styleOverrideDefinition?.screenshot??definition.screenshot,
+    baseArt:definition.screenshot,
+    family:definition.itemTypeDisplayName,
+    flavor:definition.flavorText,
+    missingState:item.state==null||undefined,
     renderHash: item.overrideStyleItemHash || item.itemHash,
     appliedDyes: isEquipped && characterId && kind==="armor" ?
       profile.characterRenderData?.data?.[characterId]?.peerView?.equipment
@@ -1268,12 +1316,12 @@ function normalizeItem({
     slot,
     slotName: slot.name,
     sockets,
-    statTotal: stats.reduce((total, stat) => total + stat.value, 0),
+    statTotal: stats.reduce((total, stat) => total + (kind !== "armor" || ARMOR_3_STAT_NAME_BY_HASH[String(stat.hash)] ? stat.value : 0), 0),
     stats,
     state: normalizeItemState({ definition, instance, item }),
     tier: rarity,
     weaponTier: kind === "weapon" ? gearTier : null,
-    inspector: buildInspectorExtras({ definition, instance, kind, sockets, stats }),
+    inspector: buildInspectorExtras({ definition, instance, kind, sockets }),
   };
 }
 
@@ -1383,6 +1431,7 @@ function applySetBonuses(
         const required = perk.requiredSetCount ?? 0;
         return {
           active: equippedCount >= required,
+          icon: sandbox?.displayProperties?.icon,
           description: sandbox?.displayProperties?.description ?? "",
           name: sandbox?.displayProperties?.name,
           requiredCount: required,

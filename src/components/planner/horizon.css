@@ -1,0 +1,76 @@
+/* The pixel scene stays put behind the whole planner while the page scrolls. */
+.planner .horizon {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: -2;
+  height: 100lvh;
+  overflow: hidden;
+  background: #0a0f1c;
+  pointer-events: none;
+}
+.planner .horizon canvas {
+  display: block;
+  max-width: none;
+  image-rendering: pixelated;
+}
+/* Titles and gear get their own backing, so the scene can stay bright between. */
+.planner .observatory::before,
+.planner .arsenal[data-tray]::before,
+.planner .arsenal[data-tray] ~ footer::before {
+  content: "";
+  position: absolute;
+  inset: 0 -100vmax;
+  z-index: -1;
+  pointer-events: none;
+}
+.planner .observatory::before {
+  bottom: auto;
+  height: 176px;
+  background: linear-gradient(#090d14eb 60%, #090d1499 84%, transparent);
+}
+/* A long build name can push these below the backing. */
+.planner .observatory .title-actions .subtle,
+.planner .observatory .draft-state {
+  background: #0b1018e6;
+}
+.planner .observatory h1 {
+  text-shadow:
+    0 0 3px #090d14,
+    0 0 10px #090d14,
+    0 0 18px #090d14;
+}
+.planner .arsenal[data-tray],
+.planner .arsenal[data-tray] ~ footer {
+  position: relative;
+}
+.planner .arsenal[data-tray]::before,
+.planner .arsenal[data-tray] ~ footer::before {
+  background: #090d14f2;
+}
+.planner .arsenal[data-tray]::before {
+  border-top: 1px solid var(--line);
+}
+.planner .arsenal[data-tray] ~ footer::before {
+  /* Reaches past the footer's border to meet the tray above it. */
+  inset-block: -41px -8px;
+}
+.planner .pixel-thumb {
+  display: block;
+  image-rendering: pixelated;
+}
+/* Dragging the scene must not select the page's text. */
+[data-stretching] .planner,
+[data-stretching] .planner * {
+  user-select: none;
+  cursor: grabbing;
+}
+@media (max-width: 1100px) {
+  .planner .observatory::before {
+    height: 240px;
+  }
+}
+@media (max-width: 380px) {
+  .planner .observatory::before {
+    height: 320px;
+  }
+}

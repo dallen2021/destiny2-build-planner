@@ -1,0 +1,278 @@
+/* Targets, optimizer results, build comparison and saved build preview. */
+.planner .field {
+  display: grid;
+  gap: 6px;
+  color: var(--soft);
+}
+.planner :is(.field input, .goal input[type="number"]) {
+  width: 100%;
+  height: var(--control);
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: #0b1018;
+  color: var(--paper);
+}
+.planner form {
+  display: grid;
+  gap: 14px;
+}
+.planner .goal {
+  display: grid;
+  grid-template-columns: 20px 6.6em minmax(0, 1fr) 72px;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+}
+.planner .goal-name {
+  line-height: 1.2;
+  font-weight: 560;
+}
+.planner .goal-name small {
+  display: block;
+  color: var(--soft);
+  font-size: 12.5px;
+  font-weight: 420;
+}
+.planner .goal input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  height: var(--control);
+}
+.planner .goal input[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+.planner .pref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 4px 0;
+}
+.planner .pref-row small {
+  color: var(--soft);
+}
+.planner .pref-row .planner-select {
+  flex: 0 1 210px;
+}
+.planner .check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 8px 0;
+}
+.planner .check-row input {
+  margin-top: 2px;
+}
+.planner .check-row small {
+  display: block;
+  color: var(--soft);
+  font-size: 13px;
+}
+
+.planner .diff {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+}
+.planner .diff :is(th, td) {
+  height: 36px;
+  padding: 0 0 0 10px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 420;
+  text-align: right;
+  white-space: nowrap;
+}
+.planner .diff thead th {
+  color: var(--soft);
+  font-size: 13px;
+}
+.planner .diff th:first-child {
+  padding-left: 0;
+  text-align: left;
+}
+.planner .diff tbody th .stat-glyph {
+  margin-right: 9px;
+}
+.planner .diff td b {
+  font: 600 20px/1 var(--display);
+}
+.planner .diff [data-short] td b {
+  color: var(--bad);
+}
+.planner .stat-reasons {
+  color: var(--soft);
+  font-size: 13px;
+}
+.planner .check-again {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: 13px;
+}
+.planner .diff .target {
+  color: var(--soft);
+}
+.planner .diff .target :is(svg, .negative) {
+  display: inline-block;
+  min-width: 26px;
+  margin-left: 6px;
+}
+.planner .diff .target svg {
+  color: var(--good);
+  vertical-align: -2px;
+}
+.planner .piece-list {
+  display: grid;
+}
+.planner .piece-list li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--line);
+}
+.planner .piece-list li > div {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+}
+.planner .piece-list strong {
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+.planner .piece-list small {
+  color: var(--soft);
+  font-size: 13px;
+}
+.planner .piece-list small.ice {
+  color: var(--ice);
+}
+.planner .piece-list small.negative {
+  color: var(--bad);
+}
+.planner .piece-list li > svg {
+  flex: none;
+  color: var(--ice);
+}
+.planner .piece-list [data-same] strong {
+  color: var(--soft);
+}
+
+.planner .options {
+  display: flex;
+  gap: 8px;
+}
+.planner .options button {
+  flex: 1;
+  min-width: 0;
+  min-height: 56px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  text-align: left;
+}
+.planner .options button:hover {
+  border-color: var(--gold);
+}
+.planner .options button[aria-pressed="true"] {
+  border-color: var(--gold);
+  background: #f4cb8222;
+}
+.planner .options :is(strong, small) {
+  display: block;
+}
+.planner .options strong {
+  font-weight: 580;
+}
+.planner .options small {
+  color: var(--soft);
+  font-size: 13px;
+}
+.planner .result-note {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.planner .result-note strong svg {
+  display: inline;
+  vertical-align: -3px;
+}
+.planner .result-note small {
+  display: block;
+  color: var(--soft);
+  font-size: 13px;
+}
+.planner section[aria-label="Selected combination"] {
+  display: grid;
+  gap: 14px;
+}
+.planner .facts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.planner .facts > div {
+  padding: 8px 12px;
+  background: #ffffff0d;
+}
+.planner .facts dt {
+  color: var(--soft);
+  font-size: 13px;
+}
+.planner .facts dd {
+  font: 600 21px/1.2 var(--display);
+}
+.planner .set-changes {
+  display: grid;
+  gap: 4px;
+}
+.planner .sub-plugs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+  gap: 8px;
+}
+.planner .sub-plugs li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.planner .sub-plugs img {
+  width: 34px;
+  height: 34px;
+}
+@media (max-width: 480px) {
+  .planner .goal {
+    grid-template-columns: 20px 5.3em minmax(0, 1fr) 64px;
+    gap: 8px;
+  }
+  .planner .goal input[type="number"] {
+    padding: 0 8px;
+  }
+  .planner .diff :is(th, td) {
+    padding-left: 5px;
+    font-size: 13px;
+  }
+  .planner .diff thead th {
+    font-size: 12px;
+  }
+  .planner .diff tbody th .stat-glyph {
+    margin-right: 4px;
+  }
+  .planner .diff .target :is(svg, .negative) {
+    min-width: 0;
+    margin-left: 3px;
+  }
+  .planner .facts > div {
+    padding: 7px 9px;
+  }
+  .planner .options small {
+    font-size: 12.5px;
+  }
+  .planner .options button {
+    padding: 7px 8px;
+  }
+}

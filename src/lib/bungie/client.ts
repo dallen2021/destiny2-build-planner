@@ -10,6 +10,7 @@ export const DESTINY_PROFILE_COMPONENTS = [
   "ProfileCurrencies",
   "CharacterInventories",
   "CharacterEquipment",
+  "CharacterLoadouts",
   "CharacterRenderData",
   "ItemInstances",
   "ItemPerks",

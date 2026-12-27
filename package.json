@@ -10,7 +10,6 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "render:horizon": "node scripts/renderHorizon.mjs",
     "docs:bungie-api": "node scripts/generateBungieApiDocs.js"
   },
   "keywords": [

@@ -1,41 +1,107 @@
-import { useState } from "react";
 import {
-  Archive,
-  Check,
-  ChevronsRight,
-  LockKeyhole,
+  useState,
+  useMemo,
+  useRef,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import {
+  ArrowLeftRight,
+  Copy,
+  LayoutGrid,
+  List,
   Pin,
-  PinOff,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { ITEM_TAGS, type ItemTag, type ItemTagMap } from "@/lib/destiny/tags";
-import { evaluateVaultItems } from "@/lib/destiny/vault-clean";
+import { ITEM_TAGS, type ItemTagMap } from "@/lib/destiny/tags";
+import { reviewVault } from "@/lib/destiny/vault-clean";
 import {
   SLOTS,
   WEAPONS,
-  STATS,
-  modLabel,
-  selectedOption,
   setName,
-  values,
   type Draft,
   type Item,
 } from "@/lib/planner/model";
-import { Icon, Select, StatIcon } from "./parts";
+import { game, selectedRoll } from "@/lib/planner/gear";
+import { GameImage, Icon, Select, statesBeyond } from "./parts";
 
-export const slots = [...SLOTS, ...WEAPONS];
-const labels = [
-  "Helmet",
-  "Gauntlets",
-  "Chest",
-  "Legs",
-  "Class item",
-  "Kinetic",
-  "Energy",
-  "Power",
+export const slots = [...WEAPONS, ...SLOTS];
+export const defaults = {
+  query: "",
+  filters: [] as string[],
+  sort: "default",
+  group: "slot",
+  active: false,
+  list: false,
+  limit: 80,
+  pair: [] as string[],
+};
+export type Browse = typeof defaults;
+
+const reviewGroups = [
+  ["Review", "Worth a look. Nothing protects these."],
+  ["Verify", "Data is incomplete. Check in game first."],
+  ["Keep", "The signals favor keeping these."],
+  ["Protected", "Equipped, locked, saved, tagged or otherwise in use."],
+] as const;
+const elements = ["Kinetic", "Arc", "Solar", "Void", "Stasis", "Strand"];
+// Choices within a group widen the search. Each further group narrows it.
+const facetGroups: [string, string[]][] = [
+  [
+    "Status",
+    [
+      "Draft",
+      "Used",
+      "Pinned",
+      "Excluded",
+      "Duplicates",
+      "Masterwork",
+      "Locked",
+    ],
+  ],
+  ["Location", ["equipped", "carried", "vault"]],
+  ["Rarity", ["Exotic", "Legendary"]],
+  ["Element", elements],
+  ["Tags", [...ITEM_TAGS]],
 ];
+const setPrefix = "Set: ";
+const facetLabel = (f: string) =>
+  f === "Used"
+    ? "In a saved build"
+    : f === "Draft"
+      ? "In draft"
+      : f[0].toUpperCase() + f.slice(1);
+export function meets(filters: string[], facets: Set<string>) {
+  const groups = new Map<string, boolean>();
+  for (const f of filters) {
+    const has = facets.has(f);
+    const group = reviewGroups.some(([g]) => g === f)
+      ? "Review"
+      : f.startsWith(setPrefix)
+        ? "Set"
+        : (facetGroups.find(([, list]) => list.includes(f))?.[0] ?? f);
+    groups.set(group, has || !!groups.get(group));
+  }
+  return Array.from(groups.values()).every(Boolean);
+}
+// Phones type curly apostrophes; item names use straight ones.
+const plain = (text: string) => text.toLowerCase().replace(/[‘’]/g, "'");
+export function perkMatch(item: Item, query: string, installedOnly: boolean) {
+  if (query.length < 3 || plain(item.name).includes(query)) return;
+  for (const s of item.sockets)
+    if (plain(s.name).includes(query)) return { name: s.name, installed: true };
+  if (!installedOnly)
+    for (const s of item.sockets)
+      for (const p of s.reusablePlugs)
+        if (plain(p.name).includes(query))
+          return p.canInsert && p.isEnabled
+            ? { name: p.name, installed: false }
+            : undefined;
+}
+
 export function Inventory({
   items,
   selected,
@@ -46,65 +112,95 @@ export function Inventory({
   tags,
   draft,
   used,
-  vault = false,
-  fullscreen = false,
+  protectedBy,
+  incomplete,
+  vault,
+  fullscreen,
+  browse,
+  update,
+  identify,
+  find,
 }: {
   items: Item[];
   selected: Item[];
   slot: string;
-  choose: (s: string) => void;
-  inspect: (item: Item) => void;
+  choose: (slot: string) => void;
+  inspect: (item: Item, other?: string) => void;
   peek: (item?: Item) => void;
   tags: ItemTagMap;
   draft: Draft;
   used: Set<string>;
-  vault?: boolean;
-  fullscreen?: boolean;
+  protectedBy: Map<string, string[]>;
+  incomplete: boolean;
+  vault: boolean;
+  fullscreen: boolean;
+  browse: Browse;
+  update: (patch: Partial<Browse>) => void;
+  identify: (i: Item) => string;
+  find: (query: string) => void;
 }) {
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState("");
-  const [sort, setSort] = useState("default");
-  const [expanded, expand] = useState(false);
-  const equipped = new Set(selected.map((i) => i.id));
-  const recs = new Map(
-    (vault ? evaluateVaultItems(items, tags) : []).map((r) => [r.itemId, r]),
+  const { query, filters, sort, active, group, pair } = browse;
+  const list = vault || browse.list;
+  const [pairing, start] = useState(false);
+  const [tip, showTip] = useState("");
+  const [filtering, showFilters] = useState(false);
+  const [cursor, moveCursor] = useState("");
+  const root = useRef<HTMLElement>(null);
+  const reports = useMemo(
+    () =>
+      vault
+        ? reviewVault(items, tags, protectedBy, incomplete)
+        : new Map<string, { group: string; reasons: string[] }>(),
+    [items, tags, protectedBy, vault, incomplete],
   );
-  const status = (item: Item) =>
-    used.has(item.id) || equipped.has(item.id)
-      ? "save"
-      : recs.get(item.id)?.action;
-  const filtered = items.filter(
-    (i) =>
-      (!slot || i.slotName === slot) &&
-      (!vault || i.location === "vault") &&
-      (!filter ||
-        (filter === "Used"
-          ? used.has(i.id)
-          : filter === "Pinned"
-            ? draft.pins.includes(i.id)
-            : filter === "Excluded"
-              ? draft.excluded.includes(i.id)
-              : [
-                  i.rarity,
-                  i.location,
-                  status(i),
-                  ...(tags[i.id] ?? []),
-                ].includes(filter))) &&
+  const copies = useMemo(() => {
+    const counts = new Map<number, Item[]>();
+    for (const i of items)
+      counts.set(i.itemHash, [...(counts.get(i.itemHash) ?? []), i]);
+    return counts;
+  }, [items]);
+  const ids = new Set(selected.map((i) => i.id));
+  const sets = useMemo(
+    () => Array.from(new Set(items.map(setName).filter(Boolean))).sort(),
+    [items],
+  );
+  const needle = plain(query.trim());
+  const found = items.filter((i) => {
+    const facets = [
+      i.rarity,
+      i.location,
+      reports.get(i.id)?.group,
+      setName(i) && setPrefix + setName(i),
+      ...(tags[i.id] ?? []),
+      used.has(i.id) && "Used",
+      draft.pins.includes(i.id) && "Pinned",
+      draft.excluded.includes(i.id) && "Excluded",
+      i.state.masterworked && "Masterwork",
+      i.state.locked && "Locked",
+      ids.has(i.id) && "Draft",
+      (copies.get(i.itemHash)?.length ?? 0) > 1 && "Duplicates",
+      i.damageType.name,
+    ].filter((f): f is string => !!f);
+    if (!meets(filters, new Set(facets))) return false;
+    if (!needle) return true;
+    const text = plain(
       [
         i.name,
         i.slotName,
-        setName(i),
-        i.damageType.name,
-        ...(tags[i.id] ?? []),
+        i.family,
+        i.className,
+        i.itemHash,
+        identify(i),
+        ...facets,
         ...i.sockets.flatMap((s) => [
           s.name,
-          ...s.reusablePlugs.map((p) => p.name),
+          ...(!active ? s.reusablePlugs.map((p) => p.name) : []),
         ]),
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.toLowerCase().trim()),
-  );
+      ].join(" "),
+    );
+    return needle.split(/\s+/).every((q) => text.includes(q));
+  });
+  const filtered = found.filter((i) => !slot || i.slotName === slot);
   filtered.sort((a, b) =>
     sort === "name"
       ? a.name.localeCompare(b.name)
@@ -112,379 +208,529 @@ export function Inventory({
         ? b.statTotal - a.statTotal
         : sort === "tier"
           ? (b.gearTier ?? 0) - (a.gearTier ?? 0)
-          : Number(equipped.has(b.id)) - Number(equipped.has(a.id)) ||
-            Number(b.rarity === "Exotic") - Number(a.rarity === "Exotic") ||
-            (b.gearTier ?? 0) - (a.gearTier ?? 0),
+          : sort === "power"
+            ? (b.power ?? 0) - (a.power ?? 0)
+            : vault
+              ? (copies.get(b.itemHash)?.length ?? 0) -
+                  (copies.get(a.itemHash)?.length ?? 0) ||
+                a.name.localeCompare(b.name)
+              : Number(ids.has(b.id)) - Number(ids.has(a.id)) ||
+                Number(b.rarity === "Exotic") - Number(a.rarity === "Exotic") ||
+                (b.gearTier ?? 0) - (a.gearTier ?? 0),
   );
-  const shown = expanded ? filtered : filtered.slice(0, fullscreen ? 60 : 10);
+  const limit = fullscreen ? browse.limit : browse.limit - 68;
+  const shown = filtered.slice(0, limit);
+  const section = (i: Item) =>
+    !fullscreen
+      ? ""
+      : vault
+        ? (reports.get(i.id)?.group ?? "Verify")
+        : group === "owner"
+          ? identify(i).split(" · ")[0]
+          : group === "slot"
+            ? i.slotName
+            : "All gear";
+  const headings = Array.from(new Set(shown.map(section))).sort((a, b) => {
+    const order: string[] = vault ? reviewGroups.map(([g]) => g) : slots;
+    return order.indexOf(a) - order.indexOf(b);
+  });
+  const chosen = pair
+    .map((id) => items.find((i) => i.id === id))
+    .filter((i): i is Item => !!i);
+  function filter(v: string) {
+    if (v)
+      update({
+        filters: filters.includes(v)
+          ? filters.filter((f) => f !== v)
+          : [...filters, v],
+      });
+  }
+  function clear() {
+    update({ query: "", filters: [], active: false });
+    choose("");
+  }
+  // The results are one Tab stop. Arrow keys follow what is on screen, so they
+  // cross sections and work the same in the grid and the list.
+  function move(e: KeyboardEvent<HTMLElement>) {
+    if (e.key === "Escape") {
+      peek();
+      showTip("");
+      return;
+    }
+    const tiles = Array.from(
+      root.current?.querySelectorAll<HTMLButtonElement>(".open-gear") ?? [],
+    );
+    const index = tiles.indexOf(e.target as HTMLButtonElement);
+    if (index < 0) return;
+    let next: HTMLButtonElement | undefined;
+    if (e.key === "ArrowLeft") next = tiles[index - 1];
+    else if (e.key === "ArrowRight") next = tiles[index + 1];
+    else if (e.key === "Home") next = tiles[0];
+    else if (e.key === "End") next = tiles[tiles.length - 1];
+    else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      const down = e.key === "ArrowDown";
+      const from = tiles[index].getBoundingClientRect();
+      const x = from.left + from.width / 2;
+      let best = Infinity;
+      for (const tile of tiles) {
+        const box = tile.getBoundingClientRect();
+        const dy = down ? box.top - from.top : from.top - box.top;
+        if (dy < 8) continue;
+        const score = dy * 4 + Math.abs(box.left + box.width / 2 - x);
+        if (score < best) {
+          best = score;
+          next = tile;
+        }
+      }
+    } else return;
+    e.preventDefault();
+    next?.focus();
+  }
+  const stop = shown.some((i) => i.id === cursor)
+    ? cursor
+    : shown.find((i) => section(i) === headings[0])?.id;
+  const picking = pairing || chosen.length > 0;
+  function tile(i: Item) {
+    const report = reports.get(i.id);
+    const pos = pair.indexOf(i.id);
+    const pinned = draft.pins.includes(i.id);
+    const marks = [
+      ids.has(i.id) && "In draft",
+      pinned && "Pinned",
+      draft.excluded.includes(i.id) && "Excluded",
+      used.has(i.id) && "Saved",
+      ...(tags[i.id] ?? []).map(facetLabel),
+    ].filter((m): m is string => !!m);
+    const hit = needle ? perkMatch(i, needle, active) : undefined;
+    const hitText =
+      hit && hit.name + (hit.installed ? " · Installed" : " · Can select");
+    const label = [
+      i.name,
+      identify(i),
+      statesBeyond(i, identify(i)),
+      ...marks,
+      hitText,
+      report?.group,
+      ...(report?.reasons ?? []),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const roll = selectedRoll(i).slice(-3);
+    const blocked =
+      pos < 0 &&
+      chosen.length > 0 &&
+      (chosen.length >= 2 || chosen[0].slotName !== i.slotName);
+    return (
+      <article
+        key={i.id}
+        className="gear-cell"
+        data-draft={ids.has(i.id) || undefined}
+        data-paired={pos >= 0 || undefined}
+        data-excluded={draft.excluded.includes(i.id) || undefined}
+      >
+        <button
+          className="open-gear"
+          aria-label={label}
+          tabIndex={stop === i.id ? 0 : -1}
+          onClick={() => {
+            showTip("");
+            inspect(i);
+          }}
+          onPointerEnter={(e) => {
+            if (e.pointerType === "mouse") {
+              peek(i);
+              showTip(i.id);
+            }
+          }}
+          onPointerLeave={() => {
+            peek();
+            showTip("");
+          }}
+          onFocus={(e) => {
+            moveCursor(i.id);
+            peek(i);
+            if (e.target.matches(":focus-visible")) showTip(i.id);
+          }}
+          onBlur={() => {
+            peek();
+            showTip("");
+          }}
+        >
+          <Icon item={i} />
+          <span className="cell-info">
+            {!list && ids.has(i.id) && <em>In draft</em>}
+            <strong data-exotic={i.rarity === "Exotic" || undefined}>
+              {i.name}
+            </strong>
+            <small>
+              {identify(i)}
+              {i.kind === "armor" ? " · " + i.statTotal : ""}
+              {!list && pinned && <Pin size={11} aria-hidden="true" />}
+            </small>
+            {hitText && <small className="hit">{hitText}</small>}
+            {list && marks.length > 0 && (
+              <small className="ice">{marks.join(" · ")}</small>
+            )}
+          </span>
+          {list && !vault && (
+            <span className="cell-more">
+              <span className="states">{statesBeyond(i, identify(i))}</span>
+              <span>{roll.map((p) => p.name).join(" · ") || setName(i)}</span>
+            </span>
+          )}
+          {report && (
+            <span className="reasons" data-group={report.group}>
+              {report.reasons.map((r) => (
+                <span key={r}>
+                  {report.group === "Protected" && (
+                    <ShieldCheck size={13} aria-hidden="true" />
+                  )}
+                  {r}
+                </span>
+              ))}
+            </span>
+          )}
+        </button>
+        {tip === i.id && !list && (
+          <span className="tile-tip" role="tooltip">
+            <strong>{i.name}</strong>
+            <span className="states">
+              {[identify(i), statesBeyond(i, identify(i)), ...marks]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+            <span>{roll.map((p) => p.name).join(" · ") || setName(i)}</span>
+          </span>
+        )}
+        {picking && (
+          <button
+            className="pick-copy"
+            disabled={blocked}
+            aria-pressed={pos >= 0}
+            aria-label={"Compare " + i.name + " · " + identify(i)}
+            onClick={() =>
+              update({
+                pair:
+                  pos >= 0 ? pair.filter((id) => id !== i.id) : [...pair, i.id],
+              })
+            }
+          >
+            {pos < 0 ? "+" : pos ? "B" : "A"}
+          </button>
+        )}
+      </article>
+    );
+  }
+  // Vault Clean keeps copies of one item together, with a single way to compare them.
+  function clusters(list: Item[]): ReactNode[] {
+    const groups = new Map<number, Item[]>();
+    for (const i of list)
+      groups.set(i.itemHash, [...(groups.get(i.itemHash) ?? []), i]);
+    return Array.from(groups, ([hash, group]) => {
+      const all = copies.get(hash) ?? group;
+      const cells = group.map(tile);
+      if (all.length < 2) return cells;
+      return (
+        <div className="copy-group" key={hash}>
+          <div>
+            <span>
+              <Copy size={13} aria-hidden="true" /> {all.length} copies of{" "}
+              {group[0].name}
+              {group.length < all.length &&
+                " · " + (all.length - group.length) + " not in this list"}
+            </span>
+            <button
+              className="text-link"
+              aria-label={"Compare copies of " + group[0].name}
+              onClick={() =>
+                inspect(group[0], all.find((d) => d !== group[0])?.id)
+              }
+            >
+              <ArrowLeftRight size={14} aria-hidden="true" />
+              Compare
+            </button>
+          </div>
+          {cells}
+        </div>
+      );
+    });
+  }
+  const counts = new Map<string, number>();
+  for (const i of found)
+    counts.set(i.slotName, (counts.get(i.slotName) ?? 0) + 1);
+  const chips = (list: readonly string[]) =>
+    list.map((f) => (
+      <button
+        key={f}
+        className="chip"
+        aria-pressed={filters.includes(f)}
+        onClick={() => filter(f)}
+      >
+        {elements.includes(f) && <GameImage path={game.damage[f]?.icon} />}
+        {facetLabel(f.replace(setPrefix, ""))}
+      </button>
+    ));
   return (
     <section
-      className="inventory"
+      ref={root}
+      className="arsenal"
+      data-tray={!fullscreen || undefined}
+      data-list={list || undefined}
+      data-picking={picking || undefined}
+      data-filtering={filtering || undefined}
       aria-label={vault ? "Vault Clean" : "Available gear"}
     >
-      <div className="inv-heading">
-        <h2>
-          {vault ? "Vault Clean" : fullscreen ? "Inventory" : "Gear inventory"}{" "}
-          <span>{filtered.length}</span>
-        </h2>
-        <div className="filters">
+      {vault && (
+        <div className="review">
+          <p>
+            Advice only. This app can’t dismantle, move or lock anything.
+            {incomplete &&
+              " Some protections couldn’t be checked, so suggestions are paused."}
+          </p>
+          <div className="review-groups" role="group" aria-label="Review group">
+            {reviewGroups.map(([g, hint]) => (
+              <button
+                key={g}
+                data-group={g}
+                onClick={() => filter(g)}
+                aria-pressed={filters.includes(g)}
+              >
+                <b>
+                  {
+                    Array.from(reports.values()).filter((r) => r.group === g)
+                      .length
+                  }
+                </b>
+                <strong>{g}</strong>
+                <small>{hint}</small>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      <div className="browser-tools">
+        <div className="search-row">
           <label className="finder">
-            <Search size={16} />
+            <Search size={17} aria-hidden="true" />
             <input
+              aria-label="Search gear and perks"
+              placeholder="Search gear, perks, sets"
               type="search"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search gear, perks…"
-              aria-label="Search gear and perks"
+              onChange={(e) => update({ query: e.target.value })}
             />
           </label>
-          <Select
-            label="Filter gear"
-            value={filter}
-            onChange={setFilter}
-            icon={<SlidersHorizontal size={15} />}
+          <button
+            className="ghost"
+            aria-expanded={filtering}
+            onClick={() => showFilters(!filtering)}
           >
-            <option value="">Filter</option>
-            {vault ? (
-              <>
-                <option value="save">Protected / keep</option>
-                <option value="review">Review</option>
-                <option value="delete-candidate">Check manually</option>
-              </>
-            ) : (
-              <>
-                <option value="vault">Vault</option>
-                <option value="equipped">Equipped</option>
-                <option value="carried">Carried</option>
-                <option value="Pinned">Pinned</option>
-                <option value="Excluded">Excluded</option>
-              </>
+            <SlidersHorizontal size={16} aria-hidden="true" />
+            Filters
+            {filters.length > 0 && (
+              <span className="count">{filters.length}</span>
             )}
-            <option value="Exotic">Exotic</option>
-            <option value="Legendary">Legendary</option>
-            <option value="Used">Used in a build</option>
-            {ITEM_TAGS.map((tag) => (
-              <option key={tag} value={tag}>
-                Tag · {tag}
+          </button>
+          <Select
+            label="Sort gear"
+            value={sort}
+            onChange={(sort) => update({ sort })}
+          >
+            {[
+              vault ? "Copies first" : "Recommended",
+              "Name",
+              "Stat total",
+              "Tier",
+              "Power",
+            ].map((s, i) => (
+              <option
+                key={s}
+                value={["default", "name", "total", "tier", "power"][i]}
+              >
+                {s}
               </option>
             ))}
           </Select>
-          <Select label="Sort gear" value={sort} onChange={setSort}>
-            <option value="default">Recommended</option>
-            <option value="name">Name</option>
-            <option value="total">Stat total</option>
-            <option value="tier">Tier</option>
-          </Select>
-        </div>
-      </div>
-      {vault && (
-        <p className="muted">
-          Advisory only. Equipped, locked and saved items stay protected, as do
-          Peak, Keep and Build tags. Review suggestions in-game.
-        </p>
-      )}
-      <div className="slot-tabs">
-        {["", ...slots].map((s, i) => (
+          {fullscreen && !vault && (
+            <Select
+              label="Group gear"
+              value={group}
+              onChange={(group) => update({ group })}
+            >
+              <option value="slot">By slot</option>
+              <option value="owner">By owner</option>
+              <option value="all">Ungrouped</option>
+            </Select>
+          )}
+          {!vault && (
+            <button
+              className="square ghost"
+              onClick={() => update({ list: !list })}
+              aria-label={list ? "Grid view" : "List view"}
+              title={list ? "Grid view" : "List view"}
+            >
+              {list ? <LayoutGrid size={17} /> : <List size={17} />}
+            </button>
+          )}
           <button
-            aria-pressed={slot === s}
-            key={s}
+            className="ghost"
+            aria-pressed={picking}
+            aria-label={picking ? "Stop comparing" : "Compare items"}
             onClick={() => {
-              choose(s);
-              expand(false);
+              start(!picking);
+              update({ pair: [] });
             }}
           >
-            {i ? labels[i - 1] : "All gear"}
-          </button>
-        ))}
-      </div>
-      <div className="inventory-grid">
-        {shown.map((item) => {
-          const active = equipped.has(item.id);
-          const rec = recs.get(item.id);
-          return (
-            <button
-              className={"candidate" + (active ? " current" : "")}
-              key={item.id}
-              onClick={() => inspect(item)}
-              onMouseEnter={() => peek(item)}
-              onMouseLeave={() => peek()}
-              onFocus={() => peek(item)}
-              onBlur={() => peek()}
-              title={item.name + " · " + item.location}
-            >
-              <Icon item={item} />
-              <span className="candidate-body">
-                <b className={item.rarity === "Exotic" ? "gold" : ""}>
-                  {item.name}
-                </b>
-                <small>
-                  {item.rarity} ·{" "}
-                  {item.kind === "armor"
-                    ? item.statTotal + " stats"
-                    : (item.damageType.name ?? item.slotName)}
-                </small>
-                <small className={active ? "positive" : ""}>
-                  {active ? (
-                    <>
-                      <Check size={12} /> In build
-                    </>
-                  ) : (
-                    <>
-                      <Archive size={12} />
-                      {item.location}
-                    </>
-                  )}
-                  {item.state.locked && <LockKeyhole size={11} />}
-                  {draft.pins.includes(item.id) && <Pin size={12} />}
-                  {draft.excluded.includes(item.id) && " · Excluded"}
-                  {(tags[item.id] ?? []).length > 0 &&
-                    " · " + tags[item.id].join(", ")}
-                </small>
+            <ArrowLeftRight size={16} aria-hidden="true" />
+            {picking ? (
+              "Stop"
+            ) : (
+              <span>
+                Compare<span className="long"> items</span>
               </span>
-              {vault && (
-                <span className="advice">
-                  {used.has(item.id) || active
-                    ? "Protected by build"
-                    : rec?.reasons[0]}
-                </span>
-              )}
+            )}
+          </button>
+        </div>
+        {filtering && (
+          <div className="filter-panel">
+            {facetGroups.map(([name, list]) => (
+              <div key={name} role="group" aria-label={name}>
+                <h3>{name}</h3>
+                {chips(list)}
+              </div>
+            ))}
+            {sets.length > 0 && (
+              <div role="group" aria-label="Armor set">
+                <h3>Armor set</h3>
+                {chips(sets.map((s) => setPrefix + s))}
+              </div>
+            )}
+          </div>
+        )}
+        <div className="slot-list" role="group" aria-label="Slot">
+          <button aria-pressed={!slot} onClick={() => choose("")}>
+            All <small>{found.length}</small>
+          </button>
+          {slots.map((s) => (
+            <button
+              key={s}
+              aria-pressed={slot === s}
+              onClick={() => choose(slot === s ? "" : s)}
+            >
+              {s.replace(" Weapons", "")} <small>{counts.get(s) ?? 0}</small>
             </button>
+          ))}
+        </div>
+        {(query || filters.length > 0 || active) && (
+          <div className="chips">
+            <span aria-live="polite">
+              {filtered.length} {filtered.length === 1 ? "result" : "results"}
+            </span>
+            {filters.map((f) => (
+              <button
+                key={f}
+                className="chip"
+                aria-pressed
+                aria-label={"Remove filter " + facetLabel(f)}
+                onClick={() => filter(f)}
+              >
+                {facetLabel(f)}
+                <X size={13} aria-hidden="true" />
+              </button>
+            ))}
+            <label className="toggle">
+              <input
+                type="checkbox"
+                checked={active}
+                onChange={() => update({ active: !active })}
+              />
+              Installed perks only
+            </label>
+            <button className="text-link" onClick={clear}>
+              Clear all
+            </button>
+          </div>
+        )}
+      </div>
+      {picking && (
+        <div className="pair-rail" role="status">
+          {chosen.length
+            ? chosen.map((i, k) => (
+                <button
+                  key={i.id}
+                  className="chip"
+                  aria-label={"Remove " + i.name + " from comparison"}
+                  onClick={() =>
+                    update({ pair: pair.filter((id) => id !== i.id) })
+                  }
+                >
+                  <b>{k ? "B" : "A"}</b>
+                  <span className="clip">
+                    {i.name} · {identify(i)}
+                  </span>
+                  <X size={13} aria-hidden="true" />
+                </button>
+              ))
+            : "Pick two items from the same slot."}
+          {chosen.length === 1 && (
+            <span>Now pick another from {chosen[0].slotName}.</span>
+          )}
+          {chosen.length === 2 && (
+            <button
+              className="primary"
+              onClick={() => inspect(chosen[0], chosen[1].id)}
+            >
+              Compare A and B
+            </button>
+          )}
+        </div>
+      )}
+      {!shown.length && (
+        <div className="blank">
+          <h3>No gear matches</h3>
+          <p>
+            {query
+              ? "Nothing you own matches these words and filters."
+              : "Nothing you own matches these filters."}
+          </p>
+          <div>
+            <button className="ghost" onClick={clear}>
+              Clear all
+            </button>
+            {query && (
+              <button className="ghost" onClick={() => find(query)}>
+                Search Armory
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      <div className="slot-sections" onKeyDown={move}>
+        {headings.map((h) => {
+          const list = shown.filter((i) => section(i) === h);
+          return (
+            <section key={h} className="slot-section">
+              {h && (
+                <div className="rule">
+                  <h2>{h}</h2>
+                  <span>{filtered.filter((i) => section(i) === h).length}</span>
+                </div>
+              )}
+              <div className="gear-matrix">
+                {vault ? clusters(list) : list.map(tile)}
+              </div>
+            </section>
           );
         })}
       </div>
-      {!shown.length && (
-        <div className="blank">
-          No matching gear.{" "}
-          <button
-            className="text-link"
-            onClick={() => {
-              setFilter("");
-              setQuery("");
-              choose("");
-            }}
-          >
-            Clear filters
-          </button>
-        </div>
-      )}
-      {filtered.length > shown.length && (
-        <button className="outline show-more" onClick={() => expand(true)}>
-          Show all {filtered.length} items
+      {shown.length < filtered.length && (
+        <button
+          className="ghost more-gear"
+          onClick={() => update({ limit: browse.limit + 60 })}
+        >
+          Show more · {shown.length} of {filtered.length}
         </button>
       )}
     </section>
-  );
-}
-
-export function Inspector({
-  item,
-  current,
-  issue,
-  tags,
-  toggle,
-  draft,
-  swap,
-  pin,
-  exclude,
-  tryPiece,
-  used,
-  all,
-}: {
-  item: Item;
-  current?: Item;
-  issue: string | null;
-  tags: ItemTag[];
-  toggle: (tag: ItemTag) => void;
-  draft: Draft;
-  swap: () => void;
-  pin: () => void;
-  exclude: () => void;
-  tryPiece: () => void;
-  used: string[];
-  all: Item[];
-}) {
-  const isArmor = item.kind === "armor";
-  const selected = current?.id === item.id;
-  const [compareId, compare] = useState(selected ? "" : (current?.id ?? ""));
-  const other = all.find((i) => i.id === compareId);
-  const pinned = draft.pins.includes(item.id);
-  const banned = draft.excluded.includes(item.id);
-  const set = item.inspector?.setBonus;
-  const option = selectedOption(item, draft.mods[item.id]);
-  const currentStats = other
-    ? (selectedOption(other, draft.mods[other.id])?.stats ?? values(other))
-    : [];
-  const sameSlot = all.filter(
-    (i) => i.slotName === item.slotName && i.id !== item.id,
-  );
-  const stats = isArmor
-    ? STATS.map((name, i) => ({
-        name,
-        value: option?.stats[i] ?? values(item)[i],
-      }))
-    : item.stats;
-  return (
-    <>
-      <div className="item-title">
-        <Icon item={item} />
-        <div>
-          <h3>{item.name}</h3>
-          <small>
-            {item.rarity} · {item.slotName} · {item.location}
-            {item.gearTier ? " · Tier " + item.gearTier : ""}
-          </small>
-          {used.length > 0 && <small>Saved in {used.join(", ")}</small>}
-        </div>
-      </div>
-      <div className="buttons left">
-        {!selected && (
-          <button className="primary" disabled={!!issue} onClick={swap}>
-            Use in draft
-          </button>
-        )}
-        {isArmor && (
-          <>
-            <button className="outline" onClick={tryPiece}>
-              <ChevronsRight size={15} />
-              Try this piece
-            </button>
-            <button
-              className="outline"
-              disabled={!pinned && !!issue}
-              onClick={pin}
-            >
-              {pinned ? <PinOff size={14} /> : <Pin size={14} />}
-              {pinned ? "Unpin" : "Pin"}
-            </button>
-            <button className="subtle" onClick={exclude}>
-              {banned ? "Include" : "Exclude"}
-            </button>
-          </>
-        )}
-        {selected && !isArmor && <span className="positive">In draft</span>}
-      </div>
-      {issue && !selected && <p className="gold">{issue}</p>}
-      {isArmor && (
-        <p className="muted">
-          Try this piece searches for the strongest sets with and without this
-          copy. Pins and exclusions still apply.
-        </p>
-      )}
-      {sameSlot.length > 0 && (
-        <div className="pref-row">
-          <span>Compare to</span>
-          <Select label="Comparison gear" value={compareId} onChange={compare}>
-            <option value="">None</option>
-            {sameSlot.map((i) => (
-              <option key={i.id} value={i.id}>
-                {i.name} · {i.location} · {i.id.slice(-4)}
-              </option>
-            ))}
-          </Select>
-        </div>
-      )}
-      <div className="inspect-stats">
-        {stats.map((s, i) => {
-          const prev = isArmor
-            ? currentStats[i]
-            : other?.stats.find((v) => v.name === s.name)?.value;
-          return (
-            <div key={s.name + i}>
-              {isArmor && <StatIcon index={i} />}
-              {s.name}
-              <strong>{s.value}</strong>
-              {prev != null && (
-                <span
-                  className={
-                    s.value > prev
-                      ? "positive"
-                      : s.value === prev
-                        ? "muted"
-                        : "negative"
-                  }
-                >
-                  {s.value > prev ? "+" : ""}
-                  {s.value - prev}
-                </span>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      {item.inspector?.shader && <p>Shader · {item.inspector.shader.name}</p>}
-      {item.inspector?.ornament && (
-        <p>Ornament · {item.inspector.ornament.name}</p>
-      )}
-      {item.inspector?.archetype && (
-        <p>
-          {item.inspector.archetype.name} ·{" "}
-          {item.inspector.archetype.primaryStat} /{" "}
-          {item.inspector.archetype.secondaryStat}
-        </p>
-      )}
-      {option?.free != null && (
-        <p>
-          {option.free} / {item.inspector?.energy?.capacity} energy free
-        </p>
-      )}
-      {set && (
-        <details>
-          <summary>{set.name} set bonuses</summary>
-          {set.perks.map((p) => (
-            <p key={p.requiredCount}>
-              {p.requiredCount} pieces · {p.name} — {p.description}
-            </p>
-          ))}
-        </details>
-      )}
-      {[item, ...(other ? [other] : [])].map((it) => (
-        <details key={it.id} open={!isArmor}>
-          <summary>
-            {it.name} ·{" "}
-            {isArmor ? "Mods and appearance" : "Perks and alternatives"}
-          </summary>
-          {it.sockets
-            .filter((s) => s.isVisible)
-            .map((s) => {
-              const change = draft.mods[it.id]?.find(
-                (m) => m.index === s.index,
-              );
-              const choices = s.reusablePlugs
-                .filter(
-                  (p) =>
-                    p.plugHash !== s.plugHash &&
-                    p.isEnabled &&
-                    (isArmor ? p.canInsert : true),
-                )
-                .map((p) => p.name);
-              return (
-                <div
-                  key={s.index}
-                  className="plug-line"
-                  title={s.description ?? ""}
-                >
-                  <strong>{change ? modLabel(it, change) : s.name}</strong>
-                  {choices.length > 0 && (
-                    <small>Alternatives · {choices.join(", ")}</small>
-                  )}
-                </div>
-              );
-            })}
-        </details>
-      ))}
-      <h4>Personal tags</h4>
-      <div className="tags">
-        {ITEM_TAGS.map((t) => (
-          <button
-            key={t}
-            aria-pressed={tags.includes(t)}
-            onClick={() => toggle(t)}
-          >
-            {t}
-            {tags.includes(t) && <X size={12} />}
-          </button>
-        ))}
-      </div>
-    </>
   );
 }
