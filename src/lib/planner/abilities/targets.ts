@@ -1,10 +1,11 @@
 import { armorHashes } from "../gear";
-import type { Draft } from "../model";
+import type { ArmorGoals } from "../model";
+import { goalError, rankedGoals } from "../goals";
 import { abilityCatalog } from "./catalog";
 import { evaluatePlan } from "./evaluate";
 import type { AbilityContext, AbilityPlan, Edit } from "./types";
 
-type Goals = Pick<Draft, "targets" | "priority"> & {
+type Goals = ArmorGoals & {
   /** Raw preview totals, including the current plan's selected fragments. */
   totals: number[];
 };
@@ -21,24 +22,18 @@ type Suggestion = {
 // the reviewed manifest. Preserve free capacity when another pick adds no benefit.
 export function suggestFragments(
   plan: AbilityPlan,
-  { targets, priority, totals }: Goals,
+  goals: Goals,
   context: AbilityContext = {},
 ): Suggestion | null {
+  const { targets, priority, totals } = goals;
   if (
-    !Number.isInteger(priority) ||
-    priority < 0 ||
-    priority >= armorHashes.length
+    goalError(goals) ||
+    totals.length !== armorHashes.length ||
+    armorHashes.some((_, i) => !Number.isSafeInteger(totals[i]))
   )
     return null;
-  if (
-    [targets, totals].some(
-      (row) =>
-        row.length !== armorHashes.length ||
-        armorHashes.some((_, i) => !Number.isSafeInteger(row[i])),
-    ) ||
-    targets.some((n) => n < 0 || n > 200)
-  )
-    return null;
+  const ranks = rankedGoals(goals);
+  const desired = ranks?.desired ?? targets;
   const { issues, selected, fragments, recommendations } = evaluatePlan(
     plan,
     context,
@@ -66,14 +61,15 @@ export function suggestFragments(
         (h) => plug.investments.find((i) => i.statHash === h)?.value ?? 0,
       );
       if (
-        !delta.some((n, i) => n > 0 && targets[i] > 0 && totals[i] < targets[i])
+        !delta.some((n, i) => n > 0 && desired[i] > 0 && totals[i] < desired[i])
       )
         return [];
       return [{ hash, delta, cost: plug.cost! }];
     })
     .sort((a, b) => a.hash - b.hash);
   let best: Suggestion = { edits: [], gaps: [], delta: [] };
-  let bestScore: number[] = [];
+  let bestStats: number[] = [],
+    bestCost: number[] = [];
   function visit(
     start: number,
     left: number,
@@ -81,21 +77,22 @@ export function suggestFragments(
     delta: number[],
     synergies: number,
   ) {
-    const gaps = targets.map((target, i) =>
-      target > 0 ? Math.max(0, target - totals[i] - delta[i]) : 0,
+    const stats = totals.map((n, i) => n + delta[i]);
+    const gaps = desired.map((target, i) =>
+      target > 0 ? Math.max(0, target - stats[i]) : 0,
     );
-    const score = [
-      gaps.reduce((sum, g) => sum + g, 0),
-      gaps[priority],
-      picks.length,
-      -synergies,
-    ];
-    const difference = score.findIndex((v, i) => v !== bestScore[i]);
-    if (
-      !bestScore.length ||
-      (difference !== -1 && score[difference] < bestScore[difference])
-    ) {
-      bestScore = score;
+    const missing = gaps.reduce((sum, g) => sum + g, 0);
+    const cost = ranks
+      ? [picks.length, -synergies]
+      : [missing, gaps[priority], picks.length, -synergies];
+    const difference = cost.findIndex((v, i) => v !== bestCost[i]);
+    const comparison = bestStats.length
+      ? ranks?.compare(stats, bestStats) ||
+        (difference < 0 ? 0 : cost[difference] - bestCost[difference])
+      : -1;
+    if (comparison < 0) {
+      bestStats = stats;
+      bestCost = cost;
       best = {
         edits: picks.map((plugHash, i) => ({
           kind: "socket",
@@ -103,10 +100,10 @@ export function suggestFragments(
           plugHash,
         })),
         delta,
-        gaps,
+        gaps: gaps.map((n, i) => (targets[i] ? n : 0)),
       };
     }
-    if (!score[0] || picks.length === free.length) return;
+    if (!missing || picks.length === free.length) return;
     for (let i = start; i < candidates.length; i++) {
       const c = candidates[i];
       if (c.cost > left || !c.delta.some((n, j) => n > 0 && gaps[j] > 0))

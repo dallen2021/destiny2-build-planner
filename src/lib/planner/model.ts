@@ -24,6 +24,10 @@ export type Draft = {
   excluded: string[];
   targets: number[];
   priority: number;
+  /** Optional per-stat ranks. 1 is highest, 0 is unranked. */
+  priorities?: number[];
+  /** Require one copy of this Exotic armor definition. */
+  exoticHash?: number;
   ranking?: "stat" | "edits" | "energy";
   sets: Record<string, number>;
   allowMods: boolean;
@@ -117,7 +121,13 @@ export function eligible(item: Item, cls: number | null) {
     (item.classType === cls ||
       item.classType === 3 ||
       (item.kind === "weapon" && item.classType == null)) &&
-    (item.state.canEquip || item.isEquipped) &&
+    (item.state.canEquip ||
+      item.isEquipped ||
+      // Destiny.EquipFailureReason.ItemUniqueEquipRestricted alone is
+      // transient. The proposed loadout enforces the one-Exotic rule.
+      (item.kind === "armor" &&
+        item.rarity === "Exotic" &&
+        item.state.cannotEquipReason === 2)) &&
     (item.kind === "weapon" ||
       (item.kind === "armor" &&
         STATS.some((_, index) => normalizedStat(item, index) !== null)))
@@ -272,24 +282,42 @@ export function adjustment(character: CharacterSummary, equipped: Item[]) {
   return armorBaseline(character, equipped).offset;
 }
 
+export type ArmorGoals = Pick<Draft, "targets" | "priority" | "priorities">;
+
+export function priorityIndices({ priority, priorities }: ArmorGoals) {
+  return priorities?.some(Boolean)
+    ? STATS.flatMap((_, i) => (priorities[i] > 0 ? [i] : []))
+    : [priority];
+}
+
+export function requiredStats(goals: ArmorGoals) {
+  const ranks = priorityIndices(goals);
+  return STATS.flatMap((_, i) =>
+    goals.targets[i] > 0 || ranks.includes(i) ? [i] : [],
+  );
+}
+
 // Call before reducing the character sheet to a numeric worker offset. The
 // priority can be unknown even when every requested minimum is verifiable.
 export function armorGoalStatus(
   { rows }: ReturnType<typeof armorBaseline>,
-  { targets, priority }: Pick<Draft, "targets" | "priority">,
+  goals: ArmorGoals,
 ) {
+  const { targets } = goals;
   const unverifiedTargets = rows
     .filter((row, i) => targets[i] > 0 && unverifiedStat(row))
     .map((row) => row.name);
-  const unverifiedPriority = unverifiedStat(rows[priority])
-    ? rows[priority].name
-    : null;
+  const unverifiedPriorities = priorityIndices(goals)
+    .filter((i) => unverifiedStat(rows[i]))
+    .map((i) => rows[i].name);
+  const unverifiedPriority = unverifiedPriorities[0] ?? null;
   const canVerifyTargets = unverifiedTargets.length === 0;
   return {
     canVerifyTargets,
     canOptimize: canVerifyTargets && unverifiedPriority === null,
     unverifiedTargets,
     unverifiedPriority,
+    ...(goals.priorities?.some(Boolean) ? { unverifiedPriorities } : {}),
   };
 }
 

@@ -195,6 +195,10 @@ for (const d of records(
   "WHERE json_extract(json, '$.itemType') = 16",
 )) {
   if (!d.equippable || d.inventory?.bucketTypeHash !== 3284755031) continue;
+  // Cross-subclass projections compare all selected plugs. If a subclass
+  // itself starts contributing stats, the projection must account for it.
+  if (d.investmentStats?.length || Object.keys(d.stats?.stats ?? {}).length)
+    throw Error("Review base subclass stats for " + d.hash);
   const sockets = d.sockets.socketEntries.map(socket);
   subclasses[d.hash] = { ...identity(d), classType: d.classType, sockets };
 }

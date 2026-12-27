@@ -1,4 +1,9 @@
-import { indexItemCopies } from "../destiny/item-copies";
+import {
+  armorPool,
+  type CollectionRoll,
+  type CollectionSource,
+} from "./armor-pool";
+import { goalError, rankedGoals } from "./goals";
 import {
   abilitySearchStatus,
   type AbilitySource,
@@ -6,9 +11,7 @@ import {
 import {
   SLOTS,
   STATS,
-  eligible,
   options,
-  reportedStat,
   setName,
   type Draft,
   type Item,
@@ -25,9 +28,15 @@ export type Request = {
   /** Same-refresh observations, required only for a draft with an ability plan. */
   abilitySource?: AbilitySource;
   tryId?: string;
+  manifestVersion?: string;
+  /** Explicit opt-in only. Never combine previews with inventory items. */
+  collections?: CollectionSource;
 };
 export type Match = {
   ids: string[];
+  /** Acquisition required. Such a result cannot be applied to the draft. */
+  collectionRolls?: CollectionRoll[];
+  lowTier?: number;
   mods: Record<string, Mod[]>;
   stats: number[];
   missing: number;
@@ -52,9 +61,13 @@ export function searchBlocked(result: Result) {
   return !!result.error && result.error !== noCombination;
 }
 
-type Score = Omit<Match, "ids" | "mods">;
+type Score = Omit<Match, "ids" | "mods" | "collectionRolls"> & {
+  acquisitions?: number;
+};
 type Choice = Pick<Match, "stats" | "energy" | "edits" | "moves"> & {
-  item: Item;
+  id: string;
+  lowTier: number;
+  roll?: CollectionRoll;
   mods: Mod[];
   setIndex: number;
   exotic: boolean;
@@ -68,9 +81,11 @@ const subsets = STATS.reduce<number[][]>(
 );
 
 const MAX_MATCHES = 3;
+const BLOCK = 16;
 type Plan = {
   matchLimit: number;
   choices: { row: Choice; next: Plan }[];
+  blocks: number[][];
   maxPoints: number[];
   minStats: number[];
   minEdits: number;
@@ -84,6 +99,7 @@ type Plan = {
 function buildPlan(groups: { rows: Choice[] }[], need: number[]) {
   const end: Plan = {
     matchLimit: 1,
+    blocks: [],
     choices: [],
     maxPoints: subsets.map(() => 0),
     minStats: STATS.map(() => 0),
@@ -102,6 +118,7 @@ function buildPlan(groups: { rows: Choice[] }[], need: number[]) {
 
     const plan: Plan = {
       matchLimit: 0,
+      blocks: [],
       choices: [],
       maxPoints: subsets.map((_, mask) => (mask ? -Infinity : 0)),
       minStats: STATS.map(() => Infinity),
@@ -118,6 +135,11 @@ function buildPlan(groups: { rows: Choice[] }[], need: number[]) {
       if (required) need[i]++;
       if (!next) continue;
 
+      // Keep consecutive variants together. On large vaults a single
+      // bound can dismiss an entire block before touching the DFS stack.
+      if (plan.choices.length % BLOCK === 0)
+        plan.blocks.push(subsets.map(() => -Infinity));
+      const block = plan.blocks[plan.blocks.length - 1];
       plan.choices.push({ row, next });
       // options() always emits one unchanged row per item. Count each gear
       // combination once so even fully pinned searches can prune mod variants.
@@ -145,6 +167,7 @@ function buildPlan(groups: { rows: Choice[] }[], need: number[]) {
         let sum = next.maxPoints[mask];
         for (const j of subsets[mask]) sum += row.stats[j];
         plan.maxPoints[mask] = Math.max(plan.maxPoints[mask], sum);
+        block[mask] = Math.max(block[mask], sum);
       }
     }
     const result = plan.choices.length ? plan : null;
@@ -155,54 +178,19 @@ function buildPlan(groups: { rows: Choice[] }[], need: number[]) {
 }
 
 export function solve(request: Request, budgetMs = 1600): Result {
-  const { items, draft, cls, excluded, character } = request;
+  const { draft } = request;
   const start = performance.now();
   const result: Result = { matches: [], complete: true, visited: 0 };
   const fail = (error: string) => ({ ...result, error });
+  const error = goalError(draft);
+  if (error) return fail(error);
   const projection = abilitySearchStatus(request);
   if ("error" in projection) return fail(projection.error);
-  const skips = new Set([...draft.excluded, ...excluded]);
-  const copies = character ? indexItemCopies(items) : null;
-  const eligibleItems = items.filter(
-    (i) =>
-      i.kind === "armor" &&
-      (!copies ||
-        (i.id !== "0" &&
-          i.id === i.itemInstanceId &&
-          copies.get(i.id) === i)) &&
-      eligible(i, cls) &&
-      !skips.has(i.id),
-  );
-  const pins = eligibleItems.filter((i) => draft.pins.includes(i.id));
-  if (pins.length !== draft.pins.length)
-    return fail(
-      "A pinned item is missing, unverified or excluded. Check your inventory, pins and Slop tags.",
-    );
-  if (new Set(pins.map((i) => i.slotName)).size !== pins.length)
-    return fail("Two pieces are pinned to the same slot.");
-  if (pins.filter((i) => i.rarity === "Exotic").length > 1)
-    return fail("Only one Exotic armor piece can be equipped.");
+  const candidates = armorPool(request);
+  if (candidates.error) return fail(candidates.error);
   const sets = Object.entries(draft.sets).filter(([, count]) => count > 0);
   const { targets, priority, ranking = "stat" } = draft;
-  // Character-bound searches require real readings for each objective.
-  // The standalone summary ranker also accepts legacy, name-only stats.
-  const required = STATS.map((_, i) => i).filter(
-    (i) => targets[i] > 0 || priority === i,
-  );
-  const valid = character
-    ? eligibleItems.filter((item) =>
-        required.every((i) => reportedStat(item, i) !== null),
-      )
-    : eligibleItems;
-  const unchecked = pins.find((item) => !valid.includes(item));
-  if (unchecked) {
-    const missing = required
-      .filter((i) => reportedStat(unchecked, i) === null)
-      .map((i) => STATS[i]);
-    return fail(
-      `Refresh inventory to verify ${missing.join(", ")} on the pinned ${unchecked.slotName}.`,
-    );
-  }
+  const ranked = rankedGoals(draft);
   type Cost = Pick<Score, "edits" | "energy">;
   const rank = (a: Cost, b: Cost) =>
     ranking === "edits"
@@ -212,40 +200,57 @@ export function solve(request: Request, budgetMs = 1600): Result {
         : 0;
 
   function preference(v: Choice) {
+    if (ranked) return ranked.preference(v.stats);
     return (
       Math.min(200, v.stats[priority]) +
       v.stats.reduce((s, n, j) => s + Math.min(n, targets[j] / 5) * 2, 0)
     );
   }
   const groups = SLOTS.map((slot) => {
-    const pin = pins.find((i) => i.slotName === slot);
-    const pool = pin ? [pin] : valid.filter((i) => i.slotName === slot);
-    const rows = pool.flatMap((item) =>
-      options(item, draft.allowMods).map(({ stats, mods, free }) => ({
-        stats,
-        mods,
-        energy: free,
-        item,
-        setIndex: sets.findIndex(([name]) => name === setName(item)),
-        exotic: item.rarity === "Exotic",
-        edits: mods.length + Number(draft.selected[slot] !== item.id),
-        moves: Number(
-          item.location === "vault" || item.characterId !== character,
-        ),
-      })),
-    );
+    const rows: Choice[] = [];
+    for (const candidate of candidates.rows) {
+      const { item, id, roll, source, reason } = candidate;
+      if (reason || item.slotName !== slot) continue;
+      const variants = candidate.roll
+        ? [{ stats: candidate.roll.stats, mods: [], free: null }]
+        : options(candidate.item, draft.allowMods);
+      const setIndex = candidate.roll
+        ? -1
+        : sets.findIndex(([name]) => name === setName(candidate.item));
+      // Keep a levelling piece if it actually improves the requested stats.
+      const lowTier = Number(
+        ["Basic", "Common", "Uncommon", "Rare"].includes(item.rarity ?? ""),
+      );
+      for (const { stats, mods, free } of variants)
+        rows.push({
+          id,
+          stats,
+          mods,
+          energy: free,
+          setIndex,
+          roll,
+          lowTier,
+          exotic: item.rarity === "Exotic",
+          edits: mods.length + Number(draft.selected[slot] !== id),
+          moves: Number(source === "vault" || source === "otherGuardian"),
+        });
+    }
     rows.sort(
       (a, b) =>
-        rank(a, b) ||
+        (ranked ? 0 : rank(a, b)) ||
         preference(b) - preference(a) ||
+        Number(!!a.roll) - Number(!!b.roll) ||
+        a.lowTier - b.lowTier ||
         a.mods.length - b.mods.length ||
-        a.item.id.localeCompare(b.item.id),
+        a.id.localeCompare(b.id),
     );
     return { slot, rows };
   }).sort((a, b) => a.rows.length - b.rows.length);
   const empty = groups.filter((g) => !g.rows.length);
   const incomplete = empty.filter((g) =>
-    eligibleItems.some((i) => i.slotName === g.slot),
+    candidates.rows.some(
+      (r) => r.reason === "stats" && r.item.slotName === g.slot,
+    ),
   );
   if (incomplete.length)
     return fail(
@@ -267,15 +272,22 @@ export function solve(request: Request, budgetMs = 1600): Result {
   const stats = projection.offset.slice();
   const matches = result.matches;
   const compareScore = (a: Score, b: Score) =>
-    a.missing - b.missing ||
+    (ranked ? ranked.compare(a.stats, b.stats) : a.missing - b.missing) ||
     rank(a, b) ||
-    Math.min(200, b.stats[priority]) - Math.min(200, a.stats[priority]) ||
+    (ranked
+      ? 0
+      : Math.min(200, b.stats[priority]) - Math.min(200, a.stats[priority])) ||
+    (a.acquisitions ?? 0) - (b.acquisitions ?? 0) ||
+    (a.lowTier ?? 0) - (b.lowTier ?? 0) ||
     a.overflow - b.overflow ||
     a.edits - b.edits ||
     a.moves - b.moves ||
     (b.energy ?? 0) - (a.energy ?? 0);
+  const score = (m: Match): Score =>
+    m.collectionRolls ? { ...m, acquisitions: m.collectionRolls.length } : m;
   const compare = (a: Match, b: Match) =>
-    compareScore(a, b) || a.ids.join(",").localeCompare(b.ids.join(","));
+    compareScore(score(a), score(b)) ||
+    a.ids.join(",").localeCompare(b.ids.join(","));
 
   // Only use this scratch vector during comparison. Accepted matches take
   // their own copy of the actual stats and preserve the original tiebreakers.
@@ -285,6 +297,8 @@ export function solve(request: Request, budgetMs = 1600): Result {
     edits: number,
     moves: number,
     energy: number | null,
+    lowTier: number,
+    acquisitions: number,
   ) {
     if (
       (result.visited++ & 1023) === 0 &&
@@ -297,11 +311,22 @@ export function solve(request: Request, budgetMs = 1600): Result {
     // Once the cutoff meets every target, a stat-ranked build must at least
     // tie its capped priority stat. Check this before scanning other subsets.
     const minPriority =
-      last && last.missing === 0 && ranking === "stat"
+      !ranked && last && last.missing === 0 && ranking === "stat"
         ? Math.min(200, last.stats[priority])
         : -Infinity;
-    if (stats[priority] + left.maxPoints[1 << priority] < minPriority) return;
+    if (
+      !ranked &&
+      stats[priority] + left.maxPoints[1 << priority] < minPriority
+    )
+      return;
     const leaf = !left.choices.length;
+    if (
+      last &&
+      ranked &&
+      !leaf &&
+      ranked.cannotCatch(stats, left.maxPoints, last.stats)
+    )
+      return;
     let missing = 0;
     let overflow = 0;
     let mask = 0;
@@ -311,14 +336,14 @@ export function solve(request: Request, budgetMs = 1600): Result {
       const high = stats[j] + left.maxPoints[1 << j];
       bestStats[j] = high;
       if (targets[j] > 0) missing += Math.max(0, targets[j] - high);
-      if (last && missing > last.missing) return;
+      if (!ranked && last && missing > last.missing) return;
       overflow += Math.max(0, low - 200);
       if (j !== priority && targets[j] > 0 && targets[j] > low) mask |= 1 << j;
     }
     // Different goals can compete for the same stat socket. Every subset of
     // outstanding goals gives a lower bound on how many points must be missed.
     // Use the largest bound, since adding overlapping deficits double-counts them.
-    if (last && !leaf) {
+    if (!ranked && last && !leaf) {
       for (let subset = mask; subset; subset = (subset - 1) & mask) {
         let required = 0;
         for (const j of subsets[subset]) required += targets[j] - stats[j];
@@ -348,6 +373,8 @@ export function solve(request: Request, budgetMs = 1600): Result {
         {
           missing,
           stats: bestStats,
+          lowTier,
+          acquisitions,
           overflow,
           edits: edits + left.minEdits,
           moves: moves + left.minMoves,
@@ -356,15 +383,19 @@ export function solve(request: Request, budgetMs = 1600): Result {
               ? null
               : Math.max(0, energy + left.maxEnergy),
         },
-        last,
+        score(last),
       ) > 0
     )
       return;
 
     if (leaf) {
-      const ids = stack.map((r) => r.item.id);
+      const ids = stack.map((r) => r.id);
       const match: Match = {
         ids,
+        ...(lowTier ? { lowTier } : {}),
+        ...(acquisitions
+          ? { collectionRolls: stack.flatMap((r) => (r.roll ? [r.roll] : [])) }
+          : {}),
         stats: stats.slice(),
         missing,
         overflow,
@@ -372,7 +403,7 @@ export function solve(request: Request, budgetMs = 1600): Result {
         moves,
         energy,
         mods: Object.fromEntries(
-          stack.filter((r) => r.mods.length).map((r) => [r.item.id, r.mods]),
+          stack.filter((r) => r.mods.length).map((r) => [r.id, r.mods]),
         ),
       };
       const prior = matches.findIndex((m) =>
@@ -387,7 +418,21 @@ export function solve(request: Request, budgetMs = 1600): Result {
       if (matches.length > limit) matches.pop();
       return;
     }
-    for (const { row, next } of left.choices) {
+    for (let k = 0; k < left.choices.length; k++) {
+      if (
+        ranked &&
+        k % BLOCK === 0 &&
+        matches.length === limit &&
+        ranked.cannotCatch(
+          stats,
+          left.blocks[k / BLOCK],
+          matches[limit - 1].stats,
+        )
+      ) {
+        k += BLOCK - 1;
+        continue;
+      }
+      const { row, next } = left.choices[k];
       for (let j = 0; j < STATS.length; j++) stats[j] += row.stats[j];
       stack.push(row);
       visit(
@@ -395,13 +440,15 @@ export function solve(request: Request, budgetMs = 1600): Result {
         edits + row.edits,
         moves + row.moves,
         energy == null || row.energy == null ? null : energy + row.energy,
+        lowTier + row.lowTier,
+        acquisitions + Number(!!row.roll),
       );
       stack.pop();
       for (let j = 0; j < STATS.length; j++) stats[j] -= row.stats[j];
       if (!result.complete) break;
     }
   }
-  visit(plan, 0, 0, 0);
+  visit(plan, 0, 0, 0, 0, 0);
   return result;
 }
 

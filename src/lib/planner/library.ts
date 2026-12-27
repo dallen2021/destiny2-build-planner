@@ -26,6 +26,8 @@ export function sameDraft(a: Draft, b: Draft) {
       abilities:
         stored.status === "stored" ? stored.value : (d.abilities ?? undefined),
       ranking: d.ranking ?? "stat",
+      priorities: d.priorities?.some(Boolean) ? d.priorities : undefined,
+      priority: d.priorities?.some(Boolean) ? undefined : d.priority,
       pins: [...d.pins].sort(),
       excluded: [...d.excluded].sort(),
       sets: Object.fromEntries(

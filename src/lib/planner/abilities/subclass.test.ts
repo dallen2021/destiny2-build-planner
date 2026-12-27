@@ -252,6 +252,23 @@ describe("stat provenance and target planning", () => {
     expect(suggestion?.gaps).toEqual(zeros);
   });
 
+  it("maximizes ranked stats even with no minimum, preserving higher ranks", () => {
+    const plan = withSockets(prism, { 7: 2835214901, 9: 124726498 });
+    const goals = {
+      totals: zeros,
+      targets: zeros,
+      priority: 0,
+      priorities: [2, 0, 0, 1, 0, 0],
+    };
+    expect(suggestFragments(plan, goals)).toMatchObject({
+      edits: [{ plugHash: 2626922124 }],
+      gaps: zeros,
+    });
+    expect(
+      suggestFragments(plan, { ...goals, priorities: [1, 0, 0, 2, 0, 0] })
+        ?.edits[0].plugHash,
+    ).toBe(124726499);
+  });
   it("breaks equal improvements by priority then synergy and ignores conditional gains", () => {
     const plan = withSockets(prism, { 7: 2835214901, 9: 124726498 });
     const goals = { totals: zeros, targets: [10, 0, 0, 10, 0, 0], priority: 3 };

@@ -138,6 +138,7 @@ export type DestinyDefinitionBundle = {
 
 type DestinyItemInstanceComponent = {
   canEquip?: boolean;
+  cannotEquipReason?: number;
   damageType?: number;
   damageTypeHash?: number;
   energy?: {
@@ -342,6 +343,7 @@ export type NormalizedSetData = {
 export type NormalizedItemState = {
   adept: boolean;
   canEquip: boolean;
+  cannotEquipReason?: number;
   canTransfer: boolean;
   crafted: boolean;
   enhanced: boolean;
@@ -1093,6 +1095,9 @@ function normalizeItemState({
   return {
     adept: Boolean(definition.isAdept),
     canEquip: instance?.canEquip ?? Boolean(definition.equippingBlock),
+    ...(instance?.canEquip === false && instance.cannotEquipReason != null
+      ? { cannotEquipReason: instance.cannotEquipReason }
+      : {}),
     canTransfer:
       item.transferStatus == null ||
       item.transferStatus === TRANSFER_STATUS_CAN_TRANSFER,

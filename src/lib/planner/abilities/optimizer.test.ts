@@ -308,7 +308,7 @@ describe("when a fragment adjustment cannot be established", () => {
       blocked({ ...req, abilitySource: source }, /equipped subclass/i);
     }
   });
-  it("blocks a changed conditional source, invalid plug, wrong class or incompatible subclass", () => {
+  it("blocks a changed conditional source, invalid plug or wrong class", () => {
     const changed = editPlan(hunger, {
       kind: "socket",
       index: 7,
@@ -321,7 +321,6 @@ describe("when a fragment adjustment cannot be established", () => {
       /invalid-plug/,
     );
     blocked(request(createPlan(2240888816)), /wrong-class/);
-    blocked(request(createPlan(3941205951)), /equipped subclass/i);
     const overflow = editPlan(hunger, {
       kind: "socket",
       index: 5,
@@ -334,6 +333,18 @@ describe("when a fragment adjustment cannot be established", () => {
       /unreadable/,
     );
   });
+  it("subtracts the old fragments when changing subclass on the same Guardian", () => {
+    const req = request(createPlan(3941205951));
+    req.draft.priorities = [1, 1, 0, 0, 2, 0];
+    req.draft.allowMods = false;
+    const expected = [0, -10, 0, 0, -10, 0];
+    expect(req.abilitySource).toMatchObject({ adjustmentDelta: expected });
+    const result = send(req).withItem;
+    expect(result.error).toBeUndefined();
+    expect(result.matches[0].stats).toEqual(
+      values(hero).map((n, i) => n + expected[i]),
+    );
+  });
   it("rejects definition drift on either side of a saved plan", () => {
     const req = request();
     blocked(request({ ...hunger, manifestVersion: "old" }), /stale-manifest/);
@@ -343,6 +354,23 @@ describe("when a fragment adjustment cannot be established", () => {
       req.draft,
     );
     blocked(req, /equipped subclass/i);
+  });
+  it("requires equipped readings for any ranked stat in both worker searches", () => {
+    const r = request();
+    r.draft.targets = [0, 0, 0, 0, 0, 0];
+    r.draft.priorities = [1, 0, 0, 0, 0, 2];
+    const items = r.items.map((i) =>
+      i.id === helmet.id
+        ? { ...i, stats: i.stats.filter((s) => s.name !== "Melee") }
+        : i,
+    );
+    const pair = send({ ...r, items, tryId: helmet.id });
+    expect(pair.withItem.error).toMatch(/Melee.*Helmet/);
+    expect(pair.without?.error).toBe(pair.withItem.error);
+    blocked(
+      { ...r, draft: { ...r.draft, priorities: [0, 7, 0, 0, 0, 0] } },
+      /priority/,
+    );
   });
   it("requires the original target and priority readings even when the numeric offset fallback is zero", () => {
     const req = request();

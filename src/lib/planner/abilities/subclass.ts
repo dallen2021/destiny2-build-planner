@@ -198,7 +198,9 @@ export function previewStats(
   if (checked.issues.length) return withhold("invalid-plan");
   if (!equipped) return withhold("no-baseline");
   const current = readEquippedSubclass(equipped.item, equipped.manifestVersion);
-  if (!current || current.subclassHash !== plan.subclassHash)
+  // Each plan is read against its own socket layout. The catalog generator
+  // verifies that subclass definitions have no additional base stats.
+  if (!current || current.classType !== plan.classType)
     return withhold("incompatible-baseline");
   const old = checkSockets(
     catalog.subclasses[current.subclassHash],

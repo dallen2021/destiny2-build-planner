@@ -63,7 +63,7 @@ export function abilitySource(
       error:
         preview?.withheld === "conditional-change"
           ? "The fragment change has conditional effects. Keep those fragments fixed to optimize."
-          : "Refresh inventory and use the equipped subclass to verify the fragment stat change.",
+          : "Refresh inventory to verify your equipped subclass and fragment stat change.",
     };
   return { ...source, adjustmentDelta: preview.adjustmentDelta };
 }

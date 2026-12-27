@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { abilityWriteError } from "./abilities/records";
+import { goalError } from "./goals";
 import type { Item, LibraryEntry, Mod } from "./model";
 
 const record = z.record(z.string(), z.string());
@@ -20,6 +21,8 @@ const schema = z.array(
       excluded: z.array(z.string()),
       targets: z.array(z.number().int().min(0).max(200)).length(6),
       priority: z.number().int().min(0).max(5),
+      priorities: z.array(z.number().int().min(0).max(6)).length(6).optional(),
+      exoticHash: z.uint32().positive().optional(),
       ranking: z.enum(["stat", "edits", "energy"]).optional(),
       sets: z.record(z.string(), z.number()),
       allowMods: z.boolean(),
@@ -104,13 +107,16 @@ export function checkReferences(
     ([id, choices]) => choices.length > 0 && !selectedIds.has(id),
   );
   const abilityError = abilityWriteError(draft, previous?.draft);
+  const invalidGoals = goalError(draft);
   return {
     ok:
       !unresolvedSlots.length &&
       !orphanedPins &&
       !orphanedMods &&
-      !abilityError,
+      !abilityError &&
+      !invalidGoals,
     ...(abilityError && { abilityError }),
+    ...(invalidGoals && { goalError: invalidGoals }),
     unresolvedSlots,
     orphanedPins,
     orphanedMods,
@@ -130,6 +136,7 @@ export function validateLibraryWrite(
     if (prior && JSON.stringify(prior) === JSON.stringify(entry)) continue;
     const check = checkReferences(entry, prior);
     if (check.abilityError) throw Error(check.abilityError);
+    if (check.goalError) throw Error(check.goalError);
     if (check.unresolvedSlots.length)
       throw Error(
         "Cannot save unresolved gear in " + check.unresolvedSlots.join(", "),
