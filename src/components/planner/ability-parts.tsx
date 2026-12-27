@@ -207,7 +207,7 @@ export function Effects({
         : [e.perkHash]
       : (board.plan.sockets[e.index] ?? []),
   );
-  const lost = d.lost.filter((r) => !gone.includes(subject(r)));
+  const lost = d.lost.filter((r) => !gone.includes(subject(r, board.find)));
   const capacity =
     before.fragments &&
     after.fragments &&

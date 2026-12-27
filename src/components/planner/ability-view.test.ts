@@ -212,6 +212,17 @@ it("names evidence from the plan's own gear before the catalog", () => {
   expect(find(1).name).toBe("Unknown perk");
 });
 
+it("titles advice with the benefit, also when gear comes last", () => {
+  const gear = [
+    { itemHash: 11, name: "Gun A", slotName: "Kinetic Weapons", sockets: [] },
+    { itemHash: 12, name: "Gun B", slotName: "Energy Weapons", sockets: [] },
+  ] as unknown as typeof SAMPLE.items;
+  const torches = named("Ember of Torches", "fragment");
+  const rec = { kind: "interaction", evidence: [11, torches, 12] } as never;
+  const find = evidenceFor({ gear } as never);
+  expect(headline(rec, freshPlan(gunslinger), find)).toBe("Ember of Torches");
+});
+
 describe("ability history", () => {
   const a = { plan: freshPlan(gunslinger) };
   it("goes back to following the equipped subclass", () => {

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { Check, LockKeyhole, Plus, X } from "lucide-react";
 import {
   abilityCatalog as catalog,
@@ -61,7 +61,7 @@ export function SocketTile({
   board: Board;
   socket: Socket;
   active: boolean;
-  open: () => void;
+  open: (e: MouseEvent<HTMLElement>) => void;
   // Whether this empty fragment slot can take a fragment now.
   room?: boolean;
 }) {
@@ -103,7 +103,7 @@ export function SocketTile({
         ]
           .filter(Boolean)
           .join(" · ")}
-        onClick={() => !locked && open()}
+        onClick={(e) => !locked && open(e)}
       >
         {plug ? (
           <Glyph
@@ -190,8 +190,9 @@ export function SocketOptions({
   const slot = socketName(sub, index);
   const fixed = choices.length === 1 && socket.initial !== null;
   const stop = choices.includes(expanded ?? 0) ? expanded : choices[0];
-  // Start at the current choice, not at the top of twenty others.
-  useLayoutEffect(() => {
+  // Start at the current choice, not at the top of twenty others. The sheet
+  // opens in a layout effect, so this has to come after those.
+  useEffect(() => {
     const row = list.current?.querySelector<HTMLElement>("[data-picked]");
     const box = list.current?.closest<HTMLElement>(".inspector-scroll");
     if (row && box)
@@ -205,8 +206,7 @@ export function SocketOptions({
       <p className="quiet">
         {fixed
           ? "This subclass always uses this ability."
-          : choices.length +
-            " in this game version. Your unlocks can’t be checked."}
+          : choices.length + " in the catalog. Your unlocks can’t be checked."}
       </p>
       <ul
         ref={list}

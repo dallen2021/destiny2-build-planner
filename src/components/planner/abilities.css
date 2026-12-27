@@ -1247,6 +1247,27 @@
     width: 42px;
   }
 }
+/* The header scrolls away on phones, so the slots get the height. */
+@media (max-width: 720px), (max-width: 1100px) and (max-height: 520px) {
+  .planner .ability-scroll {
+    display: block;
+    overflow: auto;
+    overscroll-behavior: contain;
+    /* The tabs stay on top of whatever gets focus. */
+    scroll-padding-top: 54px;
+  }
+  .planner .ability-body {
+    overflow: visible;
+  }
+  .planner .ability-tabs {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    margin: 0 calc(-1 * var(--edge));
+    padding-inline: var(--edge);
+    background: #0b111b;
+  }
+}
 @media (max-width: 720px) {
   .planner .ability-page {
     grid-template-rows: auto minmax(0, 1fr) auto;
@@ -1267,15 +1288,6 @@
   .planner .ability-title h2 {
     font-size: 20px;
   }
-  /* The header scrolls away here, so the slots get the height. */
-  .planner .ability-scroll {
-    display: block;
-    overflow: auto;
-    overscroll-behavior: contain;
-  }
-  .planner .ability-body {
-    overflow: visible;
-  }
   .planner .subclasses {
     justify-content: space-between;
     gap: 2px;
@@ -1290,14 +1302,9 @@
     display: none;
   }
   .planner .ability-tabs {
-    position: sticky;
-    top: 0;
-    z-index: 2;
     justify-content: space-between;
     gap: 0;
-    margin: 0 calc(-1 * var(--edge));
     padding: 0 6px;
-    background: #0b111b;
   }
   .planner .ability-tabs button {
     flex: 1 1 auto;
@@ -1387,8 +1394,11 @@
     :is(
       .socket-tile[data-active],
       .option-list li[data-picked],
-      .tier li[data-picked]
+      .tier li[data-picked],
+      .ability-tabs [aria-selected="true"],
+      .subclasses [aria-pressed="true"]
     ) {
     outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }

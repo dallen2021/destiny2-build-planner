@@ -20,6 +20,7 @@ vi.mock("./stage3d", () => ({ Stage3D: () => null }));
 vi.mock("next/image", () => ({ default: () => null }));
 
 const [hunter, titan] = SAMPLE.characters;
+const catalogStart = catalog.version.split(".").slice(0, 2).join(".");
 const gunslinger = 2240888816;
 const prismatic = 4282591831;
 const shadebinder = 3291545503;
@@ -99,6 +100,8 @@ const reported = SAMPLE.characters.map((c) => {
 
 let root: Root;
 let items: Item[];
+let narrow = false;
+let version = SAMPLE.manifestVersion;
 // The page stays in the document behind the ability screen.
 const buttons = () =>
   Array.from(
@@ -195,13 +198,18 @@ const back = async () => {
 beforeEach(() => {
   items = SAMPLE.items;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("matchMedia", () =>
-    Object.assign(new EventTarget(), { matches: false }),
+  narrow = false;
+  version = SAMPLE.manifestVersion;
+  vi.stubGlobal("matchMedia", (query: string) =>
+    Object.assign(new EventTarget(), {
+      matches: narrow && query.includes("940px"),
+    }),
   );
   vi.stubGlobal("scrollTo", () => {});
   vi.stubGlobal("fetch", async () =>
     Response.json({
       ...SAMPLE,
+      manifestVersion: version,
       items,
       characters: reported,
       membershipId: "1000",
@@ -312,10 +320,68 @@ describe("the subclass editor", () => {
     await choose(/^Grenade/, "Healing Grenade");
     await press("Prismatic Hunter");
     expect(find(/^Transcendent grenade/)!.textContent).toContain("Fixed");
-    expect(screen()).toContain("another subclass equipped");
+    expect(screen()).toContain("You have Gunslinger equipped in game");
     expect(stat("Health")).toBe("–");
     await press(/^Gunslinger · Equipped/);
     expect(button(/^Grenade/).textContent).toContain("Healing Grenade");
+  });
+
+  it("forgets the plans that a reset threw away", async () => {
+    await start(wearing(subclass(gunslinger, hunter, fiveFragments)));
+    await choose(/^Grenade/, "Healing Grenade");
+    await press("Reset to equipped");
+    await press("Prismatic Hunter");
+    await press(/^Gunslinger · Equipped/);
+    expect(button(/^Grenade/).textContent).toContain("Swarm Grenade");
+  });
+
+  it("doesn't blame the setup when the catalog is from another version", async () => {
+    version = "250000.1";
+    await start(wearing(subclass(gunslinger, hunter, fiveFragments)));
+    expect(text(".hint")).toContain("another game version");
+    await tab("Artifact");
+    expect(screen()).toContain("Catalog snapshot " + catalogStart);
+  });
+
+  it("lets the keyboard reach the choices and come back", async () => {
+    await start(wearing(subclass(gunslinger, hunter, fiveFragments)));
+    await press(/^Grenade/);
+    await wait(40);
+    expect(document.activeElement!.className).toBe("option-row");
+    const key = (name: string) =>
+      act(async () =>
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: name,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      );
+    const first = document.activeElement!.textContent;
+    await key("ArrowDown");
+    expect(document.activeElement!.textContent).not.toBe(first);
+    await key("Escape");
+    expect(label(document.activeElement!)).toContain("Grenade");
+    expect(document.querySelector(".ability-screen")).not.toBeNull();
+  });
+
+  it("closes the sheet on a phone once a choice is made", async () => {
+    narrow = true;
+    await start(wearing(subclass(gunslinger, hunter, fiveFragments)));
+    expect(document.querySelector(".ability-sheet")).toBeNull();
+    await press(/^Aspect 2/);
+    expect(document.querySelector(".ability-sheet")).not.toBeNull();
+    await look("Gunpowder Gamble");
+    await press("Use Gunpowder Gamble");
+    expect(document.querySelector(".ability-sheet")).toBeNull();
+    expect(status()).toContain("Fragments 5 of 4");
+    await tab("Artifact");
+    await type(".points-field input", "3");
+    await press(/^Anti-Barrier Hand Cannon/);
+    await press("Pick for 1 point");
+    expect(document.querySelector(".ability-sheet")).toBeNull();
+    expect(status()).toContain("Artifact 1 of 3");
   });
 
   it("shows what a fragment swap costs, once", async () => {
@@ -396,6 +462,13 @@ describe("fragment suggestions", () => {
       1,
     );
   });
+  it("asks for an aspect before anything else", async () => {
+    await warlock();
+    await press("Remove Whisper of Conduction");
+    await press("Remove Iceflare Bolts");
+    await press("Remove Glacial Harvest");
+    expect(text(".suggest")).toContain("Choose an aspect first");
+  });
   it("holds back without a verified baseline", async () => {
     await warlock(false);
     expect(text(".suggest")).toContain("couldn’t be verified");
@@ -467,6 +540,16 @@ describe("the artifact", () => {
     expect(document.querySelector(".problems")).toBeNull();
     expect(screen()).toContain("Enter your total points");
     expect(document.querySelectorAll(".tier li[data-picked]")).toHaveLength(3);
+  });
+  it("doesn't call a perk useless because the points ran out", async () => {
+    await start(prismaticHunter());
+    await tab("Artifact");
+    await type(".points-field input", "1");
+    await press("Pick Overload Pulse Rifle");
+    await press(/^Anti-Barrier Hand Cannon/);
+    expect(text(".perk-detail")).toContain("Free a point");
+    await tab("Advice");
+    expect(text(".champions")).toContain("BarrierNot checked, no points left");
   });
   it("says that it is a simulation", async () => {
     await start(prismaticHunter());
@@ -636,6 +719,21 @@ describe("a plan next to the rest of the planner", () => {
       false,
     );
     await press("What’s missing");
+    expect(screen()).toContain("no reading from your equipped legs");
+    await back();
+    // The same without the subclass, where there is nothing to plan yet.
+    await refresh(
+      others(hunter.id).filter(
+        (i) =>
+          !(
+            i.isEquipped &&
+            i.slotName === "Legs" &&
+            i.characterId === hunter.id
+          ),
+      ),
+    );
+    await press("What’s missing");
+    expect(screen()).toContain("isn’t in this sync");
     expect(screen()).toContain("no reading from your equipped legs");
   });
 });

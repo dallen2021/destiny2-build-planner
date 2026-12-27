@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { order } from "@/lib/planner/gear";
-import { STATS, type Item } from "@/lib/planner/model";
+import { STATS } from "@/lib/planner/model";
 import type { Board } from "./ability-parts";
 import {
   plannedTotals,
@@ -16,16 +16,14 @@ import { StatEvidence } from "./stat-check";
 export function AbilityStats({
   board,
   totals,
-  equippedItem,
 }: {
   board: Board;
   totals: Totals;
-  equippedItem?: Item;
 }) {
   const { evaluation, plan } = board;
   const { stats } = evaluation;
   const planned = plannedTotals(evaluation, totals);
-  const why = whyNoTotals(evaluation, totals, plan, equippedItem);
+  const why = whyNoTotals(evaluation, totals, plan, board.context.equipped);
   return (
     <div className="ability-stats">
       <ul role="list" aria-label="Planned stat totals">
@@ -52,15 +50,35 @@ export function AbilityStats({
   );
 }
 
+// Independent of any plan, so it also shows without a subclass.
+export function CurrentStats({
+  rows,
+  recheck,
+}: {
+  rows: Totals["rows"];
+  recheck: ReactNode;
+}) {
+  return (
+    <section>
+      <div className="rule">
+        <h3>Where your current stats come from</h3>
+      </div>
+      <p className="quiet">
+        The difference between your equipped armor and the totals Bungie
+        reports. It can come from several sources, not only your subclass.
+      </p>
+      <StatEvidence rows={rows}>{recheck}</StatEvidence>
+    </section>
+  );
+}
+
 export function StatsTab({
   board,
   totals,
-  equippedItem,
   recheck,
 }: {
   board: Board;
   totals: Totals;
-  equippedItem?: Item;
   recheck: ReactNode;
 }) {
   const { evaluation, find } = board;
@@ -86,16 +104,7 @@ export function StatsTab({
   );
   return (
     <div className="stats-tab">
-      <section>
-        <div className="rule">
-          <h3>Where your current stats come from</h3>
-        </div>
-        <p className="quiet">
-          The difference between your equipped armor and the totals Bungie
-          reports. It can come from several sources, not only your subclass.
-        </p>
-        <StatEvidence rows={totals.rows}>{recheck}</StatEvidence>
-      </section>
+      <CurrentStats rows={totals.rows} recheck={recheck} />
       <section>
         <div className="rule">
           <h3>Planned totals</h3>
@@ -146,7 +155,12 @@ export function StatsTab({
           </tbody>
         </table>
         <p className="quiet">
-          {whyNoTotals(evaluation, totals, board.plan, equippedItem) ||
+          {whyNoTotals(
+            evaluation,
+            totals,
+            board.plan,
+            board.context.equipped,
+          ) ||
             "Draft totals already include your equipped fragments, so only the difference to the plan is added."}{" "}
           Armor searches don’t use planned fragments yet.
         </p>

@@ -172,6 +172,11 @@ export type Evidence = {
   kind: string;
   item?: Item;
 };
+// "245114.26.10.13.2000-1-bnet.66137" without the build details.
+export const snapshot = catalog.version.split(".").slice(0, 4).join(".");
+export const outdated = (version?: string) =>
+  !!version && version !== catalog.version;
+
 // Hashes are public definitions, so the plan's own gear explains them best.
 export function evidenceFor({ gear = [], mods = {} }: AbilityContext) {
   const found = new Map<number, Evidence>();
@@ -205,11 +210,15 @@ export function evidenceFor({ gear = [], mods = {} }: AbilityContext) {
 }
 export type Lookup = ReturnType<typeof evidenceFor>;
 
-// The benefit comes last in the evidence. An Exotic leads with itself.
-export const subject = (r: Recommendation) =>
-  r.kind === "exotic" ? r.evidence[0] : r.evidence[r.evidence.length - 1];
+// The benefit comes last in the evidence, or before the gear that has it. An
+// Exotic leads with itself.
+export const subject = (r: Recommendation, find: Lookup) =>
+  r.kind === "exotic"
+    ? r.evidence[0]
+    : ([...r.evidence].reverse().find((h) => !find(h).item) ??
+      r.evidence[r.evidence.length - 1]);
 export function headline(r: Recommendation, plan: AbilityPlan, find: Lookup) {
-  const name = find(subject(r)).name;
+  const name = find(subject(r, find)).name;
   if (r.edit?.kind === "socket") {
     const next = find(r.edit.plugHash!).name;
     const now = plan.sockets[r.edit.index];
@@ -286,19 +295,23 @@ export function whyNoTotals(
   { stats }: Evaluation,
   { rows, gear }: Totals,
   plan: AbilityPlan,
-  equipped?: Item,
+  equipped: AbilityContext["equipped"],
 ) {
+  const worn = equipped?.item.itemHash;
+  const other = worn !== plan.subclassHash && worn;
   switch (stats?.withheld) {
     case "invalid-plan":
       return "Fix this setup to see planned totals.";
     case "no-baseline":
       return "Your equipped subclass isn’t in this sync, so planned totals can’t be checked.";
     case "incompatible-baseline":
-      return equipped && equipped.itemHash !== plan.subclassHash
+      return other
         ? "Planned totals need this subclass equipped in game. You have " +
-            equipped.name +
+            (catalog.subclasses[other]?.name ?? "another subclass") +
             " equipped."
-        : "Your equipped aspects and fragments couldn’t be verified, so planned totals are hidden.";
+        : outdated(equipped?.manifestVersion)
+          ? "The ability catalog is from another game version than your gear, so planned totals are hidden."
+          : "Your equipped aspects and fragments couldn’t be verified, so planned totals are hidden.";
     case "conditional-change":
       return "This changes a fragment whose stats depend on a condition, so planned totals can’t be checked.";
   }

@@ -59,7 +59,7 @@ These replace `planner.css`, `arsenal.css` and `inspection.css`. `horizon.css` r
 
 The rules come from the engine in [ability planning](ability-planning.md). `ability-view.ts` turns its results into words, and nothing in the interface repeats a rule.
 
-- `abilities.tsx` and the catalog load as one separate chunk after the page. If the download fails, the band offers a retry and "What's missing" still opens the stat evidence.
+- `abilities.tsx` and the catalog load as one separate chunk after the page. If the download fails, the band asks for a page reload, because the bundler keeps a failed chunk. "What's missing" still opens the stat evidence.
 - Plans live in memory, keyed by membership and character. Each subclass a player visits keeps its own setup until the plan is reset. The screen says that a reload clears them and that saved builds leave them out.
 - With no edit, the plan follows the equipped subclass through each sync. After the first edit it stays as planned.
 - Every socket is marked Equipped, Planned, Default or Fixed in text. Default means that Bungie did not report the equipped plug.
@@ -69,3 +69,6 @@ The rules come from the engine in [ability planning](ability-planning.md). `abil
 - The artifact is labelled as game data and a simulation. The player enters the point total. Locking a tier or lowering the total keeps the picks and explains the shortfall.
 - Advice lists mismatches, then links that work, then suggestions. Champion counters are called potential and count only the artifact.
 - Only the draft's gear reaches the engine, never the whole inventory.
+- A perk is only called unrelated to the build after the engine has checked it. With a locked tier, no points or no budget, the screen says that it wasn't checked.
+- With gear data from another game version than the catalog, the screen names the catalog snapshot instead of blaming the equipped setup.
+- On a wide screen, choosing a slot with the keyboard moves to its choices and Escape returns to the slot.

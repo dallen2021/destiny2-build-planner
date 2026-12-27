@@ -1,4 +1,4 @@
-import { useId, useRef } from "react";
+import { useId, useRef, type MouseEvent } from "react";
 import { Check, LockKeyhole, Minus, Plus, Sparkles } from "lucide-react";
 import {
   editPlan,
@@ -6,7 +6,12 @@ import {
   type ArtifactPreview,
   type Recommendation,
 } from "@/lib/planner/abilities";
-import { artifact as definition, describe, withArtifact } from "./ability-view";
+import {
+  artifact as definition,
+  describe,
+  snapshot,
+  withArtifact,
+} from "./ability-view";
 import {
   Effects,
   EvidenceIcons,
@@ -90,7 +95,7 @@ export function ArtifactBoard({
 }: {
   board: Board;
   selected?: number;
-  select: (hash: number) => void;
+  select: (hash: number, e: MouseEvent<HTMLElement>) => void;
 }) {
   const { evaluation, plan } = board;
   const preview = evaluation.artifact;
@@ -107,7 +112,7 @@ export function ArtifactBoard({
       <div className="artifact-head">
         <Glyph icon={definition.icon} name={definition.name} />
         <div>
-          <small>Artifact from game data</small>
+          <small>Catalog snapshot {snapshot}</small>
           <h3 ref={head} tabIndex={-1}>
             {definition.name}
           </h3>
@@ -214,7 +219,7 @@ export function ArtifactBoard({
                           .filter(Boolean)
                           .join(" · ")}
                         title={describe(perk.description)}
-                        onClick={() => select(perk.hash)}
+                        onClick={(e) => select(perk.hash, e)}
                       >
                         <Glyph icon={perk.icon} name={perk.name} />
                         <span>{perk.name}</span>
@@ -236,8 +241,8 @@ export function ArtifactBoard({
                           (why ? " · " + why : "")
                         }
                         title={why || undefined}
-                        onClick={() =>
-                          why ? select(perk.hash) : toggle(board, perk)
+                        onClick={(e) =>
+                          why ? select(perk.hash, e) : toggle(board, perk)
                         }
                       >
                         {perk.selected ? (
@@ -260,7 +265,15 @@ export function ArtifactBoard({
   );
 }
 
-export function PerkDetail({ board, hash }: { board: Board; hash: number }) {
+export function PerkDetail({
+  board,
+  hash,
+  done,
+}: {
+  board: Board;
+  hash: number;
+  done?: () => void;
+}) {
   const preview = board.evaluation.artifact;
   const tier = preview?.tiers.find((t) => t.perks.some((p) => p.hash === hash));
   const perk = tier?.perks.find((p) => p.hash === hash);
@@ -319,7 +332,9 @@ export function PerkDetail({ board, hash }: { board: Board; hash: number }) {
               ? "Enter your total points to check what this perk works with."
               : tier.shortfall
                 ? "Open this tier to check what this perk works with."
-                : "No link with this build found."}
+                : perk.state === "full"
+                  ? "Free a point to check what this perk works with."
+                  : "No link with this build found."}
         </p>
       )}
       <Effects
@@ -333,7 +348,10 @@ export function PerkDetail({ board, hash }: { board: Board; hash: number }) {
       ) : (
         <button
           className={perk.selected ? "ghost" : "primary"}
-          onClick={() => toggle(board, perk)}
+          onClick={() => {
+            toggle(board, perk);
+            done?.();
+          }}
         >
           {perk.selected ? "Remove pick" : "Pick for 1 point"}
         </button>

@@ -524,11 +524,9 @@ function Workbench({
   const original = totals(equipped, baseline, offset);
   const abilityKey = (sample ? "sample" : data.membershipId) + ":" + hero;
   const abilityPlan = abilities[abilityKey];
-  const {
-    chunk: abilityChunk,
-    failed: abilityError,
-    retry: loadAbilities,
-  } = useAbilityChunk(view === "planner");
+  const { chunk: abilityChunk, failed: abilityError } = useAbilityChunk(
+    view === "planner",
+  );
   const canPreview =
     preview &&
     !panel &&
@@ -1027,9 +1025,10 @@ function Workbench({
   const abilityStatus = abilityError ? (
     <p className="quiet" role="alert">
       The ability planner didn’t load.{" "}
-      <button className="text-link" onClick={() => void loadAbilities()}>
-        Try again
-      </button>
+      <button className="text-link" onClick={() => window.location.reload()}>
+        Reload the page
+      </button>{" "}
+      to try again. Save your build first.
     </p>
   ) : (
     <p className="quiet" role="status">
@@ -1503,13 +1502,7 @@ function Workbench({
             tab={panel === "subclass" ? abilityTab : null}
             open={openAbilities}
             close={closePanel}
-            editGoals={() => {
-              window.history.replaceState(
-                { ...window.history.state, gearDetail: false },
-                "",
-              );
-              setPanel("goals");
-            }}
+            editGoals={() => setPanel("goals")}
             recheck={recheck}
           />
         ) : (

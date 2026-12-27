@@ -5,7 +5,13 @@ import {
   evaluatePlan,
   type Recommendation,
 } from "@/lib/planner/abilities";
-import { describe, explainIssue, headline, issueTab } from "./ability-view";
+import {
+  describe,
+  explainIssue,
+  headline,
+  issueTab,
+  subject,
+} from "./ability-view";
 import type { AbilityTab } from "./ability-state";
 import { Effects, EvidenceIcons, type Board } from "./ability-parts";
 
@@ -192,9 +198,7 @@ export function AdviceTab({
             const all = recs.filter((r) => r.champion === type);
             const planned = all.filter((r) => r.status === "planned");
             const names = (list: Recommendation[]) =>
-              list
-                .map((r) => find(r.evidence[r.evidence.length - 1]).name)
-                .join(", ");
+              list.map((r) => find(subject(r, find)).name).join(", ");
             return (
               <li key={type} data-covered={planned.length > 0 || undefined}>
                 {planned.length ? (
@@ -208,9 +212,13 @@ export function AdviceTab({
                     ? "Potential counter: " + names(planned)
                     : all.length
                       ? "Could pick " + names(all)
-                      : budget
-                        ? "No artifact counter found for this build"
-                        : "Not checked"}
+                      : !artifact?.budget
+                        ? "Not checked"
+                        : !artifact.remaining
+                          ? "Not checked, no points left"
+                          : artifact.tiers.some((t) => t.shortfall)
+                            ? "None for this build in the open tiers"
+                            : "No artifact counter found for this build"}
                 </small>
               </li>
             );

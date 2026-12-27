@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, Undo2 } from "lucide-react";
 import {
   abilityCatalog as catalog,
@@ -78,6 +78,11 @@ export function Abilities({
 }: Props) {
   const [said, say] = useState("");
   const advice = useRef<HTMLDivElement>(null);
+  // On the build page, Undo can go together with the last change.
+  useEffect(() => {
+    if (said && document.activeElement === document.body)
+      advice.current?.focus({ preventScroll: true });
+  }, [said, state.past]);
   const equipped = useMemo(() => {
     const plan = item && readEquippedSubclass(item, manifestVersion);
     return plan ? withArtifact(plan) : null;
@@ -137,11 +142,15 @@ export function Abilities({
       },
       undo: back,
     };
-  // Coming back to a subclass brings back what was planned for it.
+  // Coming back to a subclass brings back what was planned for it since the
+  // last reset.
   function choose(hash: number) {
-    const before = [...state.past]
-      .reverse()
-      .find((s) => s?.plan.subclassHash === hash)?.plan;
+    const before = state.setup
+      ? state.past
+          .slice(state.past.lastIndexOf(null) + 1)
+          .reverse()
+          .find((s) => s?.plan.subclassHash === hash)?.plan
+      : undefined;
     const plan: AbilityPlan =
       before ?? (equipped?.subclassHash === hash ? equipped : freshPlan(hash));
     put(
@@ -279,7 +288,12 @@ export function Abilities({
                 {moved.length
                   ? "From planned fragments. Not in the totals or armor search."
                   : unknown
-                    ? whyNoTotals(evaluation, totals, setup.plan, item)
+                    ? whyNoTotals(
+                        evaluation,
+                        totals,
+                        setup.plan,
+                        context.equipped,
+                      )
                     : "Planned fragments don’t change your stats."}
               </span>
             </p>

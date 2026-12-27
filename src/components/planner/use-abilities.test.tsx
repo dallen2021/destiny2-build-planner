@@ -4,14 +4,12 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { useAbilityChunk } from "./use-abilities";
 
-const load = vi.hoisted(() => ({ broken: true }));
 vi.mock("./abilities", () => {
-  if (load.broken) throw Error("offline");
-  return { Abilities: () => null };
+  throw Error("offline");
 });
 afterEach(() => vi.unstubAllGlobals());
 
-it("reports a failed download and loads it on a retry", async () => {
+it("reports a failed download", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let state!: ReturnType<typeof useAbilityChunk>;
   function Probe() {
@@ -28,10 +26,5 @@ it("reports a failed download and loads it on a retry", async () => {
   await act(async () => root.render(<Probe />));
   await vi.waitFor(() => act(async () => expect(state.failed).toBe(true)));
   expect(state.chunk).toBeUndefined();
-  load.broken = false;
-  vi.resetModules();
-  await act(async () => state.retry());
-  expect(state.failed).toBe(false);
-  expect(state.chunk).toBeDefined();
   act(() => root.unmount());
 });

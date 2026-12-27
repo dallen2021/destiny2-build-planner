@@ -6,7 +6,7 @@ import {
   suggestFragments,
 } from "@/lib/planner/abilities";
 import { order } from "@/lib/planner/gear";
-import { STATS, type Draft, type Item } from "@/lib/planner/model";
+import { STATS, type Draft } from "@/lib/planner/model";
 import { Effects, Glyph, type Board } from "./ability-parts";
 import { plannedTotals, whyNoTotals, type Totals } from "./ability-view";
 import { listed } from "./stat-check";
@@ -19,13 +19,11 @@ export function useFragmentSuggestions({
   board,
   totals,
   goals,
-  equippedItem,
   editGoals,
 }: {
   board: Board;
   totals: Totals;
   goals: Goals;
-  equippedItem?: Item;
   editGoals: () => void;
 }) {
   const [shown, show] = useState(false);
@@ -70,7 +68,7 @@ export function useFragmentSuggestions({
       </>
     );
   else if (!known)
-    body = <p>{whyNoTotals(evaluation, totals, plan, equippedItem)}</p>;
+    body = <p>{whyNoTotals(evaluation, totals, plan, context.equipped)}</p>;
   else if (!short.length)
     body = (
       <p>
@@ -81,11 +79,13 @@ export function useFragmentSuggestions({
   else if (!found || !next)
     body = (
       <p>
-        {evaluation.fragments!.remaining > 0
-          ? "No fragment that fits closes your " +
-            listed(short.map((i) => STATS[i])) +
-            " gap without a drawback or a condition."
-          : "Every fragment point is in use. Remove a fragment to make room for a suggestion."}
+        {!evaluation.fragments!.capacity
+          ? "Choose an aspect first. Aspects give fragment points."
+          : evaluation.fragments!.remaining > 0
+            ? "No fragment that fits closes your " +
+              listed(short.map((i) => STATS[i])) +
+              " gap without a drawback or a condition."
+            : "Every fragment point is in use. Remove a fragment to make room for a suggestion."}
       </p>
     );
   else

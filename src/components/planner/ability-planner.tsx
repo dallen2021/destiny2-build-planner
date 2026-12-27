@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { ArrowLeft, RotateCcw, Undo2, X } from "lucide-react";
 import {
   abilityCatalog as catalog,
@@ -6,14 +13,21 @@ import {
   type Socket,
 } from "@/lib/planner/abilities";
 import type { Draft, Item } from "@/lib/planner/model";
-import { artifact, elementOf, socketName, type Totals } from "./ability-view";
+import {
+  artifact,
+  elementOf,
+  outdated,
+  snapshot,
+  socketName,
+  type Totals,
+} from "./ability-view";
 import type { AbilityTab } from "./ability-state";
 import { arrows, Glyph, Pips, useNarrow, type Board } from "./ability-parts";
 import { SocketOptions, SocketTile } from "./ability-socket";
 import { ArtifactBoard, PerkDetail, pointsText } from "./artifact-planner";
 import { AdviceCard, AdviceTab, Problems, topAdvice } from "./build-advice";
 import { useFragmentSuggestions } from "./fragment-suggestions";
-import { AbilityStats, StatsTab } from "./ability-stats";
+import { AbilityStats, CurrentStats, StatsTab } from "./ability-stats";
 import { useDialog } from "./parts";
 
 export type PlannerProps = {
@@ -81,7 +95,7 @@ function Inspector({
   return (
     <div className="inspector">
       <header>
-        <h3>{title}</h3>
+        <h3 tabIndex={-1}>{title}</h3>
         {close && (
           <button
             className="subtle square"
@@ -97,11 +111,39 @@ function Inspector({
   );
 }
 
+// The choices come after the whole board in the page. The keyboard goes
+// straight there, and Escape goes back to the slot.
+function useAside() {
+  const ref = useRef<HTMLElement>(null);
+  const from = useRef<HTMLElement>(null);
+  return {
+    enter(e: MouseEvent<HTMLElement>) {
+      from.current = e.currentTarget;
+      if (e.detail) return;
+      requestAnimationFrame(() => {
+        const box = ref.current;
+        const row = box?.querySelector<HTMLElement>(
+          ".option-row[tabindex='0']",
+        );
+        (row ?? box?.querySelector("h3"))?.focus({ preventScroll: true });
+      });
+    },
+    props: {
+      ref,
+      onKeyDown(e: KeyboardEvent) {
+        if (e.key !== "Escape" || !from.current?.isConnected) return;
+        e.preventDefault();
+        e.stopPropagation();
+        from.current.focus();
+      },
+    },
+  };
+}
+
 function SubclassTab({
   board,
   totals,
   goals,
-  equippedItem,
   editGoals,
   setTab,
 }: PlannerProps & { board: Board }) {
@@ -109,6 +151,7 @@ function SubclassTab({
   const { sockets } = catalog.subclasses[plan.subclassHash];
   const narrow = useNarrow();
   const [slot, setSlot] = useState<number>();
+  const aside = useAside();
   // The choices for one slot are always in view on a wide screen.
   const active =
     sockets.find((s) => s.index === slot) ??
@@ -121,7 +164,6 @@ function SubclassTab({
     board,
     totals,
     goals,
-    equippedItem,
     editGoals,
   });
   const { used, capacity, remaining } = evaluation.fragments!;
@@ -141,7 +183,10 @@ function SubclassTab({
       board={board}
       socket={s}
       active={active?.index === s.index}
-      open={() => setSlot(s.index)}
+      open={(e) => {
+        setSlot(s.index);
+        aside.enter(e);
+      }}
       room={free.has(s.index)}
     />
   );
@@ -210,11 +255,7 @@ function SubclassTab({
               Details
             </button>
           </div>
-          <AbilityStats
-            board={board}
-            totals={totals}
-            equippedItem={equippedItem}
-          />
+          <AbilityStats board={board} totals={totals} />
         </section>
         {top.length > 0 && (
           <section aria-label="Top advice">
@@ -238,7 +279,7 @@ function SubclassTab({
             {options}
           </Sheet>
         ) : (
-          <aside aria-label="Choices">
+          <aside aria-label="Choices" {...aside.props}>
             <Inspector title={title!}>{options}</Inspector>
           </aside>
         ))}
@@ -249,14 +290,28 @@ function SubclassTab({
 function ArtifactTab({ board, setTab }: PlannerProps & { board: Board }) {
   const narrow = useNarrow();
   const [hash, select] = useState<number>();
+  const aside = useAside();
   const shown =
     hash ?? (narrow ? undefined : artifact?.tiers[0]?.perks[0]?.hash);
-  const detail = shown && <PerkDetail board={board} hash={shown} />;
+  const detail = shown && (
+    <PerkDetail
+      board={board}
+      hash={shown}
+      done={narrow ? () => select(undefined) : undefined}
+    />
+  );
   return (
     <div className="ability-columns">
       <div className="ability-board">
         <Problems board={board} tab="artifact" go={setTab} />
-        <ArtifactBoard board={board} selected={shown} select={select} />
+        <ArtifactBoard
+          board={board}
+          selected={shown}
+          select={(perk, e) => {
+            select(perk);
+            aside.enter(e);
+          }}
+        />
       </div>
       {detail &&
         (narrow ? (
@@ -264,7 +319,7 @@ function ArtifactTab({ board, setTab }: PlannerProps & { board: Board }) {
             {detail}
           </Sheet>
         ) : (
-          <aside aria-label="Artifact perk">
+          <aside aria-label="Artifact perk" {...aside.props}>
             <Inspector title="Artifact perk">{detail}</Inspector>
           </aside>
         ))}
@@ -337,7 +392,9 @@ export function AbilityPlanner(props: PlannerProps) {
                 {sub &&
                   (equippedItem?.itemHash === hash
                     ? "Equipped subclass"
-                    : "Planned subclass, not equipped")}
+                    : equippedItem
+                      ? "Planned subclass, not equipped"
+                      : "Planned subclass")}
               </small>
             </div>
           </div>
@@ -424,20 +481,36 @@ export function AbilityPlanner(props: PlannerProps) {
             aria-labelledby={"ability-tab-" + tab}
           >
             {!board || !evaluation ? (
-              <p className="hint">
-                {equippedItem
-                  ? "This subclass isn’t in the ability catalog. Pick one above to plan it."
-                  : "Your equipped subclass isn’t in this sync. Pick one above to plan it."}
-              </p>
+              <>
+                <p className="hint">
+                  {equippedItem
+                    ? "This subclass isn’t in the ability catalog. Pick one above to plan it."
+                    : "Your equipped subclass isn’t in this sync. Pick one above to plan it."}
+                </p>
+                {tab === "stats" && (
+                  <CurrentStats
+                    rows={props.totals.rows}
+                    recheck={props.recheck}
+                  />
+                )}
+              </>
             ) : !evaluation.selected ? (
               <Problems board={board} go={setTab} />
             ) : (
               <>
                 {!board.equipped && tab !== "advice" && (
                   <p className="hint">
-                    {equippedItem?.itemHash !== hash
-                      ? "This plan starts from the game’s defaults, because you have another subclass equipped."
-                      : "Your equipped aspects and fragments couldn’t be verified. This plan starts from the game’s defaults, not from your setup."}
+                    {!equippedItem
+                      ? "Your equipped subclass isn’t in this sync, so nothing here is marked as equipped."
+                      : equippedItem.itemHash !== hash
+                        ? "You have " +
+                          equippedItem.name +
+                          " equipped in game, so nothing here is marked as equipped."
+                        : outdated(board.context.equipped?.manifestVersion)
+                          ? "The ability catalog (snapshot " +
+                            snapshot +
+                            ") is from another game version than your gear, so your equipped setup can’t be checked."
+                          : "Your equipped aspects and fragments couldn’t be verified. This plan starts from the game’s defaults, not from your setup."}
                   </p>
                 )}
                 {tab === "subclass" ? (
@@ -453,7 +526,6 @@ export function AbilityPlanner(props: PlannerProps) {
                   <StatsTab
                     board={board}
                     totals={props.totals}
-                    equippedItem={equippedItem}
                     recheck={props.recheck}
                   />
                 )}

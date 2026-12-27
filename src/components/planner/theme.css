@@ -469,7 +469,7 @@
     scroll-padding-bottom: 80px;
   }
 }
-html:has(:is(.planner-modal, .item-screen)[open]) {
+html:has(:is(.planner-modal, .item-screen, .ability-screen)[open]) {
   overflow: hidden;
 }
 .planner .planner-modal {
