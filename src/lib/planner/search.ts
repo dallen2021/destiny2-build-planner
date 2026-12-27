@@ -1,5 +1,9 @@
 import { indexItemCopies } from "../destiny/item-copies";
 import {
+  abilitySearchStatus,
+  type AbilitySource,
+} from "./abilities/search-status";
+import {
   SLOTS,
   STATS,
   eligible,
@@ -18,6 +22,8 @@ export type Request = {
   offset: number[];
   excluded: string[];
   character?: string;
+  /** Same-refresh observations, required only for a draft with an ability plan. */
+  abilitySource?: AbilitySource;
   tryId?: string;
 };
 export type Match = {
@@ -148,13 +154,13 @@ function buildPlan(groups: { rows: Choice[] }[], need: number[]) {
   return suffix(0, false);
 }
 
-export function solve(
-  { items, draft, cls, offset, excluded, character }: Request,
-  budgetMs = 1600,
-): Result {
+export function solve(request: Request, budgetMs = 1600): Result {
+  const { items, draft, cls, excluded, character } = request;
   const start = performance.now();
   const result: Result = { matches: [], complete: true, visited: 0 };
   const fail = (error: string) => ({ ...result, error });
+  const projection = abilitySearchStatus(request);
+  if ("error" in projection) return fail(projection.error);
   const skips = new Set([...draft.excluded, ...excluded]);
   const copies = character ? indexItemCopies(items) : null;
   const eligibleItems = items.filter(
@@ -258,7 +264,7 @@ export function solve(
   if (!plan) return fail(noCombination);
   const limit = plan.matchLimit;
   const stack: Choice[] = [];
-  const stats = offset.slice();
+  const stats = projection.offset.slice();
   const matches = result.matches;
   const compareScore = (a: Score, b: Score) =>
     a.missing - b.missing ||

@@ -137,13 +137,14 @@ export function readEquippedSubclass(
     return null;
   const plan = createPlan(item.itemHash);
   plan.sockets = {};
-  if (item.sockets.length !== sub.sockets.length) return null;
+  if (!Array.isArray(item.sockets) || item.sockets.length !== sub.sockets.length)
+    return null;
   const byIndex = new Map(item.sockets.map((s) => [s.index, s]));
   for (const s of sub.sockets) {
     const current = byIndex.get(s.index);
     if (!current) return null;
     if (s.empty.includes(current.plugHash)) continue;
-    if (!current.isEnabled || !s.choices.includes(current.plugHash))
+    if (current.isEnabled !== true || !s.choices.includes(current.plugHash))
       return null;
     plan.sockets[s.index] = current.plugHash;
   }

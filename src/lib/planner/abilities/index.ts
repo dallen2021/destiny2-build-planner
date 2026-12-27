@@ -1,5 +1,11 @@
 export type * from "./types";
-export { openAbilityDraft, readAbilityDraft, withAbilityDraft } from "./records";
+export { abilitySearchStatus, type AbilitySource } from "./search-status";
+export { abilitySource } from "./optimizer";
+export {
+  openAbilityDraft,
+  readAbilityDraft,
+  withAbilityDraft,
+} from "./records";
 export type { ArtifactPreview } from "./artifact";
 export type { StatPreview } from "./subclass";
 export { suggestFragments } from "./targets";

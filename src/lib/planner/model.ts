@@ -219,7 +219,10 @@ export function equippedArmorStats(
 
 // Character stats include the equipped pieces. Subtracting a partial set
 // would carry a missing piece's points into every replacement and search.
-export function armorBaseline(character: CharacterSummary, items: Item[]) {
+export function armorBaseline(
+  character: Pick<CharacterSummary, "id" | "classType" | "stats">,
+  items: Item[],
+) {
   const rows = equippedArmorStats(character.id, character.classType, items).map(
     (row, index) => {
       const reported = reportedStat(character, index);

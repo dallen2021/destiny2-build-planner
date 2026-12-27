@@ -947,17 +947,20 @@ function normalizeSockets({
   definitions,
   itemInstanceId,
   profile,
+  isSubclass,
 }: {
   definitions: DestinyDefinitionBundle;
   itemInstanceId: string | undefined;
   profile: DestinyProfileResponse;
+  isSubclass: boolean;
 }): NormalizedSocket[] {
   if (!itemInstanceId) {
     return [];
   }
 
+  const socketData = profile.itemComponents?.sockets;
   const socketComponent =
-    profile.itemComponents?.sockets?.data?.[itemInstanceId]?.sockets ?? [];
+    (isSubclass ? enabledData(socketData) : socketData?.data)?.[itemInstanceId]?.sockets ?? [];
   const reusablePlugGroups =
     profile.itemComponents?.reusablePlugs?.data?.[itemInstanceId]?.plugs ?? {};
 
@@ -973,6 +976,8 @@ function normalizeSockets({
 
     return {
       ...normalizePlug(definitions, socket.plugHash ?? 0, index, socket),
+      // Only an explicit enabled flag proves an equipped fragment is active.
+      ...(isSubclass ? { isEnabled: socket.isEnabled === true } : {}),
       ...(socket.plugHash == null ? {name:"Empty socket"} : {}),
       reusablePlugHashes,
       reusablePlugs: candidates.flatMap(plug => plug.plugItemHash == null ? [] : [{
@@ -1270,7 +1275,9 @@ function normalizeItem({
   const instance = itemInstanceId
     ? profile.itemComponents?.instances?.data?.[itemInstanceId]
     : undefined;
-  const sockets = normalizeSockets({ definitions, itemInstanceId, profile });
+  const sockets = normalizeSockets({
+    definitions, itemInstanceId, profile, isSubclass: bucketHash === 3284755031,
+  });
   const stats = normalizeItemStats({
     definitions,
     isArmor: kind === "armor",
