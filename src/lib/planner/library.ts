@@ -90,7 +90,7 @@ const oldModIds = [
   [1703647492, 2532323436, 1237786518, 4021790309, 350061697, 2639422088],
   [4183296050, 1180408010, 4204488676, 1435557120, 2724608735, 4287799666],
 ];
-type Inventory = Pick<DestinyInventoryApiPayload, "items" | "partial"> &
+export type Inventory = Pick<DestinyInventoryApiPayload, "items" | "partial"> &
   Partial<
     Pick<
       DestinyInventoryApiPayload,
@@ -180,12 +180,16 @@ function resolveGear(
   }
   for (const [slot, id] of Object.entries(selected)) {
     const item = copies.get(id);
-    const saved = entry?.draft.selected[slot] === id;
+    // The original selection requires its saved hash. An explicit replacement
+    // may be new, but once the editor records its identity, respect it on retry.
+    const anchored =
+      entry &&
+      (entry.draft.selected[slot] === id || Object.hasOwn(entry.hashes, id));
     if (
       !id ||
       id === "0" ||
       (!SLOTS.includes(slot) && !WEAPONS.includes(slot)) ||
-      (saved && !validItemHash(entry?.hashes[id]))
+      (anchored && !validItemHash(entry.hashes[id]))
     ) {
       unavailable(slot, id, "identity");
       continue;
@@ -201,7 +205,7 @@ function resolveGear(
     if (
       item.itemInstanceId !== id ||
       !validItemHash(item.itemHash) ||
-      (saved && item.itemHash !== entry?.hashes[id]) ||
+      (anchored && item.itemHash !== entry.hashes[id]) ||
       item.slotName !== slot ||
       !(item.kind === "armor" ? SLOTS : WEAPONS).includes(slot)
     ) {
