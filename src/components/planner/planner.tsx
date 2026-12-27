@@ -41,6 +41,7 @@ import { SAMPLE } from "@/lib/planner/sample";
 import {
   armorBaseline,
   armorGoalStatus,
+  armorProjection,
   baseDraft,
   bonuses,
   deficits,
@@ -78,6 +79,7 @@ import {
   CheckAgain,
   comparable,
   comparableToEquipped,
+  estimateNote,
   namedStats,
   provenTargets,
   shownStat,
@@ -505,8 +507,7 @@ function Workbench({
     () => armorBaseline(character, items),
     [character, items],
   );
-  const { offset, rows: statRows } = statBaseline;
-  const goalStatus = armorGoalStatus(statBaseline, draft);
+  const { offset } = statBaseline;
   const original = totals(equipped, baseline, offset);
   const canPreview =
     preview &&
@@ -521,10 +522,13 @@ function Workbench({
   const counted = canPreview
     ? [...checked.filter((i) => i.slotName !== preview.slotName), preview]
     : checked;
+  const projection = armorProjection(statBaseline, counted);
+  const statRows = projection.rows;
+  const goalStatus = armorGoalStatus(projection, draft);
   const verified = totals(checked, result.active, offset);
   const points = canPreview ? totals(counted, draft, offset) : verified;
   const known = canPreview
-    ? comparable(statRows, checked, counted)
+    ? comparable(checked, counted)
     : comparableToEquipped(statRows, equipped, counted);
   const sets = bonuses(counted);
   const misses = deficits(points, provenTargets(draft.targets, statRows));
@@ -685,19 +689,29 @@ function Workbench({
   }
   // Everything the solver gets to see.
   function ask(d: Draft, tryId?: string): Request {
+    const { active, issues } = reconcileBuild(
+      remember(source, d, items, plan),
+      data,
+      d,
+    );
+    // Retain equipment for baseline checks. Neither a pin nor an automatic
+    // result can confirm a changed or ambiguous copy on the user's behalf.
+    const blocked = new Set(d.pins.filter((id) => !active.pins.includes(id)));
+    for (const { id, reason } of issues)
+      if (reason === "identity" || reason === "ambiguous") blocked.add(id);
     return {
       items: pool.filter((i) => i.kind === "armor"),
       // A pin on gear that could not be checked stops the search, which is
       // better than ignoring it.
       draft: {
-        ...reconcileBuild(remember(source, d, items, plan), data, d).active,
+        ...active,
         pins: d.pins,
       },
       cls: character.classType,
       character: hero,
       offset,
       excluded: pool
-        .filter((i) => tagMap[i.id]?.includes("slop"))
+        .filter((i) => blocked.has(i.id) || tagMap[i.id]?.includes("slop"))
         .map((i) => i.id),
       tryId,
     };
@@ -719,7 +733,7 @@ function Workbench({
     return (
       !!request &&
       searched !== data &&
-      (!goalStatus.canOptimize ||
+      (!armorGoalStatus(statBaseline, plan).canOptimize ||
         JSON.stringify(ask(plan, request.tryId)) !== JSON.stringify(request))
     );
   }
@@ -1353,7 +1367,7 @@ function Workbench({
                     " · Over cap"}
                   {!sample && " · Estimated"}
                 </div>
-                {!statBaseline.complete && (
+                {!projection.complete && (
                   <div className="stat-proof">
                     <p>
                       Can’t verify{" "}
@@ -1362,7 +1376,7 @@ function Workbench({
                           .filter((i) => unproven(statRows, i))
                           .map((i) => STATS[i]),
                       )}{" "}
-                      yet. Numbers marked ~ count armor only.
+                      yet. {estimateNote(statRows)}
                     </p>
                     <button
                       className="text-link"
@@ -1672,6 +1686,7 @@ function Workbench({
               draft={draft}
               plan={plan}
               current={verified}
+              draftRows={statRows}
               items={pool}
               baseline={statBaseline}
               recheck={recheck}

@@ -17,6 +17,7 @@ import {
   SLOTS,
   armorBaseline,
   armorGoalStatus,
+  armorProjection,
   bonuses,
   modLabel,
   totals,
@@ -124,7 +125,8 @@ function Preview({
     (i) => i.isEquipped && !!character && i.characterId === character.id,
   );
   // This build's own Guardian, also when the planner shows another one.
-  const baseline = character && armorBaseline(character, items);
+  const baseline =
+    character && armorProjection(armorBaseline(character, items), pieces);
   const offset = baseline?.offset;
   const unverified = baseline
     ? armorGoalStatus(baseline, build.plan).unverifiedTargets

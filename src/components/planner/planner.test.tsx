@@ -1167,6 +1167,68 @@ describe("armor stats that can't be verified", () => {
     expect(text(".stat-proof")).toBeUndefined();
   });
 
+  it("marks an unread drafted stat without blocking a verified replacement", async () => {
+    const plan = { ...draft.selected, Helmet: wormhusk.id };
+    items = SAMPLE.items.map((i) =>
+      i.id === wormhusk.id
+        ? {
+            ...i,
+            stats: i.stats.filter((s) => s.name !== "Grenade"),
+          }
+        : i,
+    );
+    await open(
+      snapshot(
+        "a",
+        { ...draft, selected: plan, targets: targets({ [Grenade]: 125 }) },
+        SAMPLE.items.filter((i) => Object.values(plan).includes(i.id)),
+        hunter.id,
+        SAMPLE.manifestVersion,
+      ),
+    );
+    expect(label("Grenade")).toContain("no reading from your planned helmet");
+    expect(label("Weapons")).toMatch(/^Weapons 92 of 200/);
+    expect(bar("Grenade").dataset.short).toBeUndefined();
+    expect(text(".stat-status")).toContain("Grenade not verified");
+    expect(saveButton().disabled).toBe(false);
+    await press(/^Compare build/);
+    expect(line("Grenade")).toMatch(/^Grenade110~[0-9]+—125/);
+    expect(text("dialog")).toContain("no reading from your planned helmet");
+    await press("Close");
+    await press("Optimize armor");
+    await wait();
+    expect(searches).toHaveLength(1);
+    expect(line("Grenade")).toMatch(/^Grenade110~[0-9]+—125/);
+    expect(line("Grenade")!.match(/~/g)).toHaveLength(1);
+    expect(find("Use in draft")).toBeDefined();
+  });
+
+  it("cannot silently confirm a changed copy through an automatic result", async () => {
+    items = SAMPLE.items.map((i) =>
+      i.id === nighthawk.id ? { ...i, itemHash: 1 } : i,
+    );
+    await open(entry("a"));
+    await press("Optimize armor");
+    await wait();
+    expect(searches[0].excluded).toContain(nighthawk.id);
+    expect(text("dialog")).toContain("Using this replaces Celestial Nighthawk");
+    await press("Use in draft");
+    expect(saveButton().disabled).toBe(false);
+    await press("Undo");
+    expect(saveButton().disabled).toBe(true);
+  });
+
+  it("cannot optimize with a pin whose saved identity changed", async () => {
+    items = SAMPLE.items.map((i) =>
+      i.id === nighthawk.id ? { ...i, itemHash: 1 } : i,
+    );
+    await open(entry("a", { pins: [nighthawk.id] }));
+    await press("Optimize armor");
+    await wait();
+    expect(text("dialog")).toContain("pinned item");
+    expect(find("Use in draft")).toBeUndefined();
+  });
+
   it("does not guess when the equipped helmet is missing", async () => {
     const plan = { ...draft.selected, Helmet: wormhusk.id };
     items = SAMPLE.items.filter((i) => i.id !== nighthawk.id);

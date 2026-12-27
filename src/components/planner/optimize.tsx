@@ -1,11 +1,17 @@
 import { order } from "@/lib/planner/gear";
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, Check, RefreshCw, Sparkles } from "lucide-react";
-import type { Request, Result, Match } from "@/lib/planner/search";
+import {
+  searchBlocked,
+  type Request,
+  type Result,
+  type Match,
+} from "@/lib/planner/search";
 import {
   SLOTS,
   STATS,
   armorGoalStatus,
+  armorProjection,
   bonuses,
   deficits,
   modLabel,
@@ -47,7 +53,7 @@ export function BuildDiff({
   known,
   children,
 }: {
-  columns: [string, number[]][];
+  columns: [string, number[], StatRows?][];
   targets: number[];
   rows: StatRows;
   // Per stat, whether the change can be told.
@@ -61,7 +67,7 @@ export function BuildDiff({
   const cell = (stats: number[], c: number, i: number) =>
     !c && rows[i].reported !== null
       ? rows[i].reported
-      : shownStat(stats[i], rows, i);
+      : shownStat(stats[i], columns[c][2] ?? rows, i);
   return (
     <>
       <table className="diff">
@@ -147,6 +153,7 @@ export function Goals({
   draft,
   plan,
   current,
+  draftRows,
   items,
   baseline,
   recheck,
@@ -156,6 +163,7 @@ export function Goals({
   // The draft with the mods that are already in game. Those go as well.
   plan: Draft;
   current: number[];
+  draftRows: StatRows;
   items: Item[];
   baseline: ReturnType<typeof armorBaseline>;
   // Asks Bungie again. Left out for the sample.
@@ -212,7 +220,7 @@ export function Goals({
               <StatIcon index={i} />
               <span className="goal-name">
                 {s}
-                <small>Draft {shownStat(current[i], baseline.rows, i)}</small>
+                <small>Draft {shownStat(current[i], draftRows, i)}</small>
               </span>
               <input
                 type="range"
@@ -324,7 +332,7 @@ export function Goals({
         </p>
       )}
       {!refused && reason}
-      {status.canOptimize && <StatReasons rows={baseline.rows} />}
+      {status.canOptimize && <StatReasons rows={draftRows} />}
       <div className="buttons">
         <button
           className="ghost"
@@ -433,6 +441,8 @@ export function Results({
   const pieces = (match?.ids ?? [])
     .map((id) => items.find((i) => i.id === id)!)
     .sort((a, b) => SLOTS.indexOf(a.slotName) - SLOTS.indexOf(b.slotName));
+  const resultProof = armorProjection(baseline, pieces);
+  const draftProof = armorProjection(baseline, verified);
   const now = activePerks(verified),
     then = activePerks(pieces);
   const gained = then.filter((p) => !now.includes(p));
@@ -471,7 +481,7 @@ export function Results({
                 </strong>
                 <small>
                   {/* A finished search without a match reports an error as well. */}
-                  {res.error && !res.visited
+                  {searchBlocked(res)
                     ? "Couldn’t search"
                     : !best
                       ? res.complete
@@ -549,13 +559,17 @@ export function Results({
           <BuildDiff
             columns={[
               ["Equipped", equipped],
-              ["Draft", current],
+              ["Draft", current, draftProof.rows],
               ["Result", match.stats],
             ]}
             targets={draft.targets}
-            rows={baseline.rows}
-            known={comparable(baseline.rows, verified, pieces)}
-          />
+            rows={resultProof.rows}
+            known={comparable(verified, pieces)}
+          >
+            {draftProof.rows.some((r) => r.unverifiedDraftSlots.length) && (
+              <StatReasons rows={draftProof.rows} />
+            )}
+          </BuildDiff>
           {match.missing > 0 && (
             <p className="negative">
               Short: {deficits(match.stats, draft.targets).join(", ")}
@@ -572,7 +586,7 @@ export function Results({
             </div>
             <div>
               <dt>Over 200</dt>
-              <dd>{baseline.complete ? match.overflow : "Unknown"}</dd>
+              <dd>{resultProof.complete ? match.overflow : "Unknown"}</dd>
             </div>
           </dl>
           <div className="rule">

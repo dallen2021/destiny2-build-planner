@@ -1,6 +1,7 @@
 import {
   reconcileBuild,
   type checkBuildSave,
+  type Inventory,
   type RestorationIssue,
 } from "@/lib/planner/library";
 import {
@@ -11,7 +12,7 @@ import {
   type LibraryEntry,
 } from "@/lib/planner/model";
 
-export type Coverage = Parameters<typeof reconcileBuild>[1];
+export type Coverage = Inventory;
 export type Reconciled = ReturnType<typeof reconcileBuild>;
 type Reason = RestorationIssue["reason"];
 

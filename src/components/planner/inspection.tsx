@@ -16,6 +16,7 @@ import {
 import { ITEM_TAGS, type ItemTag } from "@/lib/destiny/tags";
 import { game } from "@/lib/planner/gear";
 import {
+  armorProjection,
   bonuses,
   selectedOption,
   SLOTS,
@@ -122,8 +123,12 @@ function Details({
   const free = selectedOption(item, mods)?.free;
   const energy = data?.energy;
   const inCatalog = item.location === "catalog";
-  const totalsAfter =
+  const proof =
     armor && !inCatalog && baseline
+      ? armorProjection(baseline, replacement).rows
+      : undefined;
+  const totalsAfter =
+    proof && baseline
       ? totals(
           replacement,
           { ...draft, mods: { ...draft.mods, [item.id]: mods } },
@@ -147,13 +152,8 @@ function Details({
           </div>
         </div>
       )}
-      <ItemStats
-        item={item}
-        mods={mods}
-        totals={totalsAfter}
-        proof={baseline?.rows}
-      />
-      {totalsAfter && baseline && <StatReasons rows={baseline.rows} />}
+      <ItemStats item={item} mods={mods} totals={totalsAfter} proof={proof} />
+      {proof && <StatReasons rows={proof} />}
       {totalsAfter &&
         SLOTS.some((s) => !replacement.some((i) => i.slotName === s)) && (
           <p className="quiet">

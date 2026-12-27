@@ -3,18 +3,21 @@ import { RefreshCw } from "lucide-react";
 import { order } from "@/lib/planner/gear";
 import {
   STATS,
-  type armorBaseline,
+  SLOTS,
+  reportedStat,
+  unverifiedStat,
+  type ArmorEvidence,
   type armorGoalStatus,
   type Item,
 } from "@/lib/planner/model";
 
-export type StatRows = ReturnType<typeof armorBaseline>["rows"];
+export type StatRows = ArmorEvidence[];
 type GoalStatus = ReturnType<typeof armorGoalStatus>;
 
-// Zero is a real adjustment. Only null means nobody knows it, and the number
-// that goes with it then counts armor alone.
+// Numeric totals are estimates until both the baseline and this exact set
+// of armor have readings for the stat.
 export const unproven = (rows: StatRows | undefined, i: number) =>
-  !!rows && rows[i].adjustment === null;
+  !!rows && unverifiedStat(rows[i]);
 export const shownStat = (n: number, rows: StatRows | undefined, i: number) =>
   (unproven(rows, i) ? "~" : "") + n;
 // Targets that can be called met or missed.
@@ -24,26 +27,23 @@ export const provenTargets = (targets: number[], rows: StatRows) =>
 // Whether the change between two sets of gear is known, per stat. The unknown part
 // cancels out only when it is the same on both sides, so every armor piece that
 // differs needs a reading.
-export const comparable = (rows: StatRows, from: Item[], to: Item[]) =>
-  STATS.map((name, i) => {
-    if (!unproven(rows, i)) return true;
-    const swapped = [
-      ...from.filter((a) => !to.some((b) => b.id === a.id)),
-      ...to.filter((b) => !from.some((a) => a.id === b.id)),
-    ];
-    return swapped.every(
-      (p) => p.kind !== "armor" || p.stats.some((s) => s.name === name),
-    );
+export function comparable(from: Item[], to: Item[]) {
+  const swapped = SLOTS.flatMap((slot) => {
+    const old = from.find((item) => item.slotName === slot);
+    const next = to.find((item) => item.slotName === slot);
+    return old?.id === next?.id ? [] : [old, next];
   });
+  return STATS.map((_, i) =>
+    swapped.every((item) => item && reportedStat(item, i) !== null),
+  );
+}
 // The same against the equipped gear, where a whole piece can be missing.
 export const comparableToEquipped = (
   rows: StatRows,
   equipped: Item[],
   to: Item[],
 ) =>
-  comparable(rows, equipped, to).map(
-    (known, i) => known && (!unproven(rows, i) || rows[i].armor !== null),
-  );
+  comparable(equipped, to).map((known, i) => known && rows[i].armor !== null);
 
 export const listed = (names: string[]) =>
   names.length < 2
@@ -54,11 +54,29 @@ export const listed = (names: string[]) =>
 export const namedStats = (names: string[]) =>
   names.length === STATS.length ? "all six stats" : listed(names);
 
-export function whyUnproven({ reported, unverifiedSlots }: StatRows[number]) {
+export function estimateNote(rows: StatRows) {
+  return rows.some(
+    (row) => row.unverifiedDraftSlots?.length && row.adjustment !== null,
+  )
+    ? "Numbers marked ~ use only the available readings."
+    : "Numbers marked ~ count armor only.";
+}
+
+export function whyUnproven({
+  reported,
+  unverifiedSlots,
+  unverifiedDraftSlots = [],
+}: StatRows[number]) {
+  const planned = unverifiedDraftSlots.filter(
+    (slot) => !unverifiedSlots.includes(slot),
+  );
   return [
     unverifiedSlots.length &&
       "no reading from your equipped " +
         listed(unverifiedSlots.map((s) => s.toLowerCase())),
+    planned.length &&
+      "no reading from your planned " +
+        listed(planned.map((s) => s.toLowerCase())),
     reported === null && "no character total from Bungie",
   ]
     .filter(Boolean)
@@ -75,7 +93,7 @@ export function StatReasons({ rows }: { rows: StatRows }) {
   if (!reasons.size) return null;
   return (
     <p className="stat-reasons">
-      Numbers marked ~ count armor only.{" "}
+      {estimateNote(rows)}{" "}
       {[...reasons].map(([why, names]) => (
         <span key={why}>
           {names.length === STATS.length ? "All six stats" : listed(names)}:{" "}
@@ -197,7 +215,7 @@ export function StatEvidence({
           })}
         </tbody>
       </table>
-      {rows.some((r) => r.adjustment === null) && (
+      {rows.some(unverifiedStat) && (
         <div className="stat-reasons">
           {order
             .filter((i) => unproven(rows, i))
