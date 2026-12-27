@@ -728,12 +728,16 @@ it("does not save two Exotic weapons", async () => {
 
 // Another piece is worn in game, so the equipped stats stay complete without the
 // drafted one.
-const wearing = (name: string, from = SAMPLE.items) => {
+const wearing = (name: string, from = SAMPLE.items): Item[] => {
   const piece = SAMPLE.items.find((i) => i.name === name)!;
   return from.map((i) =>
     i.slotName !== piece.slotName || i.characterId !== hunter.id
       ? i
-      : { ...i, isEquipped: i.id === piece.id },
+      : {
+          ...i,
+          isEquipped: i.id === piece.id,
+          location: i.id === piece.id ? "equipped" : "carried",
+        },
   );
 };
 
