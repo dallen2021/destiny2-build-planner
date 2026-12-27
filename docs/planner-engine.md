@@ -24,7 +24,18 @@ Use the existing distinction between a definition, an owned instance and a previ
 - Owned weapons start at reported ItemStats. Replace installed contributions by difference. Rounded nonlinear stats and ambiguous changes at a cap cannot be reliably inverted.
 - Armor options require the actual visible, enabled socket and its insertable alternatives. Replacement cost credits the installed plug once. The empty general socket is definition 1980618587. A missing cost on an unfamiliar general plug cannot be assumed to be zero. Sparse stats remain usable by the summary ranker. Mod simulation requires all six reported values.
 - Gear set thresholds count different slots. Draft previews recompute perk activity independently of equipped state.
-- Loading a build rechecks the saved instance, definition, slot, eligibility and outstanding changes. An already installed choice contributes through ItemStats. Missing or conflicting selections require manual replacement. The existing missing-items response carries the affected names. The saved document stays intact until the user saves.
+- Loading a build rechecks the saved instance, definition, slot, eligibility and outstanding changes. An installed choice contributes through ItemStats. Only the exact saved copy can return automatically. Another roll of the same weapon requires an explicit selection.
+
+## Restoring a build during a sync
+
+Call `reconcileBuild(entry, inventory)` from `src/lib/planner/library.ts` when opening or previewing a build. Pass the latest inventory payload, including its characters and coverage flags. On subsequent refreshes call `reconcileBuild(entry, inventory, currentPlan)` with the edited plan so a retry preserves user changes. Keep the source entry available even when preparing a copy.
+
+- Keep `plan` for edits, undo, dirty checks and saving. It retains unavailable selections, pins, and all planned sockets, including choices already installed in game.
+- Use `totals(gear, active, offset)` for the verified selection. The `active` draft contains only outstanding socket changes on usable gear. Show incomplete totals while armor is unresolved and avoid applying optimizer results that would silently drop pending choices.
+- Inspect `issues` by slot. A partial inventory or missing manifest definitions can leave an item pending. Retry with the next refresh. A complete scan can still report a missing copy. Both states preserve the reference. Other reasons distinguish identity conflicts, duplicate sightings, an absent Guardian, Postmaster gear, equip restrictions, unavailable mods and conflicting Exotics. Use `emptySlots` for slots with no selection and `partial` for coverage, even when every saved copy resolves.
+- Before Save, Save copy or Update, reconcile again. Block unresolved issues. Pass `plan` and the verified `gear` to both `checkBuildSave` and `snapshot`. Saving `active` would discard pending selections or already installed mods. A new copy has no previous record of its own to check against.
+
+The existing `restore(entry, items)` API still returns `{ draft, missing }`. It keeps absent references with valid saved identities in the draft and reports their names. An item array alone cannot distinguish an incomplete sync from a missing copy. Use the full reconciliation result for component failures, status labels and retrying installed choices. Neither function writes to storage.
 
 ## Saving a build after an inventory refresh
 
@@ -37,7 +48,7 @@ The optional `checkBuildSave(draft, selected, characterId, previous?)` helper in
 
 The saved format and keys are unchanged. Opening, exporting or deleting an older incomplete record remains possible. Saving a different build can carry that record forward unchanged. A previously lost hash cannot be reconstructed safely from the item's name alone.
 
-Run `npm test -- src/lib/planner/save-safety.test.ts` to check partial refreshes, legacy migration, explicit replacements, optimizer pins and concurrent edits.
+Run `npm test -- src/lib/planner/{partial-restore,restore,save-safety}.test.ts` to check partial refreshes, legacy migration, explicit replacements, optimizer pins and concurrent edits.
 
 ## Reproducing the data
 

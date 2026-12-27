@@ -1,6 +1,11 @@
+import type { DestinyInventoryApiPayload } from "../destiny/inventory";
 import type { LibraryEntry, Draft, Item } from "./model";
 import { eligible, selectedOption, SLOTS, WEAPONS } from "./model";
-import { checkReferences } from "./library-records";
+import {
+  checkReferences,
+  referenceIds,
+  validItemHash,
+} from "./library-records";
 
 export { loadLibrary } from "./library-records";
 
@@ -41,11 +46,10 @@ export function sameDraft(a: Draft, b: Draft) {
 // A refresh can leave IDs in the draft that no longer resolve in inventory.
 // Keep the user's selections intact. Only supply metadata for verified copies.
 function snapshotReferences(draft: Draft, items: Item[], character: string) {
-  const { selected } = resolveGear(draft, items, character);
-  const resolved = items.filter((i) => selected[i.slotName] === i.id);
+  const { gear } = resolveGear(draft, { items }, character);
   return {
-    names: Object.fromEntries(resolved.map((i) => [i.id, i.name])),
-    hashes: Object.fromEntries(resolved.map((i) => [i.id, i.itemHash])),
+    names: Object.fromEntries(gear.map((i) => [i.id, i.name])),
+    hashes: Object.fromEntries(gear.map((i) => [i.id, i.itemHash])),
   };
 }
 
@@ -86,21 +90,72 @@ const oldModIds = [
   [1703647492, 2532323436, 1237786518, 4021790309, 350061697, 2639422088],
   [4183296050, 1180408010, 4204488676, 1435557120, 2724608735, 4287799666],
 ];
-// Saving and reopening must agree on which exact copies can be used.
+type Inventory = Pick<DestinyInventoryApiPayload, "items" | "partial"> &
+  Partial<
+    Pick<
+      DestinyInventoryApiPayload,
+      "characters" | "manifestMissingDefinitionCount"
+    >
+  >;
+
+export type RestorationIssue = {
+  slot: string;
+  id: string;
+  name: string;
+  reason:
+    | "pending"
+    | "missing"
+    | "identity"
+    | "ambiguous"
+    | "guardian"
+    | "postmaster"
+    | "unusable"
+    | "mods"
+    | "exotic";
+};
+
+// Normalize even an absent sample copy. It may return on the next refresh
+// without the user opening the build a second time.
+function plannedMods(draft: Draft) {
+  const mods = { ...draft.mods };
+  for (const [id, choices] of Object.entries(mods)) {
+    if (!id.startsWith("sample-")) continue;
+    mods[id] = choices.map((m) => {
+      const n = m.hash - 1000;
+      const hash =
+        oldModIds[n % 20 === 5 ? 0 : n % 20 === 10 ? 1 : -1]?.[
+          Math.floor(n / 20)
+        ];
+      return hash ? { ...m, hash } : m;
+    });
+  }
+  return mods;
+}
+
+// Snapshot creation, restoration and subsequent refreshes use the same
+// evidence. Only verified, usable gear contributes to the active selection.
 function resolveGear(
   draft: Draft,
-  items: Item[],
+  inventory: Inventory,
   character: string,
   entry?: LibraryEntry,
 ) {
-  const missing: string[] = [];
+  const { items, characters } = inventory;
+  const partial =
+    inventory.partial || (inventory.manifestMissingDefinitionCount ?? 0) > 0;
+  const guardian = characters?.find((c) => c.id === character);
+  const issues: RestorationIssue[] = [];
   const selected = { ...draft.selected };
-  const mods = { ...draft.mods };
+  const { repeated } = referenceIds(selected);
+  const planned = plannedMods(draft);
+  const mods = { ...planned };
   const copies = new Map<string, Item | null>();
   const classes = new Set<Item["classType"]>();
   for (const item of items) {
     // Never choose between conflicting sightings of one instance.
     copies.set(item.id, copies.has(item.id) ? null : item);
+    if (item.itemInstanceId && item.itemInstanceId !== item.id)
+      copies.set(item.itemInstanceId, null);
     if (
       item.isEquipped &&
       item.characterId === character &&
@@ -110,39 +165,75 @@ function resolveGear(
     )
       classes.add(item.classType);
   }
-  const cls = classes.size === 1 ? classes.values().next().value : undefined;
+  const cls =
+    guardian?.classType ??
+    (classes.size === 1 ? classes.values().next().value : undefined);
   const exotics = new Map<Item["kind"], Item[]>();
-  function unavailable(slot: string, id: string) {
-    missing.push(entry?.names[id] ?? slot);
+  function unavailable(
+    slot: string,
+    id: string,
+    reason: RestorationIssue["reason"],
+  ) {
+    issues.push({ slot, id, name: entry?.names[id] ?? slot, reason });
     delete selected[slot];
     delete mods[id];
   }
   for (const [slot, id] of Object.entries(selected)) {
     const item = copies.get(id);
+    const saved = entry?.draft.selected[slot] === id;
     if (
-      !item ||
-      item.itemInstanceId !== id ||
-      (entry && item.itemHash !== entry.hashes[id]) ||
-      item.slotName !== slot ||
-      !(item.kind === "armor" ? SLOTS : WEAPONS).includes(slot) ||
-      !eligible(item, cls ?? item.classType)
+      !id ||
+      id === "0" ||
+      (!SLOTS.includes(slot) && !WEAPONS.includes(slot)) ||
+      (saved && !validItemHash(entry?.hashes[id]))
     ) {
-      unavailable(slot, id);
+      unavailable(slot, id, "identity");
       continue;
     }
-    if (id.startsWith("sample-") && mods[id])
-      mods[id] = mods[id].map((m) => {
-        const n = m.hash - 1000;
-        const hash =
-          oldModIds[n % 20 === 5 ? 0 : n % 20 === 10 ? 1 : -1]?.[
-            Math.floor(n / 20)
-          ];
-        return hash ? { ...m, hash } : m;
-      });
+    if (item === null || repeated.has(id)) {
+      unavailable(slot, id, "ambiguous");
+      continue;
+    }
+    if (!item) {
+      unavailable(slot, id, partial ? "pending" : "missing");
+      continue;
+    }
+    if (
+      item.itemInstanceId !== id ||
+      !validItemHash(item.itemHash) ||
+      (saved && item.itemHash !== entry?.hashes[id]) ||
+      item.slotName !== slot ||
+      !(item.kind === "armor" ? SLOTS : WEAPONS).includes(slot)
+    ) {
+      unavailable(slot, id, "identity");
+      continue;
+    }
+    if (characters && !guardian) {
+      unavailable(slot, id, "guardian");
+      continue;
+    }
+    if (item.location === "postmaster") {
+      unavailable(slot, id, "postmaster");
+      continue;
+    }
+    // Bungie can return an instance before the stats or sockets needed to
+    // validate it. Don't report a permanent restriction on that evidence.
+    if (
+      partial &&
+      ((item.kind === "armor" && !item.stats.length) ||
+        mods[id]?.some((m) => !item.sockets.some((s) => s.index === m.index)))
+    ) {
+      unavailable(slot, id, "pending");
+      continue;
+    }
+    if (!eligible(item, cls ?? item.classType)) {
+      unavailable(slot, id, "unusable");
+      continue;
+    }
     if (mods[id]?.length) {
       const changes = mods[id];
       if (new Set(changes.map((m) => m.index)).size !== changes.length) {
-        unavailable(slot, id);
+        unavailable(slot, id, "mods");
         continue;
       }
       // ItemStats already includes changes applied in game since the save.
@@ -155,11 +246,11 @@ function resolveGear(
               s.plugHash === m.hash &&
               s.isVisible &&
               s.isEnabled &&
-              m.hash !== 0,
+              validItemHash(m.hash),
           ),
       );
       if (!selectedOption(item, pending)) {
-        unavailable(slot, id);
+        unavailable(slot, id, "mods");
         continue;
       }
       if (pending.length) mods[id] = pending;
@@ -175,26 +266,58 @@ function resolveGear(
   // resolve the conflict instead of arbitrarily keeping the first Exotic.
   for (const group of exotics.values())
     if (group.length > 1)
-      for (const item of group) unavailable(item.slotName, item.id);
-  return { selected, mods, missing };
+      for (const item of group) unavailable(item.slotName, item.id, "exotic");
+  const gear = items.filter((i) => selected[i.slotName] === i.id);
+  return { selected, mods, planned, issues, gear, partial };
+}
+
+function resolvedDraft(
+  draft: Draft,
+  { selected, mods }: ReturnType<typeof resolveGear>,
+) {
+  const retained = new Set(Object.values(selected));
+  return structuredClone({
+    ...draft,
+    selected,
+    mods: Object.fromEntries(
+      Object.entries(mods).filter(([id]) => retained.has(id)),
+    ),
+    pins: draft.pins.filter((id) => retained.has(id)),
+  });
+}
+
+// Recheck the user's current plan after a refresh. Never rebuild it from the
+// original entry over newer choices. The active view is for calculations only.
+export function reconcileBuild(
+  entry: LibraryEntry,
+  inventory: Inventory,
+  plan: Draft = entry.draft,
+) {
+  const result = resolveGear(plan, inventory, entry.character, entry);
+  return {
+    plan: structuredClone({ ...plan, mods: result.planned }),
+    active: resolvedDraft(plan, result),
+    gear: result.gear,
+    partial: result.partial,
+    issues: result.issues,
+    emptySlots: [...WEAPONS, ...SLOTS].filter(
+      (slot) => !Object.hasOwn(plan.selected, slot),
+    ),
+  };
 }
 
 export function restore(entry: LibraryEntry, items: Item[]) {
-  const { selected, mods, missing } = resolveGear(
-    entry.draft,
-    items,
-    entry.character,
-    entry,
-  );
-  const retained = new Set(Object.values(selected));
-  for (const id of Object.keys(mods)) if (!retained.has(id)) delete mods[id];
+  const result = resolveGear(entry.draft, { items }, entry.character, entry);
+  // The original two-argument caller has no sync coverage flag. Absence alone
+  // cannot establish that an item is gone. Its ID matches no live item now,
+  // but keeps the slot, pin and planned choices recoverable and blocks saving.
+  for (const { slot, id, reason } of result.issues) {
+    if (reason !== "missing") continue;
+    result.selected[slot] = id;
+    if (result.planned[id]) result.mods[id] = result.planned[id];
+  }
   return {
-    draft: structuredClone({
-      ...entry.draft,
-      selected,
-      mods,
-      pins: entry.draft.pins.filter((id) => retained.has(id)),
-    }),
-    missing,
+    draft: resolvedDraft(entry.draft, result),
+    missing: result.issues.map((i) => i.name),
   };
 }

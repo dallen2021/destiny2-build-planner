@@ -36,6 +36,25 @@ export function loadLibrary(value: string | null): LibraryEntry[] {
   return parsed;
 }
 
+export function validItemHash(hash: number | undefined): hash is number {
+  return (
+    hash !== undefined &&
+    Number.isInteger(hash) &&
+    hash > 0 &&
+    hash <= 0xffffffff
+  );
+}
+
+export function referenceIds(selected: Record<string, string>) {
+  const selectedIds = new Set<string>();
+  const repeated = new Set<string>();
+  for (const id of Object.values(selected)) {
+    if (selectedIds.has(id)) repeated.add(id);
+    selectedIds.add(id);
+  }
+  return { selectedIds, repeated };
+}
+
 // Reads stay permissive so an incomplete older save is still available for
 // recovery. Check both the proposed record and the last saved selections.
 export function checkReferences(
@@ -46,12 +65,7 @@ export function checkReferences(
     ...Object.keys(draft.selected),
     ...Object.keys(previous?.draft.selected ?? {}),
   ]);
-  const selectedIds = new Set<string>();
-  const repeated = new Set<string>();
-  for (const id of Object.values(draft.selected)) {
-    if (selectedIds.has(id)) repeated.add(id);
-    selectedIds.add(id);
-  }
+  const { selectedIds, repeated } = referenceIds(draft.selected);
   const unresolvedSlots = [...slots].filter((slot) => {
     const id = draft.selected[slot];
     if (!id || id === "0" || repeated.has(id)) return true;
@@ -60,9 +74,7 @@ export function checkReferences(
     return (
       typeof names[id] !== "string" ||
       !names[id].trim() ||
-      !Number.isInteger(hash) ||
-      hash <= 0 ||
-      hash > 0xffffffff ||
+      !validItemHash(hash) ||
       (prior !== undefined && prior !== hash)
     );
   });
