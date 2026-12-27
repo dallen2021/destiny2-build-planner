@@ -10,8 +10,8 @@ import {
   modLabel,
   type Draft,
   type Item,
-  type Mod,
 } from "@/lib/planner/model";
+import { armorMods, brokenPins, pieceChanges } from "./draft-changes";
 import { Icon, Select, StatIcon } from "./parts";
 
 function Change({ n }: { n: number }) {
@@ -107,6 +107,10 @@ export function Goals({
   );
   const required = Object.values(goal.sets).filter(Boolean).length;
   const [startOpen] = useState(required > 0);
+  const modsLost =
+    draft.allowMods && !goal.allowMods
+      ? Object.values(armorMods(draft)).flat().length
+      : 0;
   return (
     <>
       <p className="quiet">
@@ -225,6 +229,12 @@ export function Goals({
           </small>
         </span>
       </label>
+      {modsLost > 0 && (
+        <p className="negative" role="status">
+          Turning this off removes {modsLost} armor mod
+          {modsLost === 1 ? "" : "s"} from your draft.
+        </p>
+      )}
       {(goal.pins.length > 0 || goal.excluded.length > 0) && (
         <p className="quiet">
           {goal.pins.length} pinned · {goal.excluded.length} excluded. Change
@@ -333,6 +343,18 @@ export function Results({
   const gained = then.filter((p) => !now.includes(p));
   const lost = now.filter((p) => !then.includes(p));
   const priority = STATS[draft.priority];
+  const plan = match
+    ? pieces.map((piece) => ({
+        piece,
+        was: selected.find((s) => s.slotName === piece.slotName),
+        ...pieceChanges(draft, match, piece),
+      }))
+    : [];
+  const modsLost = plan.reduce(
+    (n, p) => n + p.replaces.length + p.removes.length + p.discards.length,
+    0,
+  );
+  const unpinned = match ? brokenPins(draft, match, items) : [];
   return (
     <>
       {tried && output.without && (
@@ -454,23 +476,18 @@ export function Results({
             <span>Compared with your draft</span>
           </div>
           <ul className="piece-list" role="list">
-            {pieces.map((i) => {
-              const was = selected.find((s) => s.slotName === i.slotName);
+            {plan.map(({ piece: i, was, ...mods }) => {
               const swap = was?.id !== i.id;
-              const mods = match.mods[i.id] ?? [];
-              const had = swap ? [] : (draft.mods[i.id] ?? []);
-              const lacks = (list: Mod[], m: Mod) =>
-                !list.some((x) => x.index === m.index && x.hash === m.hash);
-              const added = mods.filter((m) => lacks(had, m));
-              // Applying a result keeps only its own armor mods.
-              const dropped = had.filter(
-                (m) => !mods.some((x) => x.index === m.index),
-              );
+              const { inserts, replaces, removes, discards } = mods;
               return (
                 <li
                   key={i.id}
                   data-same={
-                    (!swap && !added.length && !dropped.length) || undefined
+                    (!swap &&
+                      !inserts.length &&
+                      !replaces.length &&
+                      !removes.length) ||
+                    undefined
                   }
                 >
                   <Icon item={i} small />
@@ -482,14 +499,28 @@ export function Results({
                         : "Already in your draft"}{" "}
                       · <span className="states">{i.location}</span>
                     </small>
-                    {added.map((mod) => (
+                    {inserts.map((mod) => (
                       <small className="ice" key={mod.index}>
                         Insert {modLabel(i, mod)}
                       </small>
                     ))}
-                    {dropped.map((mod) => (
+                    {replaces.map(({ from, to }) => (
+                      <small className="negative" key={from.index}>
+                        Changes your draft mod: {modLabel(i, from)} →{" "}
+                        {modLabel(i, to)}
+                      </small>
+                    ))}
+                    {removes.map((mod) => (
                       <small className="negative" key={mod.index}>
                         Removes your draft mod: {modLabel(i, mod)}
+                      </small>
+                    ))}
+                    {discards.map((mod) => (
+                      <small className="negative" key={mod.index}>
+                        Discards your draft mod:{" "}
+                        {was
+                          ? modLabel(was, mod) + " on " + was.name
+                          : "on missing gear"}
                       </small>
                     ))}
                   </div>
@@ -522,6 +553,21 @@ export function Results({
               Estimated totals. Verify the active subclass, mods and energy in
               game.
             </p>
+          )}
+          {(modsLost > 0 || unpinned.length > 0) && (
+            <ul className="set-changes" role="list" aria-label="Draft changes">
+              {modsLost > 0 && (
+                <li className="negative">
+                  Using this changes or removes {modsLost} mod
+                  {modsLost === 1 ? "" : "s"} you chose in your draft.
+                </li>
+              )}
+              {unpinned.map((i) => (
+                <li className="negative" key={i.id}>
+                  Using this unpins {i.name}, which isn’t part of this result.
+                </li>
+              ))}
+            </ul>
           )}
           <div className="buttons sticky">
             <button className="ghost" onClick={close}>

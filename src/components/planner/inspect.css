@@ -582,6 +582,50 @@
 .planner .foot-note:empty {
   display: none;
 }
+/* While comparing: which copy the buttons change. */
+.planner .foot-target {
+  display: flex;
+  flex: 1 1 260px;
+  gap: 2px;
+  min-width: 0;
+  max-width: 520px;
+}
+.planner .foot-target button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 12px;
+  border: 1px solid var(--line-strong);
+  color: var(--soft);
+  text-align: left;
+}
+.planner .foot-target button b {
+  font: 600 19px/1 var(--display);
+}
+.planner .foot-target button span {
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.planner .foot-target button small {
+  display: block;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+.planner .foot-target button[aria-pressed="true"] {
+  border-color: var(--gold);
+  background: var(--raised);
+  color: var(--paper);
+}
+.planner .foot-target button[aria-pressed="true"] b {
+  color: var(--gold);
+}
 .planner .tag-tray {
   position: absolute;
   bottom: calc(100% + 8px);
@@ -852,6 +896,10 @@
     align-items: stretch;
     gap: 6px;
     padding-block: 5px calc(8px + env(safe-area-inset-bottom));
+  }
+  .planner .foot-target {
+    flex: none;
+    max-width: none;
   }
   .planner .foot-tools {
     justify-content: space-between;

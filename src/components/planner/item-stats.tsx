@@ -5,7 +5,6 @@ import {
   game,
   projectWeapon,
   formatDelta,
-  choice,
 } from "@/lib/planner/gear";
 import {
   selectedOption,
@@ -15,7 +14,7 @@ import {
   type Draft,
 } from "@/lib/planner/model";
 import { Icon, StatIcon, GameImage, statesBeyond } from "./parts";
-import { socketTitle } from "./socket-board";
+import { pairSockets } from "./socket-board";
 import type { NormalizedPlug, NormalizedStat } from "@/lib/destiny/inventory";
 
 type Row = NormalizedStat & { unsupported?: boolean };
@@ -129,20 +128,6 @@ export function ItemStats({
   );
 }
 
-// Pair sockets by purpose, then by position within it. Two traits stay two rows.
-function roll(item: Item, mods: Mod[]) {
-  const seen = new Map<string, number>();
-  return new Map(
-    item.sockets
-      .filter((s) => s.isVisible)
-      .map((s) => {
-        const title = socketTitle(s);
-        const n = (seen.get(title) ?? 0) + 1;
-        seen.set(title, n);
-        return [title + (n > 1 ? " " + n : ""), choice(s, mods)] as const;
-      }),
-  );
-}
 function Plug({ plug }: { plug?: NormalizedPlug }) {
   return (
     <div className="pair-plug" title={plug?.description ?? ""}>
@@ -179,15 +164,8 @@ export function Comparison({
     const known = x && y && !x.unsupported && !y.unsupported;
     return { hash, x, y, delta: known ? y.value - x.value : undefined };
   });
-  const p = roll(left, modsFor(left)),
-    q = roll(right, modsFor(right));
-  const sockets = Array.from(new Set([...p.keys(), ...q.keys()])).map(
-    (role) => ({
-      role,
-      x: p.get(role),
-      y: q.get(role),
-      same: p.get(role)?.plugHash === q.get(role)?.plugHash,
-    }),
+  const sockets = pairSockets(left, right, modsFor(left), modsFor(right)).map(
+    (s) => ({ ...s, same: s.a?.plugHash === s.b?.plugHash }),
   );
   const statRows = stats.filter((s) => !changedOnly || s.delta !== 0);
   const socketRows = sockets.filter((s) => !changedOnly || !s.same);
@@ -264,13 +242,13 @@ export function Comparison({
         </span>
       </div>
       {socketRows.map((s) => (
-        <div key={s.role} className="pair-row" data-same={s.same || undefined}>
-          <Plug plug={s.x} />
+        <div key={s.key} className="pair-row" data-same={s.same || undefined}>
+          <Plug plug={s.a} />
           <small>
             {s.role}
             {s.same ? " · Same" : ""}
           </small>
-          <Plug plug={s.y} />
+          <Plug plug={s.b} />
         </div>
       ))}
       {!socketRows.length && (

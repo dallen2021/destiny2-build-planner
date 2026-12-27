@@ -28,6 +28,16 @@ import { Comparison, ItemStats } from "./item-stats";
 import { useSocketBoard } from "./socket-board";
 import type { Summary } from "@/lib/planner/catalog";
 
+// Everything a button here can do to one copy.
+type Actions = {
+  issue: string | null;
+  tags: ItemTag[];
+  toggle?: (t: ItemTag) => void;
+  swap: (mods: Mod[]) => void;
+  pin: () => void;
+  exclude: () => void;
+  tryPiece: () => void;
+};
 type Props = {
   // Says whether the socket choices shown differ from the draft.
   onPreview?: (pending: boolean) => void;
@@ -38,15 +48,10 @@ type Props = {
   identify: (i: Item) => string;
   current?: Item;
   compareId?: string;
-  issue?: string | null;
   offset?: number[];
   used?: string[];
-  tags?: ItemTag[];
-  toggle?: (t: ItemTag) => void;
-  swap?: (mods: Mod[]) => void;
-  pin?: () => void;
-  exclude?: () => void;
-  tryPiece?: () => void;
+  // Left out in the catalog, where there is no copy to change.
+  actions?: (item: Item) => Actions;
   catalog?: {
     roll: Mod[];
     versions: Summary[];
@@ -209,14 +214,8 @@ export function Inspector({
   draft,
   close,
   current,
-  issue,
   used,
-  tags,
-  toggle,
-  swap,
-  pin,
-  exclude,
-  tryPiece,
+  actions,
   identify,
   compareId,
   offset = [],
@@ -225,11 +224,13 @@ export function Inspector({
 }: Props) {
   const dialog = useDialog();
   const tagButton = useRef<HTMLButtonElement>(null);
+  const chooser = useRef<HTMLSelectElement>(null);
   const [initial] = useState(catalog?.roll ?? draft.mods[item.id] ?? []);
   const [mods, setMods] = useState(initial);
   const [undo, record] = useState<Mod[][]>([]);
   const [against, compare] = useState(compareId ?? "");
   const [flip, invert] = useState(false);
+  const [onOther, target] = useState(false);
   const [showTags, tagPanel] = useState(false);
   const [message, notify] = useState("");
   const comparing = all.find((i) => i.id === against);
@@ -240,9 +241,19 @@ export function Inspector({
         Number(b.itemHash === item.itemHash) -
         Number(a.itemHash === item.itemHash),
     );
-  const inDraft = current?.id === item.id;
-  const changed = JSON.stringify(initial) !== JSON.stringify(mods);
-  const pinned = draft.pins.includes(item.id);
+  // The copy the footer changes. Swapping sides moves its letter, not the choice.
+  const acting = comparing && onOther ? comparing : item;
+  const actingMods = acting === item ? mods : (draft.mods[acting.id] ?? []);
+  const letter = (acting === item) !== flip ? "A" : "B";
+  const { issue, tags, toggle, swap, pin, exclude, tryPiece } =
+    actions?.(acting) ?? {};
+  const suffix = comparing ? " · " + letter + " · " + acting.name : "";
+  const isCurrent = current?.id === item.id;
+  const inDraft = current?.id === acting.id;
+  const changed =
+    acting === item && JSON.stringify(initial) !== JSON.stringify(mods);
+  const pinned = draft.pins.includes(acting.id);
+  const excluded = draft.excluded.includes(acting.id);
   const weapon = item.kind === "weapon";
   const name = item.family ?? item.slotName;
   function change(next: Mod[], back = false) {
@@ -251,6 +262,17 @@ export function Inspector({
     catalog?.onRoll(next);
     onPreview?.(JSON.stringify(initial) !== JSON.stringify(next));
     notify("");
+  }
+  function pairWith(id: string) {
+    compare(id);
+    invert(false);
+    target(false);
+    tagPanel(false);
+  }
+  // The buttons that end a comparison go with it. The picker stays.
+  function endComparison() {
+    pairWith("");
+    chooser.current?.focus();
   }
   const { board, effect } = useSocketBoard({ item, mods, change });
   const copies = all.filter((i) => i.itemHash === item.itemHash);
@@ -280,7 +302,7 @@ export function Inspector({
         if (showTags) {
           tagPanel(false);
           tagButton.current?.focus();
-        } else if (comparing) compare("");
+        } else if (comparing) endComparison();
         else close();
       }}
     >
@@ -322,10 +344,8 @@ export function Inspector({
           {!catalog && matches.length > 0 && (
             <Select
               value={against}
-              onChange={(id) => {
-                compare(id);
-                invert(false);
-              }}
+              ref={chooser}
+              onChange={pairWith}
               label="Comparison gear"
               icon={<ArrowLeftRight size={16} />}
             >
@@ -345,7 +365,7 @@ export function Inspector({
               <button
                 className="square subtle"
                 aria-label="End comparison"
-                onClick={() => compare("")}
+                onClick={endComparison}
               >
                 <X size={19} />
               </button>
@@ -399,7 +419,7 @@ export function Inspector({
                         )}
                       </>
                     )}
-                    {inDraft && (
+                    {isCurrent && (
                       <span className="in-draft">
                         <Check size={14} aria-hidden="true" /> In draft
                       </span>
@@ -436,8 +456,33 @@ export function Inspector({
           )}
         </div>
         <div className="inspect-foot">
+          {comparing && (
+            <div className="foot-target" role="group" aria-label="Copy to use">
+              {(flip ? [comparing, item] : [item, comparing]).map((i, n) => (
+                <button
+                  key={i.id}
+                  aria-pressed={i === acting}
+                  onClick={() => target(i !== item)}
+                >
+                  <b>{n ? "B" : "A"}</b>
+                  <span>
+                    {i.name} <small>{identify(i)}</small>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
           {showTags && (
-            <div className="tag-tray" role="group" aria-label="Local tags">
+            <div
+              className="tag-tray"
+              role="group"
+              aria-label={"Local tags" + suffix}
+            >
+              {comparing && (
+                <strong className="tag-target">
+                  {letter} · {acting.name}
+                </strong>
+              )}
               {ITEM_TAGS.map((tag) => (
                 <button
                   className="chip"
@@ -476,6 +521,9 @@ export function Inspector({
                 ref={tagButton}
                 className="ghost"
                 aria-expanded={showTags}
+                aria-label={
+                  "Tags" + (tags?.length ? " · " + tags.length : "") + suffix
+                }
                 onClick={() => tagPanel(!showTags)}
               >
                 <Tags size={16} /> Tags{tags?.length ? " · " + tags.length : ""}
@@ -487,6 +535,7 @@ export function Inspector({
                   className="ghost"
                   disabled={!!issue && !pinned}
                   aria-pressed={pinned}
+                  aria-label={(pinned ? "Unpin" : "Pin") + suffix}
                   onClick={pin}
                 >
                   <Pin size={16} />
@@ -494,36 +543,43 @@ export function Inspector({
                 </button>
                 <button
                   className="ghost"
-                  aria-pressed={draft.excluded.includes(item.id)}
+                  aria-pressed={excluded}
+                  aria-label={(excluded ? "Include" : "Exclude") + suffix}
                   title="Leave this piece out of optimizer results"
                   onClick={exclude}
                 >
                   <Ban size={16} />
-                  {draft.excluded.includes(item.id) ? "Include" : "Exclude"}
+                  {excluded ? "Include" : "Exclude"}
                 </button>
               </>
             )}
-            <button
-              className="ghost"
-              aria-disabled={!undo.length}
-              aria-label="Undo choice"
-              onClick={() => undo.length && change(undo[undo.length - 1], true)}
-            >
-              <Undo2 size={16} /> Undo
-            </button>
-            <button
-              className="ghost"
-              aria-disabled={!mods.length}
-              aria-label="Reset roll"
-              onClick={() => mods.length && change([])}
-            >
-              <RotateCcw size={16} /> Reset
-            </button>
+            {!comparing && (
+              <>
+                <button
+                  className="ghost"
+                  aria-disabled={!undo.length}
+                  aria-label="Undo choice"
+                  onClick={() =>
+                    undo.length && change(undo[undo.length - 1], true)
+                  }
+                >
+                  <Undo2 size={16} /> Undo
+                </button>
+                <button
+                  className="ghost"
+                  aria-disabled={!mods.length}
+                  aria-label="Reset roll"
+                  onClick={() => mods.length && change([])}
+                >
+                  <RotateCcw size={16} /> Reset
+                </button>
+              </>
+            )}
             {!catalog && !weapon && !issue && (
               <button
                 className="ghost"
                 title="Optimize with and without this piece"
-                aria-label="Try this piece"
+                aria-label={"Try this piece" + suffix}
                 onClick={tryPiece}
               >
                 <Sparkles size={16} /> Try
@@ -548,16 +604,30 @@ export function Inspector({
             ) : issue ? (
               <span>{issue}</span>
             ) : inDraft && !changed ? (
-              <button className="primary" onClick={close}>
-                Done
-              </button>
+              <>
+                {comparing && <span>{letter} is in your draft</span>}
+                <button className="primary" onClick={close}>
+                  Done
+                </button>
+              </>
             ) : (
               <button
                 className="primary"
-                disabled={!selectedOption(item, mods)}
-                onClick={() => swap?.(mods)}
+                aria-label={
+                  comparing
+                    ? (inDraft
+                        ? "Apply preview to " + letter
+                        : "Use " + letter + " in draft") +
+                      " · " +
+                      acting.name
+                    : undefined
+                }
+                disabled={!selectedOption(acting, actingMods)}
+                onClick={() => swap?.(actingMods)}
               >
-                {inDraft ? "Apply preview" : "Use in draft"}
+                {inDraft
+                  ? "Apply preview" + (comparing ? " to " + letter : "")
+                  : "Use " + (comparing ? letter + " " : "") + "in draft"}
               </button>
             )}
           </div>

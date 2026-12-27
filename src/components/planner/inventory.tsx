@@ -48,8 +48,8 @@ const reviewGroups = [
   ["Protected", "Equipped, locked, saved, tagged or otherwise in use."],
 ] as const;
 const elements = ["Kinetic", "Arc", "Solar", "Void", "Stasis", "Strand"];
-// Choices within a group widen the search. "Status" and "Tags" each narrow it.
-const facetGroups: [string, string[], "any" | "all"][] = [
+// Choices within a group widen the search. Each further group narrows it.
+const facetGroups: [string, string[]][] = [
   [
     "Status",
     [
@@ -61,12 +61,11 @@ const facetGroups: [string, string[], "any" | "all"][] = [
       "Masterwork",
       "Locked",
     ],
-    "all",
   ],
-  ["Location", ["equipped", "carried", "vault"], "any"],
-  ["Rarity", ["Exotic", "Legendary"], "any"],
-  ["Element", elements, "any"],
-  ["Tags", [...ITEM_TAGS], "all"],
+  ["Location", ["equipped", "carried", "vault"]],
+  ["Rarity", ["Exotic", "Legendary"]],
+  ["Element", elements],
+  ["Tags", [...ITEM_TAGS]],
 ];
 const setPrefix = "Set: ";
 const facetLabel = (f: string) =>
@@ -76,20 +75,17 @@ const facetLabel = (f: string) =>
       ? "In draft"
       : f[0].toUpperCase() + f.slice(1);
 export function meets(filters: string[], facets: Set<string>) {
-  const wide = new Map<string, boolean>();
+  const groups = new Map<string, boolean>();
   for (const f of filters) {
     const has = facets.has(f);
     const group = reviewGroups.some(([g]) => g === f)
       ? "Review"
       : f.startsWith(setPrefix)
         ? "Set"
-        : facetGroups.find(
-            ([, list, mode]) => mode === "any" && list.includes(f),
-          )?.[0];
-    if (group) wide.set(group, has || !!wide.get(group));
-    else if (!has) return false;
+        : (facetGroups.find(([, list]) => list.includes(f))?.[0] ?? f);
+    groups.set(group, has || !!groups.get(group));
   }
-  return Array.from(wide.values()).every(Boolean);
+  return Array.from(groups.values()).every(Boolean);
 }
 // Phones type curly apostrophes; item names use straight ones.
 const plain = (text: string) => text.toLowerCase().replace(/[‘’]/g, "'");

@@ -39,7 +39,6 @@ import { useItemTags } from "../destiny/use-item-tags";
 import { SAMPLE } from "@/lib/planner/sample";
 import {
   adjustment,
-  applyItem,
   baseDraft,
   bonuses,
   deficits,
@@ -53,6 +52,7 @@ import {
   type Draft,
   type Item,
   type LibraryEntry,
+  type Mod,
 } from "@/lib/planner/model";
 import {
   loadLibrary,
@@ -78,6 +78,16 @@ import { Armory } from "./armory";
 import { readLocal } from "@/lib/planner/storage";
 import { order } from "@/lib/planner/gear";
 import { BuildDiff, Goals, Results } from "./optimize";
+import {
+  applyMatch,
+  choose,
+  detach,
+  undoStep,
+  unresolved,
+  weaponMods,
+  type Step,
+} from "./draft-changes";
+import { activeSubclass, drift } from "./build-check";
 import "./theme.css";
 import "./shell.css";
 import "./guardian.css";
@@ -278,7 +288,7 @@ function Workbench({
     [items, character, sample],
   );
   const [draft, replace] = useState(baseline);
-  const [history, setHistory] = useState<Draft[]>([]);
+  const [history, setHistory] = useState<Step[]>([]);
   const [view, setView] = useState(
     views.some(([id]) => id === initial) ? initial! : "planner",
   );
@@ -321,7 +331,7 @@ function Workbench({
   const [incoming, queue] = useState<LibraryEntry>();
 
   const stash = useRef(
-    new Map<string, { draft: Draft; id: string; history: Draft[] }>(),
+    new Map<string, { draft: Draft; id: string; history: Step[] }>(),
   );
   const storage =
     "d2bp:builds:v1:" + data.membershipType + ":" + data.membershipId;
@@ -349,8 +359,11 @@ function Workbench({
           JSON.stringify(library.find((e) => e.id === id)) !==
             JSON.stringify(latest.find((e) => e.id === id));
         if (altered(openId)) open("");
-        for (const cached of stash.current.values())
+        setHistory((steps) => detach(steps, altered));
+        for (const cached of stash.current.values()) {
           if (altered(cached.id)) cached.id = "";
+          cached.history = detach(cached.history, altered);
+        }
         notify(
           "Saved builds updated from another tab. Your draft is unchanged.",
         );
@@ -421,6 +434,7 @@ function Workbench({
   const misses = deficits(points, draft.targets);
   const used = new Set(library.flatMap((e) => Object.values(e.draft.selected)));
   const incomplete = SLOTS.filter((s) => !armor.some((i) => i.slotName === s));
+  const missing = unresolved(draft, pool, library);
   const changes = selected.filter(
     (i) => baseline.selected[i.slotName] !== i.id || draft.mods[i.id]?.length,
   );
@@ -443,9 +457,22 @@ function Workbench({
       return false;
     }
   }
-  function update(next: Draft) {
-    setHistory((h) => [...h.slice(-29), draft]);
+  // Pass an id when the step also changes which saved build is open.
+  function update(next: Draft, id?: string) {
+    setHistory((h) => [
+      ...h.slice(-29),
+      id == null ? { draft } : { draft, id: openId },
+    ]);
     replace(next);
+    if (id != null) open(id);
+    peek(undefined);
+  }
+  function undo() {
+    if (!history.length) return;
+    const step = undoStep(history[history.length - 1], openId, library);
+    replace(step.draft);
+    open(step.id);
+    setHistory(history.slice(0, -1));
     peek(undefined);
   }
   // Socket choices in item detail that were never applied to the draft.
@@ -557,26 +584,19 @@ function Workbench({
     });
     setPanel("results");
   }
-  const weaponMods = Object.fromEntries(
-    selected
-      .filter((i) => i.kind === "weapon" && draft.mods[i.id]?.length)
-      .map((i) => [i.id, draft.mods[i.id]]),
-  );
   function apply(m: Match) {
-    const picked = pool.filter((i) => m.ids.includes(i.id));
-    update({
-      ...draft,
-      mods: { ...weaponMods, ...m.mods },
-      selected: {
-        ...draft.selected,
-        ...Object.fromEntries(picked.map((i) => [i.slotName, i.id])),
-      },
-    });
+    if (!m.ids.every((id) => pool.some((i) => i.id === id))) {
+      setPanel(null);
+      warn("Your inventory changed during the search. Optimize again.");
+      return;
+    }
+    update(applyMatch(draft, m, pool));
     nav("planner");
     notify("Armor added to your draft");
   }
   function save(copy = false) {
-    if (!name.trim()) return;
+    // A refresh can land while the dialog is open.
+    if (!name.trim() || problem) return;
     const current = library.find(
       (e) => e.id === openId && e.character === hero,
     );
@@ -625,23 +645,23 @@ function Workbench({
     }
     switchHero(c.id);
     const { draft: next, missing } = restore(entry, items);
-    const changed =
-      entry.version !== data.manifestVersion ||
-      entry.rules !== 1 ||
-      entry.subclass !==
-        items.find(
-          (i) =>
-            i.characterId === c.id &&
-            i.isEquipped &&
-            i.bucketHash === 3284755031,
-        )?.name;
+    const now = activeSubclass(items, c.id);
+    const changed = drift(entry, data.manifestVersion, now);
     warn(
       missing.length
         ? "Choose replacements for unavailable items or mods: " +
             missing.join(", ")
-        : changed
-          ? "Definitions or subclass changed. Check the updated stats."
-          : "",
+        : [
+            changed.definitions &&
+              "Game definitions changed since this build was saved.",
+            changed.subclass &&
+              "Stats use your current subclass" +
+                (now ? ", " + now : "") +
+                (entry.subclass ? ". Saved with " + entry.subclass : "") +
+                ".",
+          ]
+            .filter(Boolean)
+            .join(" "),
     );
     setHistory([]);
     replace(next);
@@ -666,16 +686,82 @@ function Workbench({
                 ? "Draft"
                 : undefined
         }
+        missing={!item && missing.some((m) => m.slot === s)}
         onInspect={() => item && inspect(item)}
         onPick={() => pick(s)}
       />
     );
   }
+  // Item detail can show two copies, so every action names the one it changes.
+  function itemActions(i: Item) {
+    // Choices tried on the inspected item go unless they are applied with it.
+    const discarded = () => (pending.current ? ". Preview discarded" : "");
+    return {
+      issue: swapIssue(i, selected, character.classType, draft),
+      tags: tagMap[i.id] ?? [],
+      toggle: tagsReady
+        ? (t: Parameters<typeof toggleTag>[1]) => toggleTag(i.id, t)
+        : undefined,
+      swap: (mods: Mod[]) => {
+        const next = choose(draft, i, pool);
+        if (mods.length) next.mods[i.id] = mods;
+        update(next);
+        notify(i.name + " added to draft" + (i === focus ? "" : discarded()));
+        nav("planner");
+        setSlot(i.slotName);
+      },
+      pin: () => {
+        const pinned = draft.pins.includes(i.id);
+        const next =
+          pinned || selected.includes(i) ? draft : choose(draft, i, pool);
+        update({
+          ...next,
+          pins: pinned
+            ? next.pins.filter((id) => id !== i.id)
+            : [...next.pins, i.id],
+          excluded: next.excluded.filter((id) => id !== i.id),
+        });
+        notify(
+          i.name + (pinned ? " unpinned" : " pinned to draft") + discarded(),
+        );
+        pending.current = false;
+        closePanel();
+      },
+      exclude: () => {
+        const excluded = draft.excluded.includes(i.id);
+        update({
+          ...draft,
+          excluded: excluded
+            ? draft.excluded.filter((id) => id !== i.id)
+            : [...draft.excluded, i.id],
+          pins: draft.pins.filter((id) => id !== i.id),
+        });
+        notify(
+          i.name +
+            (excluded ? " back in" : " left out of") +
+            " optimizer results" +
+            discarded(),
+        );
+        pending.current = false;
+        closePanel();
+      },
+      tryPiece: () => {
+        if (pending.current) notify("Preview discarded");
+        pending.current = false;
+        run(draft, i.id);
+      },
+    };
+  }
   const isVault = view === "vault-clean";
   const activeSets = sets.filter((s) =>
     s.perks.some((p) => p.requiredCount <= s.count),
   );
-  const problem = incomplete.length > 0 || staleMods;
+  // Saving now would drop what a saved build needs to find these again.
+  const partial = incomplete.length > 0 || staleMods;
+  const problem = partial || missing.length > 0;
+  const missingNames = missing
+    .map((m) => m.name ?? m.slot.replace(" Weapons", "") + " item")
+    .join(", ");
   const missedSets = Object.entries(draft.sets).filter(
     ([n, count]) => (sets.find((s) => s.name === n)?.count ?? 0) < count,
   );
@@ -842,15 +928,19 @@ function Workbench({
                     ? "Sample data"
                     : busy
                       ? "Refreshing…"
-                      : (stale
-                          ? "Last sync "
-                          : data.partial
-                            ? "Partial sync "
-                            : "Synced ") +
-                        new Date(data.fetchedAt).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
+                      : stale
+                        ? "Last sync"
+                        : data.partial
+                          ? "Partial sync"
+                          : "Synced"}
+                  {!sample && !busy && (
+                    <span className={stale ? undefined : "long"}>
+                      {new Date(data.fetchedAt).toLocaleTimeString([], {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  )}
                 </span>
                 {view === "planner" && <Themes {...background} />}
               </div>
@@ -867,12 +957,18 @@ function Workbench({
                     <h1>{draft.name}</h1>
                     <Pencil size={16} aria-hidden="true" />
                   </button>
-                  <span className="draft-state" data-dirty={dirty || undefined}>
-                    {dirty
-                      ? "Unsaved draft"
-                      : openId
-                        ? "Saved"
-                        : "Equipped gear"}
+                  <span
+                    className="draft-state"
+                    data-dirty={dirty || undefined}
+                    data-missing={missing.length > 0 || undefined}
+                  >
+                    {missing.length > 0
+                      ? "Gear missing"
+                      : dirty
+                        ? "Unsaved draft"
+                        : openId
+                          ? "Saved"
+                          : "Equipped gear"}
                   </span>
                 </div>
               ) : (
@@ -886,11 +982,7 @@ function Workbench({
                   title="Undo"
                   aria-label="Undo"
                   aria-disabled={!history.length}
-                  onClick={() => {
-                    if (!history.length) return;
-                    replace(history[history.length - 1]);
-                    setHistory(history.slice(0, -1));
-                  }}
+                  onClick={undo}
                 >
                   <Undo2 size={18} />
                 </button>
@@ -944,10 +1036,17 @@ function Workbench({
             <div className="notice" role="status">
               <CircleAlert size={17} aria-hidden="true" />
               <span>
-                {warning ||
-                  (problem
+                {warning && warning + " "}
+                {missing.length > 0
+                  ? "Not in your latest inventory: " +
+                    missingNames +
+                    ". " +
+                    (signedIn ? "Refresh to look again, choose" : "Choose") +
+                    " a replacement, or reset. Saving is off until then, so no saved item is lost."
+                  : problem
                     ? "Incomplete gear or unavailable mods. Select replacement pieces or reset."
-                    : "Partial inventory or stale definitions. Check Bungie before relying on these results.")}
+                    : !warning &&
+                      "Partial inventory or stale definitions. Check Bungie before relying on these results."}
               </span>
               {savingDisabled && (
                 <button
@@ -1031,14 +1130,14 @@ function Workbench({
                   data-tone={
                     canPreview
                       ? "preview"
-                      : problem || misses.length || missedSets.length
+                      : partial || misses.length || missedSets.length
                         ? "short"
                         : undefined
                   }
                 >
                   {canPreview ? (
                     "Preview · " + preview.name
-                  ) : problem ? (
+                  ) : partial ? (
                     "Partial totals"
                   ) : misses.length || missedSets.length ? (
                     [
@@ -1116,6 +1215,7 @@ function Workbench({
               activeId={openId}
               sample={sample}
               readOnly={savingDisabled}
+              manifestVersion={data.manifestVersion}
               onOpen={load}
               onExport={(entry) =>
                 exportFile(JSON.stringify(entry, null, 2), "d2-build.json")
@@ -1159,60 +1259,12 @@ function Workbench({
             pending.current = changed;
           }}
           current={focused}
-          issue={swapIssue(focus, selected, character.classType, draft)}
           draft={draft}
           all={pool}
-          tags={tagMap[focus.id] ?? []}
-          toggle={tagsReady ? (t) => toggleTag(focus.id, t) : undefined}
           used={library
             .filter((e) => Object.values(e.draft.selected).includes(focus.id))
             .map((e) => e.draft.name)}
-          swap={(mods) => {
-            const next = applyItem(draft, focus);
-            if (mods.length) next.mods[focus.id] = mods;
-            update(next);
-            nav("planner");
-            setSlot(focus.slotName);
-            notify(focus.name + " added to draft");
-          }}
-          pin={() => {
-            const pinned = draft.pins.includes(focus.id);
-            update({
-              ...(!pinned && focus !== focused
-                ? applyItem(draft, focus)
-                : draft),
-              pins: pinned
-                ? draft.pins.filter((id) => id !== focus.id)
-                : [...draft.pins, focus.id],
-              excluded: draft.excluded.filter((id) => id !== focus.id),
-            });
-            notify(
-              (pinned ? "Item unpinned" : "Item pinned") +
-                (pending.current ? ". Preview discarded" : ""),
-            );
-            pending.current = false;
-            closePanel();
-          }}
-          exclude={() => {
-            update({
-              ...draft,
-              excluded: draft.excluded.includes(focus.id)
-                ? draft.excluded.filter((id) => id !== focus.id)
-                : [...draft.excluded, focus.id],
-              pins: draft.pins.filter((id) => id !== focus.id),
-            });
-            notify(
-              "Optimizer exclusions updated" +
-                (pending.current ? ". Preview discarded" : ""),
-            );
-            pending.current = false;
-            closePanel();
-          }}
-          tryPiece={() => {
-            if (pending.current) notify("Preview discarded");
-            pending.current = false;
-            run(draft, focus.id);
-          }}
+          actions={itemActions}
         />
       )}
       {panel && panel !== "inspect" && (
@@ -1268,13 +1320,17 @@ function Workbench({
                   <button
                     type="button"
                     className="ghost"
+                    disabled={!name.trim() || problem}
                     onClick={() => save(true)}
                   >
                     <Copy size={16} />
                     Save copy
                   </button>
                 )}
-                <button className="primary" disabled={!name.trim()}>
+                <button
+                  className="primary"
+                  disabled={!name.trim() || (panel === "save" && problem)}
+                >
                   {panel === "rename"
                     ? "Rename"
                     : openId
@@ -1348,8 +1404,7 @@ function Workbench({
                 <button
                   className="primary"
                   onClick={() => {
-                    update(baseline);
-                    open("");
+                    update(baseline, "");
                     warn("");
                     setPanel(null);
                   }}
@@ -1365,7 +1420,11 @@ function Workbench({
               current={totals(selected, draft, offset)}
               items={pool}
               onSave={(d, search) => {
-                const next = d.allowMods ? d : { ...d, mods: weaponMods };
+                // Only turning the option off clears mods. The form says so.
+                const next =
+                  draft.allowMods && !d.allowMods
+                    ? { ...d, mods: weaponMods(draft) }
+                    : d;
                 update(next);
                 if (search) run(next);
                 else closePanel();
@@ -1425,10 +1484,22 @@ function Workbench({
             >
               <div className="rule">
                 <h3>Changes to make in game</h3>
-                <span>{changes.length || "None"}</span>
+                <span>
+                  {changes.length || (missing.length ? "Unknown" : "None")}
+                </span>
               </div>
+              {missing.length > 0 && (
+                <p className="negative">
+                  Not in your latest inventory: {missingNames}. This list and
+                  these totals leave them out.
+                </p>
+              )}
               {!changes.length ? (
-                <p className="quiet">Your draft matches your equipped gear.</p>
+                !missing.length && (
+                  <p className="quiet">
+                    Your draft matches your equipped gear.
+                  </p>
+                )
               ) : (
                 <ul className="piece-list" role="list">
                   {changes.map((i) => {

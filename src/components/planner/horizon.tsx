@@ -59,6 +59,7 @@ function subscribeMotion(update: () => void) {
     media.removeEventListener("change", update);
   };
 }
+const prefersLess = () => window.matchMedia(reducedMotion).matches;
 // The theme stays in the signature because the stage calls it that way.
 export function useSkyMotion(theme: Theme) {
   const preference = useSyncExternalStore(
@@ -66,11 +67,22 @@ export function useSkyMotion(theme: Theme) {
     savedMotion,
     () => false,
   );
-  const [override, setOverride] = useState<boolean>();
-  const moving = override ?? preference ?? theme in scenes;
+  const reduced = useSyncExternalStore(
+    subscribeMotion,
+    prefersLess,
+    () => false,
+  );
+  // A choice made here holds until the system preference changes.
+  const [override, setOverride] = useState<{
+    moving: boolean;
+    reduced: boolean;
+  }>();
+  if (override && override.reduced !== reduced) setOverride(undefined);
+  const chosen = override?.reduced === reduced ? override.moving : undefined;
+  const moving = chosen ?? preference ?? theme in scenes;
   function toggleMotion() {
     save(motionKey, moving ? "off" : "on");
-    setOverride(!moving);
+    setOverride({ moving: !moving, reduced });
   }
   return { moving, toggleMotion };
 }
@@ -287,9 +299,11 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
     let last: { x: number; y: number } | undefined;
     function tick(now: number) {
       request = requestAnimationFrame(tick);
+      // Time since the last drawn frame. Allow for timer jitter, or a 60 Hz
+      // screen would sometimes skip to every third refresh.
       const elapsed = now - before;
-      if (elapsed < frame) return;
-      before = now - (elapsed % frame);
+      if (elapsed < frame - 2) return;
+      before = now;
       // An open dialog covers the background, so hold it still behind.
       if (document.querySelector("dialog[open]")) return;
       clock.t += Math.min(elapsed, 100) / 1000;
@@ -312,16 +326,19 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
         !e.target.closest(busy)
       );
     }
-    function press(e: PointerEvent) {
-      const { field } = view.current!;
-      const { x, y } = spot(e);
-      field.burst(x, y, 7);
+    // The 3D view is wider than the figure. The figure only turns. The space
+    // beside it belongs to the background too.
+    function onFigure(e: PointerEvent) {
       const model = (e.target as Element).closest("canvas");
-      if (!model) return true;
-      // The 3D view is wider than the figure. Dragging the figure only turns
-      // it. Dragging the space beside it also pulls the picture.
+      if (!model) return false;
       const { left, width, height } = model.getBoundingClientRect();
-      return Math.abs(e.clientX - left - width / 2) > height * 0.2;
+      return Math.abs(e.clientX - left - width / 2) <= height * 0.2;
+    }
+    function press(e: PointerEvent) {
+      if (onFigure(e)) return false;
+      const { x, y } = spot(e);
+      view.current!.field.burst(x, y, 7);
+      return true;
     }
     function down(e: PointerEvent) {
       // A finger may be starting a scroll or turning the Guardian. Wait until
@@ -389,7 +406,8 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
       window.removeEventListener("pointercancel", up);
       window.removeEventListener("blur", up);
     };
-  }, [moving]);
+    // A new theme starts with a fresh field, so drop any stretch in progress.
+  }, [moving, theme]);
 
   return (
     <div

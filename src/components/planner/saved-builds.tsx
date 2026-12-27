@@ -14,7 +14,6 @@ import type { SavedBuildsProps } from "./saved-builds-props";
 import type { CharacterSummary } from "@/lib/destiny/inventory";
 import {
   SLOTS,
-  WEAPONS,
   adjustment,
   bonuses,
   modLabel,
@@ -23,31 +22,10 @@ import {
   type LibraryEntry,
 } from "@/lib/planner/model";
 import { itemStates } from "@/lib/planner/gear";
-import { restore } from "@/lib/planner/library";
 import { ClassIcon, Icon, Modal } from "./parts";
 import { BuildDiff } from "./optimize";
+import { checkBuild, gearFor, type Gear, type GearState } from "./build-check";
 import styles from "./saved-builds.module.css";
-
-type Gear = { slot: string; name: string; item?: Item; missing: boolean };
-
-// Preview only. Opening a build still runs the full restore and validation.
-function gearFor(entry: LibraryEntry, items: Map<string, Item>): Gear[] {
-  return [...WEAPONS, ...SLOTS].map((slot) => {
-    const id = entry.draft.selected[slot];
-    if (!id) return { slot, name: "Empty", missing: false };
-    const found = items.get(id);
-    const item =
-      found && found.itemHash === entry.hashes[id] && found.slotName === slot
-        ? found
-        : undefined;
-    return {
-      slot,
-      item,
-      name: item?.name ?? entry.names[id] ?? "Unknown item",
-      missing: !item,
-    };
-  });
-}
 
 // Phones type curly apostrophes; item names use straight ones.
 function searchable(text: string) {
@@ -99,23 +77,43 @@ function GearTile({ gear }: { gear: Gear }) {
   );
 }
 
+const place = (item: Item) =>
+  item.location === "postmaster"
+    ? "In the Postmaster. Collect it first."
+    : "This Guardian can’t equip it right now";
+const held = (item: Item, items: Item[]) => {
+  const owner = items.find(
+    (i) => i.isEquipped && i.characterId === item.characterId,
+  );
+  if (item.location === "vault") return "In your vault";
+  return (
+    (item.isEquipped ? "Equipped by" : "Held by") +
+    " another Guardian" +
+    (owner?.className ? " · " + owner.className : "")
+  );
+};
+
 function Preview({
   entry,
-  gear,
   items,
   character,
+  manifestVersion,
   onOpen,
   close,
 }: {
   entry: LibraryEntry;
-  gear: Gear[];
   items: Item[];
   character?: CharacterSummary;
+  manifestVersion: string;
   onOpen: () => void;
   close: () => void;
 }) {
-  // The same restore the planner runs, so this shows what opening will do.
-  const { draft, missing } = restore(entry, items);
+  const { draft, gear, subclass, changed, named } = checkBuild(
+    entry,
+    items,
+    character,
+    manifestVersion,
+  );
   const equipped = items.filter(
     (i) => i.isEquipped && !!character && i.characterId === character.id,
   );
@@ -124,9 +122,11 @@ function Preview({
   const now = offset && totals(equipped, { ...draft, mods: {} }, offset);
   const then = offset && totals(pieces, draft, offset);
   const swaps = pieces.filter((i) => !equipped.includes(i));
-  const away = swaps.filter(
-    (i) => i.characterId !== character?.id || i.location === "postmaster",
-  );
+  const missing = named("missing");
+  const noMods = named("mods");
+  const unusable = gear.filter((g) => g.state === "unusable");
+  const away = named("moved");
+  const short = SLOTS.some((s) => !draft.selected[s]);
   const inserts = pieces.reduce(
     (n, i) => n + (draft.mods[i.id]?.length ?? 0),
     0,
@@ -147,31 +147,85 @@ function Preview({
       .filter((p) => p.requiredCount <= s.count)
       .map((p) => s.name + " ×" + p.requiredCount + " · " + p.name),
   );
+  const problems = !character
+    ? ["This Guardian isn’t on the connected account."]
+    : [
+        missing.length && "Not found: " + missing.join(", ") + ".",
+        noMods.length &&
+          "Saved mods or perks aren’t available on " + noMods.join(", ") + ".",
+        unusable.length &&
+          "Can’t be equipped yet: " +
+            unusable
+              .map(
+                ({ name, item }) =>
+                  name +
+                  (item?.location === "postmaster" ? " (in Postmaster)" : ""),
+              )
+              .join(", ") +
+            ".",
+        !missing.length && !noMods.length && short && "Armor is incomplete.",
+      ].filter((s) => typeof s === "string");
+  const notes = !character
+    ? []
+    : [
+        changed.definitions &&
+          "Game definitions changed since this build was saved. Totals use the current ones.",
+        changed.subclass &&
+          (entry.subclass
+            ? "Saved with " + entry.subclass + ". Your current subclass is "
+            : "No subclass was saved with this build. Your current one is ") +
+            (subclass ?? "unknown") +
+            ", so totals can differ.",
+      ].filter((s) => typeof s === "string");
+  const plan = steps.length
+    ? steps.join(", ") + "."
+    : "You already have this gear equipped.";
   return (
     <Modal title={entry.draft.name} close={close} wide>
       <p className="quiet">
-        {[character?.className ?? "Guardian not found", entry.subclass]
+        {[
+          character?.className ?? "Guardian not found",
+          !changed.subclass && entry.subclass,
+        ]
           .filter(Boolean)
           .join(" · ")}{" "}
         · {savedDate(entry.saved)}
       </p>
-      <p className={missing.length || !character ? "negative" : "positive"}>
-        {!character
-          ? "This Guardian isn’t on the connected account."
-          : missing.length
-            ? "Not ready. Gear or mods missing: " + missing.join(", ")
-            : steps.length
-              ? "All gear found. " + steps.join(", ") + "."
-              : "Ready. You already have this gear equipped."}
-      </p>
+      <div className={styles.readiness}>
+        {problems.length > 0 ? (
+          <p className="negative">
+            {character ? "Not ready. " : ""}
+            {problems.join(" ")}
+          </p>
+        ) : notes.length > 0 ? (
+          <p className="gold">Gear found, but check the stats first. {plan}</p>
+        ) : (
+          <p className="positive">
+            {steps.length ? "All gear found. " : "Ready. "}
+            {plan}
+          </p>
+        )}
+        {notes.map((note) => (
+          <p key={note} className="gold">
+            {note}
+          </p>
+        ))}
+      </div>
       {now && then && (
         <BuildDiff
           columns={[
             ["Equipped", now],
-            [missing.length ? "Build (partial)" : "Build", then],
+            [short ? "Build (partial)" : "Build", then],
           ]}
           targets={draft.targets}
         />
+      )}
+      {now && then && (
+        <p className="quiet">
+          Totals use your current subclass
+          {subclass ? ", " + subclass : ""}. Saving a build does not save its
+          subclass setup.
+        </p>
       )}
       {sets.length > 0 && <p className="quiet">{sets.join(", ")}</p>}
       {shortSets.length > 0 && (
@@ -187,10 +241,16 @@ function Preview({
         <span>Exact saved copies</span>
       </div>
       <ul className="piece-list" role="list">
-        {gear.map(({ slot, name, item, missing }) => {
-          const owner = items.find(
-            (i) => i.isEquipped && i.characterId === item?.characterId,
-          );
+        {gear.map(({ slot, name, item, state }) => {
+          const text: Record<GearState, string> = {
+            missing: "Not found. You choose a replacement after opening.",
+            mods: "Saved mods or perks aren’t available on this copy",
+            empty: "Nothing saved for this slot",
+            unusable: item ? place(item) : "",
+            equipped: "Equipped",
+            ready: "Carried",
+            moved: item ? held(item, items) : "",
+          };
           return (
             <li
               key={slot}
@@ -200,7 +260,7 @@ function Preview({
                 <Icon item={item} small />
               ) : (
                 <span className="tile-empty small" aria-hidden="true">
-                  {missing ? "?" : ""}
+                  {state === "missing" ? "?" : ""}
                 </span>
               )}
               <div>
@@ -208,27 +268,12 @@ function Preview({
                 <strong>{name}</strong>
                 <small
                   className={
-                    missing || (item && draft.selected[slot] !== item.id)
+                    ["missing", "mods", "unusable"].includes(state)
                       ? "negative"
-                      : "states"
+                      : undefined
                   }
                 >
-                  {missing
-                    ? "Not found. You choose a replacement after opening."
-                    : item && draft.selected[slot] !== item.id
-                      ? "Saved mods aren’t available on this copy"
-                      : !item
-                        ? "Nothing saved for this slot"
-                        : equipped.includes(item)
-                          ? "Equipped"
-                          : [
-                              owner && item.characterId !== character?.id
-                                ? "On another Guardian"
-                                : "",
-                              item.location,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
+                  {text[state]}
                 </small>
                 {item &&
                   entry.draft.mods[item.id]?.length > 0 &&
@@ -387,6 +432,7 @@ export function SavedBuilds({
   activeId,
   sample,
   readOnly,
+  manifestVersion,
   onOpen,
   onDelete,
   onExport,
@@ -398,6 +444,7 @@ export function SavedBuilds({
   const heading = useRef<HTMLHeadingElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const deleting = useRef<{ id: string; index: number } | null>(null);
+  const previewing = useRef<{ id: string; index: number } | null>(null);
 
   const builds = useMemo(() => {
     const byId = new Map(items.map((i) => [i.id, i]));
@@ -422,13 +469,17 @@ export function SavedBuilds({
   const terms = searchable(query).split(/\s+/).filter(Boolean);
   const preview = builds.find((b) => b.entry.id === previewId);
   const shown = builds.filter((b) => terms.every((t) => b.text.includes(t)));
+  // Another tab can delete the build behind an open preview.
+  if (previewId && !preview) setPreview("");
 
-  // The confirmation dialog belongs to the parent. When it closes, focus can
-  // fall back to the page, so return it to the card or its nearest neighbor.
+  // The confirmation dialog belongs to the parent. When it closes, or the build
+  // in a preview is gone, focus can fall back to the page. Return it to the card
+  // or its nearest neighbor.
   useEffect(() => {
-    const target = deleting.current;
+    const target = deleting.current ?? previewing.current;
     if (!target || document.querySelector("dialog")) return;
     deleting.current = null;
+    previewing.current = null;
     if (document.activeElement !== document.body) return;
     const cards = Array.from(
       root.current?.querySelectorAll<HTMLElement>("[data-build]") ?? [],
@@ -488,7 +539,10 @@ export function SavedBuilds({
               character={character}
               active={entry.id === activeId}
               readOnly={readOnly}
-              onPreview={() => setPreview(entry.id)}
+              onPreview={() => {
+                previewing.current = { id: entry.id, index };
+                setPreview(entry.id);
+              }}
               onOpen={() => onOpen(entry)}
               onDelete={() => {
                 deleting.current = { id: entry.id, index };
@@ -533,8 +587,8 @@ export function SavedBuilds({
       {preview && (
         <Preview
           entry={preview.entry}
-          gear={preview.gear}
           items={items}
+          manifestVersion={manifestVersion}
           character={preview.character}
           onOpen={() => {
             setPreview("");

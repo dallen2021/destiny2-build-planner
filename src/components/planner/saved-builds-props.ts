@@ -8,6 +8,8 @@ export type SavedBuildsProps = {
   activeId: string;
   sample: boolean;
   readOnly: boolean;
+  // Definitions in use now, to compare with the ones a build was saved with.
+  manifestVersion: string;
   onOpen: (entry: LibraryEntry) => void;
   onDelete: (entry: LibraryEntry) => void;
   onExport: (entry: LibraryEntry) => void;

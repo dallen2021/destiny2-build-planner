@@ -572,6 +572,9 @@
 }
 /* Phone: the Guardian stands beside a readable gear list. */
 @media (max-width: 720px) {
+  .planner .workspace {
+    gap: 10px;
+  }
   .planner .observatory {
     padding-top: 12px;
   }
@@ -642,21 +645,23 @@
   }
   .planner :is(.slot-open, .subclass-slot) {
     gap: 9px;
-    padding: 4px 0 4px 5px;
+    padding: 2px 0 2px 5px;
   }
   .planner .subclass-slot {
     padding-left: 7px;
   }
   .planner :is(.slot .tile-icon, .slot .tile-empty, .subclass-face) {
-    width: 46px;
+    width: 44px;
   }
   .planner .slot-text {
     gap: 0;
   }
   .planner .slot-text strong {
+    line-height: 1.2;
     font-size: 13.5px;
   }
   .planner .slot-text small {
+    line-height: 1.3;
     font-size: 12px;
   }
   .planner .slot-browse {
@@ -668,9 +673,12 @@
   .planner .stat-lines {
     grid-template-columns: 1fr;
   }
+  /* Above the gear, so it never covers a slot. */
   .planner .quickbar {
-    margin-inline: -6px;
-    padding: 5px 5px 5px 8px;
+    position: static;
+    order: -1;
+    margin: 0 -6px;
+    padding: 3px 3px 3px 8px;
   }
   .planner .quick-stats > span {
     flex-direction: column;

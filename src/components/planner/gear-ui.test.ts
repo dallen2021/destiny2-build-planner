@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Item } from "@/lib/planner/model";
 import { meets, perkMatch } from "./inventory";
 import { statesBeyond } from "./parts";
-import { socketTitle } from "./socket-board";
+import { pairSockets, socketTitle } from "./socket-board";
 
 const item = {
   name: "Fatebringer",
@@ -32,9 +32,14 @@ describe("inventory filters", () => {
     expect(meets(["Set: Bushido", "Set: Techsec"], solar)).toBe(true);
   });
 
-  it("requires every status and tag", () => {
+  it("widens within Status and within Tags, and narrows between them", () => {
     expect(meets(["Locked"], solar)).toBe(true);
-    expect(meets(["Locked", "Pinned"], solar)).toBe(false);
+    expect(meets(["Locked", "Pinned"], solar)).toBe(true);
+    expect(meets(["Pinned", "Excluded"], solar)).toBe(false);
+    expect(meets(["keep", "review"], new Set(["review"]))).toBe(true);
+    expect(meets(["Locked", "keep"], solar)).toBe(false);
+    expect(meets(["Locked", "keep"], new Set(["Locked", "keep"]))).toBe(true);
+    expect(meets(["unknown"], solar)).toBe(false);
     expect(meets([], new Set())).toBe(true);
   });
 
@@ -97,8 +102,109 @@ describe("socket titles", () => {
     expect(title("v400.weapon.mod_empty", "Empty Mod Socket")).toBe("Mod");
   });
 
+  it("names armor mod sockets by what they accept", () => {
+    expect(title("enhancements.v2_general")).toBe("General mod");
+    expect(title("enhancements.v2_head")).toBe("Helmet mod");
+    expect(title("enhancements.v2_class_item")).toBe("Class item mod");
+    expect(title("enhancements.artifice", "Empty Mod Socket")).toBe(
+      "Artifice mod",
+    );
+    expect(title("enhancements.raid_v620")).toBe("Raid mod");
+  });
+
   it("trusts a catalog role", () => {
     expect(title("frames", "Firefly", "Trait")).toBe("Trait");
     expect(title("scopes", "Scope", "Scope")).toBe("Scope");
+  });
+});
+
+describe("comparing sockets", () => {
+  type Row = [category: string | null, name: string, visible?: boolean];
+  const make = (itemHash: number, rows: Row[]) =>
+    ({
+      itemHash,
+      sockets: rows.map(([category, name, isVisible = true], index) => ({
+        category,
+        name,
+        index,
+        isVisible,
+        plugHash: name.length,
+        reusablePlugs: [],
+      })),
+    }) as unknown as Item;
+  const pairs = (a: Item, b: Item) =>
+    pairSockets(a, b, [], []).map((p) => [p.role, p.a?.name, p.b?.name]);
+  const general = "enhancements.v2_general",
+    head = "enhancements.v2_head";
+
+  it("never pairs a stat mod with a helmet mod", () => {
+    const a = make(1, [
+      [general, "Minor Super Mod"],
+      [head, "Heavy Ammo Finder"],
+      [head, "Empty Mod Socket"],
+    ]);
+    // The other helmet reports its sockets in another order.
+    const b = make(2, [
+      [head, "Harmonic Siphon"],
+      [head, "Dynamo"],
+      [general, "Health Mod"],
+    ]);
+    expect(pairs(a, b)).toEqual([
+      ["General mod", "Minor Super Mod", "Health Mod"],
+      ["Helmet mod", "Heavy Ammo Finder", "Harmonic Siphon"],
+      ["Helmet mod 2", "Empty Mod Socket", "Dynamo"],
+    ]);
+  });
+
+  it("leaves raid, artifice and unknown sockets unmatched", () => {
+    const a = make(1, [
+      ["enhancements.raid_v620", "Will of Light"],
+      ["enhancements.artifice", "Health Forged"],
+      [null, "Mystery"],
+    ]);
+    const b = make(2, [
+      ["enhancements.raid_v700", "Release Recover"],
+      ["enhancements.something_new", "Unknown"],
+      [null, "Mystery"],
+    ]);
+    expect(pairs(a, b).every(([, x, y]) => !x !== !y)).toBe(true);
+    expect(pairs(a, b)).toHaveLength(6);
+  });
+
+  it("pairs a filled weapon mod with an empty one, and traits in order", () => {
+    const a = make(1, [
+      ["frames", "Firefly"],
+      ["weapon_tiering_kill_vfx", "Empty"],
+      ["frames", "Outlaw"],
+      ["v460.weapon.mod_hand_cannon", "Targeting"],
+    ]);
+    const b = make(2, [
+      ["frames", "Rampage"],
+      ["frames", "Kill Clip"],
+      ["v400.weapon.mod_empty", "Empty Mod Socket"],
+    ]);
+    expect(pairs(a, b)).toEqual([
+      ["Trait", "Firefly", "Rampage"],
+      ["Kill effect", "Empty", undefined],
+      ["Trait 2", "Outlaw", "Kill Clip"],
+      ["Mod", "Targeting", "Empty Mod Socket"],
+    ]);
+  });
+
+  it("matches copies of one item by socket position", () => {
+    const a = make(1, [
+      [null, "No selection"],
+      [head, "Dynamo"],
+      ["shader", "Hidden", false],
+    ]);
+    const b = make(1, [
+      ["enhancements.raid_v620", "Will of Light"],
+      [head, "Reaper"],
+      ["shader", "Hidden", false],
+    ]);
+    expect(pairs(a, b).map(([, x, y]) => [x, y])).toEqual([
+      ["No selection", "Will of Light"],
+      ["Dynamo", "Reaper"],
+    ]);
   });
 });

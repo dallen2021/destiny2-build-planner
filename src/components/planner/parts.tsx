@@ -1,5 +1,11 @@
 /* eslint-disable @next/next/no-img-element -- Bungie PNG layers are already sized and served from their CDN. */
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 import {
   ArrowLeftRight,
   Check,
@@ -254,6 +260,7 @@ export function GearSlot({
   onPick,
   onInspect,
   pinned,
+  missing,
   status,
 }: {
   item?: Item;
@@ -262,6 +269,8 @@ export function GearSlot({
   onPick: () => void;
   onInspect: () => void;
   pinned: boolean;
+  // Selected, but this copy is not in the latest inventory.
+  missing?: boolean;
   status?: "Draft" | "Preview";
 }) {
   const label = slot.replace(" Weapons", "");
@@ -273,7 +282,7 @@ export function GearSlot({
         aria-label={
           slot +
           " · " +
-          (item?.name ?? "Choose gear") +
+          (item?.name ?? (missing ? "Not found" : "Choose gear")) +
           (item ? " · " + itemStates(item) : "") +
           (pinned ? " · Pinned" : "") +
           (status === "Draft"
@@ -292,9 +301,9 @@ export function GearSlot({
             {pinned && <Pin size={12} aria-hidden="true" />}
           </small>
           <strong data-exotic={item?.rarity === "Exotic" || undefined}>
-            {item?.name ?? "Choose gear"}
+            {item?.name ?? (missing ? "Not found" : "Choose gear")}
           </strong>
-          {status && <em>{status}</em>}
+          {(status || missing) && <em>{status ?? "Choose gear"}</em>}
         </span>
       </button>
       <button
@@ -358,17 +367,20 @@ export function Select({
   onChange,
   children,
   icon,
+  ref,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   children: ReactNode;
   icon?: ReactNode;
+  ref?: Ref<HTMLSelectElement>;
 }) {
   return (
     <label className="planner-select">
       {icon}
       <select
+        ref={ref}
         aria-label={label}
         value={value}
         onChange={(e) => onChange(e.target.value)}

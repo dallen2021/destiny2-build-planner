@@ -228,6 +228,10 @@ body:has(.planner) main {
   border-color: #8fe4ef80;
   color: var(--ice);
 }
+.planner .draft-state[data-missing] {
+  border-color: var(--bad);
+  color: var(--bad);
+}
 .planner .title-actions {
   display: flex;
   align-items: center;
@@ -406,6 +410,9 @@ body:has(.planner) main {
   }
 }
 @media (max-width: 430px) {
+  .planner .sync .long {
+    display: none;
+  }
   .planner .guardians button {
     padding: 0 11px;
   }

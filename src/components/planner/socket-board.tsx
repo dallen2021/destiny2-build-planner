@@ -38,21 +38,75 @@ const purposes: [RegExp, string][] = [
   [/^mementos?\b/, "Memento"],
   [/\.(memories|extractors)$|^deepsight/, "Deepsight"],
   [/catalyst|^v400\.empty\.exotic\.masterwork/, "Catalyst"],
+  [/^weapon_tiering_kill_vfx/, "Kill effect"],
+  [/^enhancements\.v2_general$/, "General mod"],
+  [/^enhancements\.v2_head$/, "Helmet mod"],
+  [/^enhancements\.v2_arms$/, "Gauntlet mod"],
+  [/^enhancements\.v2_chest$/, "Chest mod"],
+  [/^enhancements\.v2_legs$/, "Leg mod"],
+  [/^enhancements\.v2_class_item$/, "Class item mod"],
+  [/^enhancements\.artifice$/, "Artifice mod"],
+  [/^enhancements\.artifice\.exotic$/, "Artifice upgrade"],
+  [/^enhancements\.raid_/, "Raid mod"],
+  [/^enhancements\.(season_|activity)/, "Activity mod"],
 ];
-export function socketTitle(s: Socket) {
+function purpose(s: Socket) {
   if (s.role && !/^(Mod|Perk)$/.test(s.role)) return s.role;
   const empty = s.name.match(/^Empty (.+) Socket$/)?.[1].toLowerCase();
   for (const key of [empty, s.category])
     for (const [pattern, title] of purposes)
       if (key && pattern.test(key)) return title;
-  return labelSocket(s);
+}
+export function socketTitle(s: Socket) {
+  return purpose(s) ?? labelSocket(s);
+}
+// Sockets with the same key hold the same kind of plug, so two items can be
+// compared across them. A loose title such as "Mod" is not proof. Those need
+// the same plug category, and a socket without one matches nothing.
+function socketKey(s: Socket) {
+  if (/^v\d{3}\.?weapon\.(mod_|\w+_mods$)/.test(s.category ?? ""))
+    return "weapon mod";
+  const title = socketTitle(s);
+  const loose = purpose(s)
+    ? /^(Raid|Activity) mod$/.test(title)
+    : /^(Mod|Trait)$/.test(title);
+  return !loose ? title : s.category ? "category " + s.category : undefined;
+}
+export type SocketPair = { key: string; role: string; a?: Plug; b?: Plug };
+export function pairSockets(a: Item, b: Item, modsA: Mod[], modsB: Mod[]) {
+  // Copies of one item share a socket layout, so position settles it.
+  const twins = a.itemHash === b.itemHash;
+  const pairs = new Map<string, SocketPair>();
+  for (const side of ["a", "b"] as const) {
+    const [item, mods] = side === "a" ? [a, modsA] : [b, modsB];
+    const seen = new Map<string, number>();
+    for (const s of item.sockets) {
+      if (!s.isVisible) continue;
+      const kind = socketKey(s);
+      const n = (seen.get(kind ?? "") ?? 0) + 1;
+      if (kind) seen.set(kind, n);
+      const key = twins
+        ? "socket " + s.index
+        : kind
+          ? kind + " " + n
+          : side + " " + s.index;
+      const role = socketTitle(s) + (kind && n > 1 ? " " + n : "");
+      pairs.set(key, {
+        key,
+        role: pairs.get(key)?.role ?? role,
+        ...pairs.get(key),
+        [side]: choice(s, mods),
+      });
+    }
+  }
+  return Array.from(pairs.values());
 }
 function group(s: Socket) {
   const title = socketTitle(s);
   if (title === "Intrinsic") return "Intrinsic";
-  if (/^(Shader|Ornament)$/.test(title)) return "Appearance";
+  if (/^(Shader|Ornament|Kill effect)$/.test(title)) return "Appearance";
   if (/Tracker|Memento/.test(title)) return "Trackers & mementos";
-  if (/Mod|mod|Masterwork|Catalyst|Tuning|Boost|Deepsight/.test(title))
+  if (/Mod|mod|Artifice|Masterwork|Catalyst|Tuning|Boost|Deepsight/.test(title))
     return "Mods & upgrades";
   return "Perks";
 }
