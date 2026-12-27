@@ -7,7 +7,7 @@ Base: `codex/d2-planner-ui-base` at `e472181`. Scope: the live planner at `src/a
 - One dark surface scale and one gold accent. Gold means "act" or "selected".
 - Ice blue means "your draft or preview" and nothing else. Green and coral show gains and losses.
 - Barlow Condensed for titles, section labels and numerals. Geist for everything read as text.
-- State is always text or a glyph as well as a color. Masterwork is a double rim plus "MW" and is independent of the Exotic color.
+- State is always text or a glyph as well as a color. Masterwork is the gold frame and strip from the game, named for screen readers, and is independent of the Exotic color.
 - Looking never commits. Hover, focus and tap only inspect. Preview, Undo, Reset and Use in draft are explicit.
 - Controls that react to hover have a reserved size, so nothing moves under the pointer.
 
@@ -18,7 +18,8 @@ Base: `codex/d2-planner-ui-base` at `e472181`. Scope: the live planner at `src/a
 | `theme.css`    | Tokens, resets, buttons, selects, fields, item tiles, chips, dialogs |
 | `shell.css`    | Header, navigation, title row, notices, footer                       |
 | `guardian.css` | Stage, gear rails, totals, theme picker                              |
-| `gear.css`     | Inventory, tray, Vault Clean, Armory                                 |
+| `gear.css`     | Planner tray, Vault Clean, Armory                                    |
+| `board.css`    | Inventory page and item popup                                        |
 | `inspect.css`  | Item detail, sockets, comparison                                     |
 | `build.css`    | Targets, results, build comparison, saved build preview              |
 
@@ -29,12 +30,18 @@ These replace `planner.css`, `arsenal.css` and `inspection.css`. `horizon.css` r
 
 - **Navigation**: a top bar on desktop and a bottom tab bar below 1000 px. The menu button is gone.
 - **Planner**: named weapon and armor rails beside the Guardian, totals and Optimize in one panel. On phones the Guardian stands beside a readable gear list, with the six totals and Optimize above it. On tablets that bar stays at the bottom of the screen until the full panel scrolls into view.
-- **Inventory**: grouped filters (one group is "or", separate groups are "and"), set filters, the matching perk shown on each result, and one keyboard stop with arrow keys.
+- **Inventory**: every Guardian, the vault and the Postmaster on one page, in the order DIM users know. A tile shows the season, tier, frame or archetype, lock, tag, Champion type, element and Power. A search fades what it leaves out, or hides it. Below 1000 px one Guardian or the vault shows at a time. The board is one keyboard stop with arrow keys.
+- **Item popup**: opens beside the tile, on the side with more room, and as a sheet below 1000 px. It lists only the perks on that copy, one column per socket. It can preview a perk, add the item to the build, tag, compare, list infusion material and open the full page. Lock, vault, equip and pull are shown switched off, because item actions are not enabled. Bungie has no infusion action.
+- **Planner tray and Vault Clean**: grouped filters (one group is "or", separate groups are "and"), set filters, and the matching perk shown on each result.
 - **Item detail**: art behind the page, sockets grouped by purpose, and a fixed effect panel with the only Preview button.
 - **A/B**: stats aligned by hash and sockets by purpose, with an option to show differences only. Raid, artifice and unknown sockets stay unmatched unless their plug category is the same. The footer names the copy its buttons change.
 - **Optimizer results**: equipped, draft and result side by side, with set gains and losses, every draft mod the result changes or drops, and any pin it cannot keep.
 - **Saved builds**: a preview with the exact gear, totals, unmet targets, where each piece is and what would change. It names the subclass behind the totals and says when definitions or the subclass changed since saving.
 - **Vault Clean**: protection and advice are separate, every reason is listed, and copies of one item sit together.
+
+## Champion types
+
+`champion-frames.json` maps weapon frames to the Champion each one stuns. It comes from the public manifest, where each frame's sandbox perk names it, and records the manifest version. The payload has no such field yet. A frame missing from the list shows no mark.
 
 ## Draft safety
 

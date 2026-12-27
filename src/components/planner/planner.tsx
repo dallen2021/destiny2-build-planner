@@ -74,6 +74,9 @@ import {
   Subclass,
 } from "./parts";
 import { Inventory, defaults, type Browse } from "./inventory";
+import { Board } from "./board";
+import { ItemPopup, sheet } from "./item-popup";
+import { isGear } from "./marks";
 import { Inspector } from "./inspection";
 import {
   CheckAgain,
@@ -116,6 +119,7 @@ import "./theme.css";
 import "./shell.css";
 import "./guardian.css";
 import "./gear.css";
+import "./board.css";
 import "./inspect.css";
 import "./build.css";
 
@@ -138,7 +142,9 @@ type Data = Pick<
   | "partial"
   | "loadoutItems"
   | "fetchedAt"
->;
+> &
+  // The sample has none.
+  Partial<Pick<DestinyInventoryApiPayload, "currencies">>;
 const authErrors: Record<string, string> = {
   config:
     "Bungie sign-in isn’t configured for this address. You can still plan with the sample.",
@@ -390,6 +396,9 @@ function Workbench({
   }
   const [focus, focusItem] = useState<Item>();
   const [preview, peek] = useState<Item>();
+  // The item popup in the inventory, and the tile it belongs to.
+  const [card, setCard] = useState<{ id: string; anchor: HTMLElement }>();
+  const [comparing, compareWith] = useState<Item>();
   const [request, setRequest] = useState<Request>();
   const [searched, seen] = useState<Data>();
   const [name, edit] = useState("");
@@ -614,6 +623,7 @@ function Workbench({
       setView(views.some(([k]) => k === v) ? v : "planner");
       peek(undefined);
       setPanel(null);
+      setCard(undefined);
     };
     window.addEventListener("popstate", pop);
     return () => window.removeEventListener("popstate", pop);
@@ -623,18 +633,58 @@ function Workbench({
     if (window.history.state?.gearDetail) window.history.back();
     else setPanel(null);
   }
+  function inspect(i: Item, other?: string) {
+    // The full page takes the place of the popup it was opened from.
+    window.history[
+      window.history.state?.gearCard ? "replaceState" : "pushState"
+    ](
+      { ...window.history.state, gearDetail: true, gearCard: false },
+      "",
+      location.href,
+    );
+    setCard(undefined);
+    setComparison(other);
+    peek(undefined);
+    focusItem(i);
+    setPanel("inspect");
+  }
+  // On a phone the popup covers the page, so Back closes it.
+  function openCard(item: Item, anchor: HTMLElement) {
+    if (comparing?.slotName === item.slotName) {
+      compareWith(undefined);
+      if (comparing.id !== item.id) inspect(comparing, item.id);
+      return;
+    }
+    if (matchMedia(sheet).matches && !window.history.state?.gearCard)
+      window.history.pushState(
+        { ...window.history.state, gearCard: true },
+        "",
+        location.href,
+      );
+    setCard({ id: item.id, anchor });
+  }
+  function closeCard() {
+    if (window.history.state?.gearCard) window.history.back();
+    else setCard(undefined);
+  }
   function nav(id: string) {
     pending.current = false;
     keepFocus();
     setView(id);
     peek(undefined);
     setPanel(null);
+    setCard(undefined);
+    compareWith(undefined);
+    const { gearDetail, gearCard } = window.history.state ?? {};
     window.history[
-      window.history.state?.gearDetail || view === id
-        ? "replaceState"
-        : "pushState"
+      gearDetail || gearCard || view === id ? "replaceState" : "pushState"
     ](
-      { ...window.history.state, gearDetail: false, armory: false },
+      {
+        ...window.history.state,
+        gearDetail: false,
+        gearCard: false,
+        armory: false,
+      },
       "",
       id === "planner" ? "/" : "/?view=" + id,
     );
@@ -659,17 +709,6 @@ function Workbench({
     peek(undefined);
 
     setPanel(null);
-  }
-  function inspect(i: Item, other?: string) {
-    window.history.pushState(
-      { ...window.history.state, gearDetail: true },
-      "",
-      location.href,
-    );
-    setComparison(other);
-    peek(undefined);
-    focusItem(i);
-    setPanel("inspect");
   }
   function pick(s: string) {
     setSlot(s);
@@ -1015,7 +1054,7 @@ function Workbench({
     for (const id of d.pins) protect(id, "Pinned");
   }
   const copies = new Map<number, Item[]>();
-  for (const i of pool)
+  for (const i of items.filter(isGear))
     copies.set(i.itemHash, [...(copies.get(i.itemHash) ?? []), i]);
   function identify(i: Item) {
     const owner =
@@ -1027,6 +1066,65 @@ function Workbench({
       (siblings.length > 1 ? " · Copy " + (siblings.indexOf(i) + 1) : "")
     );
   }
+  const savedIn = (id: string) =>
+    library
+      .filter((e) => Object.values(e.draft.selected).includes(id))
+      .map((e) => e.draft.name);
+  const shownCard = card && items.find((i) => i.id === card.id);
+  const board = view === "inventory" && (
+    <Board
+      items={items}
+      characters={characters}
+      currencies={data.currencies ?? []}
+      tags={tagMap}
+      draft={draft}
+      selected={selected}
+      used={used}
+      browse={browse}
+      update={updateBrowser}
+      identify={identify}
+      open={openCard}
+      openId={shownCard?.id}
+      comparing={comparing}
+      compare={compareWith}
+      find={(q) => {
+        searchCatalog(q);
+        nav("catalog");
+      }}
+    >
+      {card && shownCard && (
+        <ItemPopup
+          key={shownCard.id}
+          item={shownCard}
+          anchor={card.anchor}
+          characters={characters}
+          character={character.classType}
+          roll={draft.mods[shownCard.id] ?? []}
+          inDraft={draft.selected[shownCard.slotName] === shownCard.id}
+          buildName={draft.name}
+          identify={identify}
+          actions={itemActions}
+          fuel={items
+            .filter(
+              (i) =>
+                isGear(i) &&
+                i.slotName === shownCard.slotName &&
+                (i.kind === "weapon" || i.classType === shownCard.classType) &&
+                (i.power ?? 0) > (shownCard.power ?? 0),
+            )
+            .sort((a, b) => (b.power ?? 0) - (a.power ?? 0))}
+          used={savedIn(shownCard.id)}
+          close={closeCard}
+          compare={() => {
+            closeCard();
+            compareWith(shownCard);
+          }}
+          inspect={() => inspect(shownCard)}
+          show={(i) => setCard({ id: i.id, anchor: card.anchor })}
+        />
+      )}
+    </Board>
+  );
   const gear = (
     <Inventory
       key={view + hero}
@@ -1056,7 +1154,6 @@ function Workbench({
         nav("catalog");
       }}
       vault={isVault}
-      fullscreen={view !== "planner"}
     />
   );
   // What stops the open save dialog, worked out again on every sync.
@@ -1467,7 +1564,7 @@ function Workbench({
             <p role="status">Reading saved builds…</p>
           )
         ) : (
-          gear
+          board || gear
         )}
         <footer>
           Independent Destiny 2 companion · Game data and icons © Bungie
@@ -1498,10 +1595,14 @@ function Workbench({
           current={focused}
           draft={draft}
           gear={checked}
-          all={pool}
-          used={library
-            .filter((e) => Object.values(e.draft.selected).includes(focus.id))
-            .map((e) => e.draft.name)}
+          all={
+            pool.some((i) => i.id === focus.id)
+              ? pool
+              : items.filter(
+                  (i) => isGear(i) && i.classType === focus.classType,
+                )
+          }
+          used={savedIn(focus.id)}
           actions={itemActions}
         />
       )}

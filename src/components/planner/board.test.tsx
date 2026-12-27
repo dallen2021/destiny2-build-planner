@@ -1,0 +1,330 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Item } from "@/lib/planner/model";
+import { SAMPLE } from "@/lib/planner/sample";
+import { champion } from "./marks";
+import { Planner } from "./planner";
+
+vi.mock("./stage3d", () => ({ Stage3D: () => null }));
+vi.mock("next/image", () => ({ default: () => null }));
+
+let root: Root;
+let narrow: boolean;
+let items: Item[];
+let calls: string[];
+const all = <T extends HTMLElement>(selector: string) =>
+  Array.from(document.querySelectorAll<T>(selector));
+const popup = () => document.querySelector<HTMLDialogElement>(".item-popup");
+const text = (selector: string) =>
+  document.querySelector(selector)?.textContent?.replace(/\s+/g, " ") ?? "";
+const wait = (ms = 5) =>
+  act(async () => new Promise((done) => setTimeout(done, ms)));
+const button = (name: string, within: ParentNode = document) => {
+  const found = Array.from(within.querySelectorAll("button")).find(
+    (b) => (b.getAttribute("aria-label") ?? b.textContent!.trim()) === name,
+  );
+  if (!found) throw Error("No button " + name);
+  return found;
+};
+const click = (target: HTMLElement) =>
+  act(async () => {
+    target.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    target.focus();
+    target.click();
+  });
+const tile = (id: string) => {
+  const found = all(".tile").find((t) => t.dataset.id === id);
+  if (!found) throw Error("No tile " + id);
+  return found;
+};
+const key = (name: string, target: Element = document.activeElement!) =>
+  act(async () => {
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", { key: name, bubbles: true }),
+    );
+  });
+async function type(value: string) {
+  const input = document.querySelector<HTMLInputElement>(
+    'input[aria-label="Search gear and perks"]',
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+async function open() {
+  await act(async () =>
+    root.render(
+      <Planner signedIn membership="1000" accounts={[]} view="inventory" />,
+    ),
+  );
+  for (let i = 0; i < 50 && !document.querySelector(".tile"); i++) await wait();
+}
+
+beforeEach(() => {
+  narrow = false;
+  items = SAMPLE.items;
+  calls = [];
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", (query: string) =>
+    Object.assign(new EventTarget(), {
+      matches: narrow && query.includes("max-width"),
+    }),
+  );
+  vi.stubGlobal("scrollTo", () => {});
+  vi.stubGlobal("fetch", async (url: string) => {
+    calls.push(String(url));
+    return Response.json({
+      ...SAMPLE,
+      items,
+      currencies: [
+        { itemHash: 1, name: "Glimmer", icon: null, quantity: 185129 },
+      ],
+      membershipId: "1000",
+      membershipType: 3,
+      loadoutItems: [],
+      partial: false,
+      manifestMissingDefinitionCount: 0,
+      fetchedAt: new Date(0).toISOString(),
+    });
+  });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+});
+afterEach(() => {
+  act(() => root.unmount());
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  localStorage.clear();
+  window.history.replaceState(null, "", "/");
+});
+
+const gear = () =>
+  items.filter((i) => i.kind === "weapon" || i.kind === "armor");
+const weapon = () =>
+  items.find((i) => i.kind === "weapon" && i.location === "vault")!;
+// A weapon with a second trait to choose, as a rolled copy in game has.
+function withChoice() {
+  const w = weapon();
+  const s = w.sockets.find((s) => s.category === "frames")!;
+  const other = {
+    ...s,
+    name: "Other Trait",
+    plugHash: 987654,
+    description: "Does something else.",
+    canInsert: true,
+    isEnabled: true,
+    isVisible: true,
+  };
+  const changed: Item = {
+    ...w,
+    sockets: w.sockets.map((x) =>
+      x === s
+        ? { ...s, reusablePlugs: [other], reusablePlugHashes: [987654] }
+        : x,
+    ),
+  };
+  items = items.map((i) => (i === w ? changed : i));
+  return changed;
+}
+
+it("shows every Guardian, the vault and the Postmaster on one page", async () => {
+  const lost = { ...weapon(), id: "77", itemInstanceId: "77" };
+  items = [
+    ...items,
+    {
+      ...lost,
+      location: "postmaster",
+      characterId: SAMPLE.characters[1].id,
+      isEquipped: false,
+    },
+  ];
+  await open();
+  expect(all(".tile")).toHaveLength(gear().length);
+  expect(text(".banners")).toContain("Vault");
+  for (const c of SAMPLE.characters)
+    expect(text(".banners")).toContain(c.className);
+  expect(text(".currencies")).toContain("185,129");
+  const mail = document.querySelector('[aria-label="Postmaster"]')!;
+  expect(mail.contains(tile("77"))).toBe(true);
+  expect(mail.textContent).toContain("1/21");
+});
+
+it("marks a masterwork without the letters MW", async () => {
+  await open();
+  const done = gear().find((i) => i.state.masterworked)!;
+  expect(tile(done.id).dataset.masterwork).toBe("true");
+  expect(tile(done.id).getAttribute("aria-label")).toContain("Masterwork");
+  expect(document.body.textContent).not.toMatch(/\bMW\b/);
+});
+
+it("knows which Champion a frame stuns, and never guesses", () => {
+  const w = weapon();
+  const frame = (plugHash: number) => ({
+    ...w,
+    sockets: [{ ...w.sockets[0], plugHash }],
+  });
+  expect(champion(frame(918679156))).toBe("Barrier");
+  expect(champion(frame(2928496916))).toBe("Unstoppable");
+  expect(champion(frame(1))).toBeUndefined();
+});
+
+it("opens a popup and not the full page", async () => {
+  const w = withChoice();
+  await open();
+  await click(tile(w.id));
+  expect(popup()).toBeTruthy();
+  expect(document.querySelector(".item-screen")).toBeNull();
+  expect(text(".item-popup h2")).toBe(w.name);
+  expect(tile(w.id).getAttribute("aria-expanded")).toBe("true");
+  // Only perks on this copy.
+  const traits = Array.from(
+    popup()!.querySelectorAll('[aria-label^="Other Trait"]'),
+  );
+  expect(traits).toHaveLength(1);
+  await click(button("Full details"));
+  expect(popup()).toBeNull();
+  expect(document.querySelector(".item-screen")).toBeTruthy();
+});
+
+it("swaps to another tile, and closes on Escape or a click outside", async () => {
+  await open();
+  const [a, b] = gear().filter((i) => i.location === "vault");
+  await click(tile(a.id));
+  await click(tile(b.id));
+  expect(all(".item-popup")).toHaveLength(1);
+  expect(text(".item-popup h2")).toBe(b.name);
+  await key("Escape");
+  expect(popup()).toBeNull();
+  expect(document.activeElement).toBe(tile(b.id));
+  await click(tile(a.id));
+  await click(document.querySelector<HTMLElement>(".board-top")!);
+  expect(popup()).toBeNull();
+});
+
+it("previews a perk and adds the item to the build with it", async () => {
+  const w = withChoice();
+  await open();
+  await click(tile(w.id));
+  await click(button("Other Trait"));
+  expect(text(".pop-preview")).toContain("Preview only");
+  await click(button("Add to build"));
+  expect(popup()).toBeNull();
+  expect(window.location.search).toBe("");
+  expect(text(".weapons")).toContain(w.name);
+});
+
+it("keeps every in-game move switched off", async () => {
+  await open();
+  await click(tile(weapon().id));
+  const moves = Array.from(
+    popup()!.querySelectorAll<HTMLButtonElement>(".pop-moves button"),
+  );
+  expect(moves).toHaveLength(2 + 2 * SAMPLE.characters.length);
+  expect(moves.every((b) => b.disabled)).toBe(true);
+  for (const b of moves) await click(b);
+  expect(calls.some((url) => url.includes("item-actions"))).toBe(false);
+});
+
+it("says why armor for another Guardian can’t join this build", async () => {
+  await open();
+  const [first, second] = SAMPLE.characters;
+  const other = items.find(
+    (i) => i.kind === "armor" && i.classType === second.classType,
+  )!;
+  expect(first.classType).not.toBe(second.classType);
+  await click(tile(other.id));
+  expect(button("Add to build").disabled).toBe(true);
+  expect(text(".pop-acts")).toContain(
+    "Switch the build to your " + second.className,
+  );
+});
+
+it("lists stronger gear for the same slot as infusion material", async () => {
+  const w = weapon();
+  const donor = {
+    ...w,
+    id: "88",
+    itemInstanceId: "88",
+    name: "Stronger",
+    power: (w.power ?? 0) + 10,
+  };
+  items = [...items, donor];
+  await open();
+  await click(tile(w.id));
+  await click(button("Infuse"));
+  expect(text(".pop-fuel")).toContain("Stronger");
+  await click(tile("88"));
+  await click(button("Infuse"));
+  expect(text(".pop-fuel")).not.toContain("Stronger");
+});
+
+it("compares with the next item picked from the same slot", async () => {
+  await open();
+  const helmets = items.filter(
+    (i) => i.slotName === "Helmet" && i.classType === 1,
+  );
+  await click(tile(helmets[0].id));
+  await click(button("Compare"));
+  expect(popup()).toBeNull();
+  expect(text(".pair-rail")).toContain(helmets[0].name);
+  expect(tile(weapon().id).dataset.faded).toBe("true");
+  await click(tile(helmets[1].id));
+  expect(document.querySelector(".item-screen.paired")).toBeTruthy();
+});
+
+it("fades what a search leaves out, or hides it", async () => {
+  await open();
+  const w = weapon();
+  await type(w.name);
+  expect(tile(w.id).dataset.faded).toBeUndefined();
+  const faded = all(".tile[data-faded]").length;
+  expect(faded).toBeGreaterThan(0);
+  const hide = all<HTMLInputElement>('.chips input[type="checkbox"]')[1];
+  await click(hide);
+  expect(all(".tile")).toHaveLength(gear().length - faded);
+  await type("nothing is called this");
+  expect(text(".blank")).toContain("No gear matches");
+});
+
+it("is one Tab stop, and arrow keys move between tiles", async () => {
+  await open();
+  const stops = all(".tile").filter((t) => t.tabIndex === 0);
+  expect(stops).toHaveLength(1);
+  await act(async () => stops[0].focus());
+  await key("ArrowRight");
+  const next = document.activeElement as HTMLElement;
+  expect(next.className).toBe("tile");
+  expect(next).not.toBe(stops[0]);
+  expect(all(".tile").filter((t) => t.tabIndex === 0)).toEqual([next]);
+});
+
+it("closes a phone’s sheet with Back and stays in the inventory", async () => {
+  narrow = true;
+  window.history.replaceState(null, "", "/?view=inventory");
+  await open();
+  await click(tile(weapon().id));
+  expect(popup()!.open).toBe(true);
+  expect(window.history.state.gearCard).toBe(true);
+  await act(async () => {
+    const done = new Promise((r) =>
+      window.addEventListener("popstate", r, { once: true }),
+    );
+    window.history.back();
+    await done;
+  });
+  expect(popup()).toBeNull();
+  expect(document.querySelector(".board")).toBeTruthy();
+});

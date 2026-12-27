@@ -31,11 +31,13 @@ export function GameImage({
   alt = "",
   className = "",
   fallback = null,
+  lazy,
 }: {
   path?: string | null;
   alt?: string;
   className?: string;
   fallback?: ReactNode;
+  lazy?: boolean;
 }) {
   const [failed, setFailed] = useState("");
   const src = asset(path);
@@ -44,6 +46,8 @@ export function GameImage({
       alt={alt}
       draggable={false}
       className={className}
+      loading={lazy ? "lazy" : undefined}
+      decoding={lazy ? "async" : undefined}
       src={src}
       onError={() => setFailed(src)}
     />
@@ -112,9 +116,7 @@ export function Icon({ item, small }: { item: Item; small?: boolean }) {
             </span>
           )}
           {masterworked && (
-            <span className="tile-mw" role="img" aria-label="Masterwork">
-              MW
-            </span>
+            <span className="tile-mw" role="img" aria-label="Masterwork" />
           )}
         </>
       )}

@@ -429,13 +429,15 @@
   background: #f7fbff;
   color: #0a121d;
 }
+/* A gold strip as on a masterworked item in game, so the state has a shape and
+   not only a rim color. Its name is in the label. */
 .planner .tile-mw {
-  right: 0;
-  bottom: 0;
-  padding: 1px 3px;
-  background: #ffe08a;
-  color: #2d2006;
-  font: 700 12px/1.1 var(--display);
+  inset: auto 0 0;
+  z-index: 0;
+  height: 5px;
+  background:
+    linear-gradient(135deg, #0000 38%, #7a520c 39% 57%, #0000 58%) 0 0/6px 5px,
+    linear-gradient(90deg, #d49a26, #ffe08a 50%, #d49a26);
 }
 .planner [data-exotic] {
   color: #ffd76d;

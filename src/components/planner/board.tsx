@@ -1,0 +1,545 @@
+import {
+  useDeferredValue,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { Archive, ArrowLeftRight, ChevronDown, X } from "lucide-react";
+import type {
+  CharacterSummary,
+  CurrencySummary,
+} from "@/lib/destiny/inventory";
+import type { ItemTagMap } from "@/lib/destiny/tags";
+import { order } from "@/lib/planner/gear";
+import {
+  SLOTS,
+  STATS,
+  WEAPONS,
+  type Draft,
+  type Item,
+} from "@/lib/planner/model";
+import {
+  ActiveFilters,
+  FilterPanel,
+  FilterToggle,
+  gearFilter,
+  moveFocus,
+  SearchBox,
+  type Browse,
+} from "./inventory";
+import { champion, frameOf, isGear, Tile } from "./marks";
+import { ClassIcon, GameImage, Select, StatIcon, statesBeyond } from "./parts";
+
+const vaultId = "vault";
+const postmasterSize = 21;
+const engramSlots = 10;
+const isEngram = (i: Item) => i.kind === "engram" && i.location === "carried";
+type Row = { name: string; holds: (i: Item) => boolean };
+const slotRow = (slot: string): Row => ({
+  name: slot.replace(" Weapons", ""),
+  holds: (i) => isGear(i) && i.slotName === slot,
+});
+const kindRow = (name: string, kind: Item["kind"]): Row => ({
+  name,
+  holds: (i) => i.kind === kind,
+});
+const sections: { name: string; rows: Row[]; closed?: boolean }[] = [
+  { name: "Weapons", rows: WEAPONS.map(slotRow) },
+  { name: "Armor", rows: SLOTS.map(slotRow) },
+  {
+    name: "General",
+    rows: [
+      kindRow("Ghosts", "ghost"),
+      kindRow("Vehicles", "vehicle"),
+      kindRow("Ships", "ship"),
+    ],
+  },
+  { name: "Consumables", rows: [kindRow("", "consumable")], closed: true },
+];
+// Instance IDs grow over time, so the longest and highest one is the newest.
+const newer = (a: Item, b: Item) =>
+  b.id.length - a.id.length || (b.id > a.id ? 1 : b.id < a.id ? -1 : 0);
+const rank = (i: Item) => (i.rarity === "Exotic" ? 1 : 0);
+const sorts: Record<string, (a: Item, b: Item) => number> = {
+  default: (a, b) =>
+    rank(b) - rank(a) ||
+    (b.gearTier ?? 0) - (a.gearTier ?? 0) ||
+    (b.power ?? 0) - (a.power ?? 0) ||
+    a.name.localeCompare(b.name) ||
+    newer(a, b),
+  newest: newer,
+  name: (a, b) => a.name.localeCompare(b.name) || newer(a, b),
+  power: (a, b) => (b.power ?? 0) - (a.power ?? 0) || newer(a, b),
+  total: (a, b) => b.statTotal - a.statTotal || newer(a, b),
+};
+const sortNames = [
+  ["default", "Rarity and tier"],
+  ["newest", "Newest"],
+  ["power", "Power"],
+  ["name", "Name"],
+  ["total", "Stat total"],
+];
+// The vault is split by weapon type, or by class for armor.
+const family = (i: Item) =>
+  i.kind === "weapon"
+    ? (i.family ?? "Other")
+    : i.kind === "armor"
+      ? i.className
+      : "";
+
+export function Board({
+  items,
+  characters,
+  currencies,
+  tags,
+  draft,
+  selected,
+  used,
+  browse,
+  update,
+  identify,
+  open,
+  openId,
+  compare,
+  comparing,
+  find,
+  children,
+}: {
+  items: Item[];
+  characters: CharacterSummary[];
+  currencies: CurrencySummary[];
+  tags: ItemTagMap;
+  draft: Draft;
+  selected: Item[];
+  used: Set<string>;
+  browse: Browse;
+  update: (patch: Partial<Browse>) => void;
+  identify: (i: Item) => string;
+  open: (item: Item, from: HTMLElement) => void;
+  openId?: string;
+  // The first item of a comparison. The next tile picked is compared with it.
+  comparing?: Item;
+  compare: (item?: Item) => void;
+  find: (query: string) => void;
+  // The item popup is placed relative to the board.
+  children?: ReactNode;
+}) {
+  const root = useRef<HTMLElement>(null);
+  const [filtering, showFilters] = useState(false);
+  const [cursor, moveCursor] = useState("");
+  const [closed, close] = useState<string[]>(
+    sections.filter((s) => s.closed).map((s) => s.name),
+  );
+  // Phones and tablets show one column at a time.
+  const [store, show] = useState(characters[0]?.id ?? vaultId);
+  const current = characters.some((c) => c.id === store) ? store : vaultId;
+  const { query, filters, sort, active, matches } = browse;
+  const searching = !!query.trim() || filters.length > 0;
+  const gear = useMemo(() => items.filter(isGear), [items]);
+  const inDraft = useMemo(() => new Set(selected.map((i) => i.id)), [selected]);
+  // Typing stays quick while a thousand tiles catch up.
+  const lateQuery = useDeferredValue(query);
+  const hits = searching
+    ? new Set(
+        items
+          .filter(
+            gearFilter({
+              items: gear,
+              browse: { query: lateQuery, filters, active },
+              tags,
+              draft,
+              used,
+              identify,
+              selected: inDraft,
+            }),
+          )
+          .map((i) => i.id),
+      )
+    : undefined;
+  const hidden = searching && matches;
+  // Sorted once. Every search and every arrow key draws the board again.
+  const stores = useMemo(() => {
+    const sorted = [...items].sort(sorts[sort] ?? sorts.default);
+    const map = new Map<string, Item[]>([[vaultId, []]]);
+    for (const c of characters) map.set(c.id, []);
+    for (const i of sorted)
+      map
+        .get(i.location === "vault" ? vaultId : (i.characterId ?? ""))
+        ?.push(i);
+    return map;
+  }, [items, characters, sort]);
+  const places = [...characters.map((c) => c.id), vaultId];
+  const held = (id: string) => stores.get(id) ?? [];
+  const inStock = (id: string, holds: Row["holds"]) =>
+    held(id).filter(
+      (i) =>
+        i.location !== "postmaster" && holds(i) && (!hidden || hits!.has(i.id)),
+    );
+  const waiting = (id: string) =>
+    held(id).filter(
+      (i) => i.location === "postmaster" && (!hidden || hits!.has(i.id)),
+    );
+  const shut = (name: string) => closed.includes(name);
+  // One Tab stop: the last tile used, or else the first one on screen.
+  const reachable = useMemo(() => {
+    const list = places.flatMap((id) => [
+      ...(shut("Postmaster") ? [] : waiting(id)),
+      ...sections.flatMap((s) =>
+        shut(s.name) ? [] : s.rows.flatMap((r) => inStock(id, r.holds)),
+      ),
+    ]);
+    return list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- built from the values below
+  }, [stores, closed, hidden, hidden && hits]);
+  const stop =
+    reachable.find((i) => i.id === cursor)?.id ??
+    reachable.find((i) => !hits || hits.has(i.id))?.id;
+
+  const tileAt = (target: EventTarget) =>
+    (target as Element).closest<HTMLElement>(".tile");
+  function tile(i: Item, n: number) {
+    const tag = tags[i.id]?.[0];
+    const element = i.damageType.name;
+    const label = [
+      i.name,
+      isGear(i) && (i.family ?? i.slotName),
+      i.gearTier ? "Tier " + i.gearTier : "",
+      i.power != null && i.power + " Power",
+      element,
+      champion(i),
+      i.kind === "armor" && frameOf(i)?.name,
+      i.quantity > 1 && i.quantity + " held",
+      identify(i),
+      statesBeyond(i, identify(i)),
+      inDraft.has(i.id) && "In build",
+      ...(tags[i.id] ?? []),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return (
+      <Tile
+        // Stacks of one material share an ID.
+        key={i.itemInstanceId ?? i.id + ":" + n}
+        item={i}
+        label={label}
+        tag={tag}
+        stop={stop === i.id}
+        isOpen={openId === i.id}
+        faded={
+          comparing
+            ? comparing.slotName !== i.slotName
+            : !!hits && !hits.has(i.id)
+        }
+        draft={inDraft.has(i.id)}
+        picked={comparing?.id === i.id}
+      />
+    );
+  }
+  function column(id: string, body: ReactNode, name = "") {
+    return (
+      <div
+        key={id}
+        className={"store " + name}
+        data-vault={id === vaultId || undefined}
+        data-current={id === current || undefined}
+      >
+        {body}
+      </div>
+    );
+  }
+  function vaultGroups(list: Item[]) {
+    const groups = new Map<string, Item[]>();
+    for (const i of list)
+      groups.set(family(i), [...(groups.get(family(i)) ?? []), i]);
+    const names = Array.from(groups.keys()).sort((a, b) => a.localeCompare(b));
+    return names.map((name) => {
+      const list = groups.get(name)!;
+      return [
+        name && (
+          <div className="tile-family" key={name}>
+            {list[0].kind === "armor" && <ClassIcon cls={list[0].classType} />}
+            <h4>{name}</h4>
+            <small>{list.length}</small>
+          </div>
+        ),
+        ...list.map(tile),
+      ];
+    });
+  }
+  function toggle(name: string) {
+    close(shut(name) ? closed.filter((n) => n !== name) : [...closed, name]);
+  }
+  const heading = (name: string, extra?: ReactNode) => (
+    <div className="board-row board-heading">
+      <h2>
+        <button aria-expanded={!shut(name)} onClick={() => toggle(name)}>
+          <ChevronDown size={18} aria-hidden="true" />
+          {name}
+        </button>
+      </h2>
+      {extra}
+    </div>
+  );
+  const clear = () =>
+    update({ query: "", filters: [], active: false, matches: false });
+  const vaulted = held(vaultId).filter((i) => i.kind !== "consumable").length;
+  return (
+    <section
+      ref={root}
+      className="board"
+      style={{ "--guardians": characters.length } as React.CSSProperties}
+      aria-label="Inventory"
+      onClick={(e) => {
+        const from = tileAt(e.target);
+        const item = items.find((i) => i.id === from?.dataset.id);
+        if (from && item) open(item, from);
+      }}
+      onFocus={(e) => {
+        const id = tileAt(e.target)?.dataset.id;
+        if (id) moveCursor(id);
+      }}
+      onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
+        if (e.key === "Escape" && comparing) compare();
+        else moveFocus(e, root.current, ".tile");
+      }}
+    >
+      <div className="board-top">
+        <div className="search-row">
+          <SearchBox value={query} change={(query) => update({ query })} />
+          <FilterToggle
+            open={filtering}
+            count={filters.length}
+            toggle={() => showFilters(!filtering)}
+          />
+          <Select
+            label="Sort gear"
+            value={sort in sorts ? sort : "default"}
+            onChange={(sort) => update({ sort })}
+          >
+            {sortNames.map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </Select>
+        </div>
+        {filtering && (
+          <FilterPanel
+            items={gear}
+            filters={filters}
+            change={(filters) => update({ filters })}
+          />
+        )}
+        <ActiveFilters
+          count={hits?.size ?? items.length}
+          browse={browse}
+          update={update}
+          clear={clear}
+        >
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={matches}
+              onChange={() => update({ matches: !matches })}
+            />
+            Hide the rest
+          </label>
+        </ActiveFilters>
+        {comparing && (
+          <div className="pair-rail" role="status">
+            <ArrowLeftRight size={16} aria-hidden="true" />
+            <span>
+              Pick another {comparing.slotName.replace(/ Weapons$/, " weapon")}{" "}
+              to compare with {comparing.name}.
+            </span>
+            <button className="ghost" onClick={() => compare()}>
+              <X size={15} aria-hidden="true" />
+              Stop
+            </button>
+          </div>
+        )}
+        <div className="store-tabs" role="group" aria-label="Show">
+          {characters.map((c) => (
+            <button
+              key={c.id}
+              aria-pressed={c.id === current}
+              onClick={() => show(c.id)}
+            >
+              <ClassIcon cls={c.classType} />
+              {c.className}
+            </button>
+          ))}
+          <button
+            aria-pressed={current === vaultId}
+            onClick={() => show(vaultId)}
+          >
+            <Archive size={19} aria-hidden="true" />
+            Vault
+          </button>
+        </div>
+        <div className="board-row banners">
+          {characters.map((c) =>
+            column(
+              c.id,
+              <div className="banner">
+                <GameImage path={c.emblemBackgroundPath} />
+                <strong>{c.className}</strong>
+                <b aria-label={c.light + " Power"}>{c.light}</b>
+              </div>,
+            ),
+          )}
+          {column(
+            vaultId,
+            <div className="banner">
+              <Archive size={20} aria-hidden="true" />
+              <strong>Vault</strong>
+              <b aria-label={vaulted + " items"}>{vaulted}</b>
+            </div>,
+          )}
+        </div>
+      </div>
+      <div className="board-row standings">
+        {characters.map((c) => {
+          const subclass = held(c.id).find(
+            (i) => i.isEquipped && i.slotName === "Subclass",
+          );
+          return column(
+            c.id,
+            <>
+              <dl>
+                {order.map((n) => {
+                  const stat = c.stats.find((s) => s.name === STATS[n]);
+                  return (
+                    <div key={n} title={STATS[n]}>
+                      <dt>
+                        <StatIcon index={n} />
+                        <span className="sr-only">{STATS[n]}</span>
+                      </dt>
+                      <dd>{stat?.value ?? "—"}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+              {subclass && (
+                <span className="subclass-mark" title={subclass.name}>
+                  <GameImage path={subclass.icon} alt={subclass.name} />
+                </span>
+              )}
+            </>,
+          );
+        })}
+        {column(
+          vaultId,
+          <ul role="list" className="currencies">
+            {currencies.map((c) => (
+              <li key={c.itemHash} title={c.name}>
+                <GameImage path={c.icon} alt={c.name} />
+                {c.quantity.toLocaleString("en-US")}
+              </li>
+            ))}
+          </ul>,
+        )}
+      </div>
+      {searching && !hits!.size && (
+        <div className="blank">
+          <h3>No gear matches</h3>
+          <p>Nothing you own matches this search.</p>
+          <div>
+            <button className="ghost" onClick={clear}>
+              Clear all
+            </button>
+            {query && (
+              <button className="ghost" onClick={() => find(query)}>
+                Search Armory
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      <section aria-label="Postmaster">
+        {heading("Postmaster")}
+        {!shut("Postmaster") && (
+          <div className="board-row">
+            {characters.map((c) => {
+              const engrams = held(c.id).filter(isEngram);
+              const list = waiting(c.id);
+              const count = held(c.id).filter(
+                (i) => i.location === "postmaster",
+              ).length;
+              return column(
+                c.id,
+                <>
+                  <p
+                    className="mail-count"
+                    data-full={count >= postmasterSize - 3 || undefined}
+                  >
+                    {count}/{postmasterSize}
+                    {count >= postmasterSize - 3 && " · Nearly full"}
+                  </p>
+                  <div
+                    className="engrams"
+                    role="img"
+                    aria-label={
+                      engrams.length +
+                      " of " +
+                      engramSlots +
+                      " engram slots used"
+                    }
+                  >
+                    {Array.from({ length: engramSlots }, (_, n) => (
+                      <span key={n} title={engrams[n]?.name}>
+                        <GameImage path={engrams[n]?.icon} lazy />
+                      </span>
+                    ))}
+                  </div>
+                  <div className="tiles">{list.map(tile)}</div>
+                </>,
+              );
+            })}
+            {column(vaultId, null)}
+          </div>
+        )}
+      </section>
+      {sections.map(({ name, rows }) => (
+        <section key={name} aria-label={name}>
+          {heading(name)}
+          {!shut(name) &&
+            rows.map((row) => {
+              const lists = places.map((id) => inStock(id, row.holds));
+              if (hidden && !lists.some((l) => l.length)) return null;
+              return (
+                <div
+                  key={row.name}
+                  className="board-row board-slot"
+                  role="group"
+                  aria-label={row.name || name}
+                >
+                  {row.name && <h3>{row.name}</h3>}
+                  {places.map((id, n) =>
+                    column(
+                      id,
+                      id === vaultId ? (
+                        <div className="tiles">{vaultGroups(lists[n])}</div>
+                      ) : (
+                        <>
+                          <div className="worn">
+                            {lists[n].filter((i) => i.isEquipped).map(tile)}
+                          </div>
+                          <div className="tiles">
+                            {lists[n].filter((i) => !i.isEquipped).map(tile)}
+                          </div>
+                        </>
+                      ),
+                    ),
+                  )}
+                </div>
+              );
+            })}
+        </section>
+      ))}
+      {children}
+    </section>
+  );
+}
