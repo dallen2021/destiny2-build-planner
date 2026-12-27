@@ -98,7 +98,7 @@ function normalizedStat(item: Pick<Item, "stats">, index: number) {
 
 // The summary ranker supports legacy stats identified by normalized name.
 // Inferring a residual or simulating plugs also needs the exact stat hash.
-function reportedStat(item: Pick<Item, "stats">, index: number) {
+export function reportedStat(item: Pick<Item, "stats">, index: number) {
   const row = normalizedStat(item, index);
   return row?.hash === armorHashes[index] ? row.value : null;
 }
@@ -232,6 +232,36 @@ export function armorBaseline(character: CharacterSummary, items: Item[]) {
   };
 }
 
+export type ArmorEvidence = ReturnType<typeof armorBaseline>["rows"][number] & {
+  unverifiedDraftSlots?: string[];
+};
+
+export function unverifiedStat(row: ArmorEvidence) {
+  return row.adjustment === null || !!row.unverifiedDraftSlots?.length;
+}
+
+// Attach evidence to the exact set used for totals. A valid character offset
+// still belongs in the estimate, even when a replacement lacks a reading.
+// Search eligibility uses the original baseline so it can try other pieces.
+export function armorProjection(
+  baseline: ReturnType<typeof armorBaseline>,
+  pieces: Item[],
+) {
+  const armor = armorBySlot(pieces);
+  const rows = baseline.rows.map((row, i) => ({
+    ...row,
+    unverifiedDraftSlots: SLOTS.filter((_, j) => {
+      const piece = armor[j];
+      return !piece || reportedStat(piece, i) === null;
+    }),
+  }));
+  return {
+    ...baseline,
+    rows,
+    complete: rows.every((row) => !unverifiedStat(row)),
+  };
+}
+
 export function adjustment(character: CharacterSummary, equipped: Item[]) {
   return armorBaseline(character, equipped).offset;
 }
@@ -243,10 +273,11 @@ export function armorGoalStatus(
   { targets, priority }: Pick<Draft, "targets" | "priority">,
 ) {
   const unverifiedTargets = rows
-    .filter((row, i) => targets[i] > 0 && row.adjustment === null)
+    .filter((row, i) => targets[i] > 0 && unverifiedStat(row))
     .map((row) => row.name);
-  const unverifiedPriority =
-    rows[priority].adjustment === null ? rows[priority].name : null;
+  const unverifiedPriority = unverifiedStat(rows[priority])
+    ? rows[priority].name
+    : null;
   const canVerifyTargets = unverifiedTargets.length === 0;
   return {
     canVerifyTargets,
@@ -407,7 +438,9 @@ export function totals(items: Item[], draft: Draft, offset: number[]) {
 }
 export function deficits(stats: number[], targets: number[]) {
   return STATS.flatMap((s, i) =>
-    stats[i] < targets[i] ? [s + " −" + (targets[i] - stats[i])] : [],
+    targets[i] > 0 && stats[i] < targets[i]
+      ? [s + " −" + (targets[i] - stats[i])]
+      : [],
   );
 }
 export function applyItem(draft: Draft, item: Item): Draft {

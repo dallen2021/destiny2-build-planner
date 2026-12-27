@@ -11,6 +11,7 @@ import {
   adjustment,
   armorBaseline,
   armorGoalStatus,
+  armorProjection,
   applyItem,
   baseDraft,
   eligible,
@@ -36,6 +37,45 @@ const zero = STATS.map(() => 0);
 const initial = baseDraft(SAMPLE.items, hunter, true);
 
 describe("Character adjustment during inventory refreshes", () => {
+  it("checks each proposed set separately and retains the signed character offset", () => {
+    const baseline = armorBaseline(hunter, worn);
+    const draft = { ...initial, targets: [0, 100, 0, 125, 0, 0] };
+    const row = spare.stats.find((s) => s.name === "Grenade")!;
+    const restStats = spare.stats.filter((s) => s !== row);
+    for (const stats of [
+      restStats,
+      [...spare.stats, row],
+      [...restStats, { ...row, hash: 1 }],
+      [...restStats, { ...row, value: NaN }],
+    ]) {
+      const candidate = armorProjection(baseline, [
+        ...rest,
+        { ...spare, stats },
+      ]);
+      expect(candidate.complete).toBe(false);
+      expect(candidate.rows[3]).toMatchObject({
+        adjustment: -10,
+        unverifiedDraftSlots: ["Helmet"],
+      });
+      expect(candidate.offset).toEqual(full);
+      expect(armorGoalStatus(candidate, draft).unverifiedTargets).toEqual([
+        "Grenade",
+      ]);
+      expect(armorGoalStatus(baseline, draft).canOptimize).toBe(true);
+    }
+    const known = armorProjection(baseline, [
+      ...rest,
+      { ...spare, stats: [...restStats, { ...row, value: 0 }] },
+    ]);
+    expect(known.complete).toBe(true);
+    expect(armorGoalStatus(known, draft).canVerifyTargets).toBe(true);
+    expect(
+      armorProjection(baseline, rest).rows.every((row) =>
+        row.unverifiedDraftSlots.includes("Helmet"),
+      ),
+    ).toBe(true);
+  });
+
   it("does not credit the missing Nighthawk to Wormhusk Crown or report a false optimizer match", () => {
     const draft = applyItem(initial, spare);
     draft.targets = [120, 0, 0, 0, 0, 0];

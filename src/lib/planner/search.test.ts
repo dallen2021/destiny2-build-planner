@@ -5,12 +5,13 @@ import {
   STATS,
   adjustment,
   baseDraft,
+  deficits,
   options,
   totals,
   type Item,
   values,
 } from "./model";
-import { solve, search, type Request } from "./search";
+import { solve, search, searchBlocked, type Request } from "./search";
 import { restore, snapshot, loadLibrary } from "./library";
 
 const hunter = SAMPLE.characters[0];
@@ -54,6 +55,30 @@ function piece(
 }
 
 describe("Whole armor sets", () => {
+  it("does not count a negative estimate against an unset target", () => {
+    const r = req(SLOTS.map((_, i) => piece(i, 20, 0)));
+    r.offset = [0, 0, 0, -10, 0, 0];
+    r.draft.priority = 1;
+    r.draft.targets = [0, 100, 0, 0, 0, 0];
+    const match = solve(r).matches[0];
+    expect(match.stats[3]).toBe(-10);
+    expect(match.missing).toBe(0);
+    expect(deficits(match.stats, r.draft.targets)).toEqual([]);
+  });
+
+  it("distinguishes a proof of infeasibility from validation independently of visit count", () => {
+    const r = req();
+    const impossible = solve({
+      ...r,
+      draft: { ...r.draft, sets: { Nonexistent: 5 } },
+    });
+    expect(impossible.error).toMatch(/No legal combination/);
+    expect(searchBlocked({ ...impossible, visited: 0 })).toBe(false);
+    const blocked = solve({ ...r, draft: { ...r.draft, pins: ["absent"] } });
+    expect(searchBlocked({ ...blocked, visited: 1 })).toBe(true);
+    expect(searchBlocked(solve(r))).toBe(false);
+  });
+
   it("beats an individually strong roll and uses a legal +5 mod only once", () => {
     const fixed = [0, 1, 2, 3].map((i) => ({
       ...piece(i, 20, i ? 25 : 30),

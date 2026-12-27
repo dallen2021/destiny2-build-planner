@@ -73,6 +73,38 @@ describe("Planner worker stat coverage", () => {
     expect(valid.withItem.matches[0].missing).toBe(0);
   });
 
+  it("never ranks missing targeted readings as zero on unequipped armor", () => {
+    const sparse = {
+      ...spare,
+      stats: spare.stats.filter((s) => s.name !== "Grenade"),
+    };
+    const inventory = [...gear, sparse];
+    const onlyHealth = { ...draft, priority: 1, targets: [0, 10, 0, 0, 0, 0] };
+    for (const plan of [
+      { ...draft, priority: 1 },
+      { ...onlyHealth, priority: 3 },
+    ]) {
+      const result = run(inventory, { draft: plan });
+      expect(result.withItem.matches.length).toBeGreaterThan(0);
+      expect(
+        result.withItem.matches.every((m) => !m.ids.includes(spare.id)),
+      ).toBe(true);
+      const tried = run(inventory, { draft: plan, tryId: spare.id });
+      expect(tried.withItem.error).toMatch(/Grenade/);
+      expect(tried.withItem.matches).toEqual([]);
+      expect(tried.without?.matches[0].ids).toContain(helmet.id);
+      const noAlternative = run(inventory, {
+        draft: plan,
+        excluded: [helmet.id],
+      });
+      expect(noAlternative.withItem.error).toMatch(/refresh/i);
+    }
+    const other = run(inventory, {
+      draft: { ...onlyHealth, pins: [spare.id] },
+    });
+    expect(other.withItem.matches[0].ids).toContain(spare.id);
+  });
+
   it("checks the actual equipped armor before optimizer exclusions and draft swaps", () => {
     const plan = {
       ...draft,
