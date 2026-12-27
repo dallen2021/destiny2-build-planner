@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { NormalizedDestinyItem } from "./inventory";
-import { evaluateVaultItems } from "./vault-clean";
+import { ARMOR_3_STAT_NAME_BY_HASH, type NormalizedDestinyItem } from "./inventory";
+import { evaluateVaultItems, reviewVault } from "./vault-clean";
 
 function makeItem(
   overrides: Partial<NormalizedDestinyItem>,
@@ -102,5 +102,71 @@ describe("evaluateVaultItems", () => {
       action: "delete-candidate",
       confidence: "low",
     });
+  });
+});
+
+describe("Vault Clean protection by instance", () => {
+  const armor = makeItem({
+    gearTier: 3,
+    stats: Object.entries(ARMOR_3_STAT_NAME_BY_HASH).map(([hash, name], i) => ({
+      hash: Number(hash),
+      name,
+      display: "bar",
+      sortOrder: i,
+      value: [0, 10, 10, 10, 10, 20][i],
+    })),
+    statTotal: 60,
+  });
+  const id = armor.id;
+  function review(...items: NormalizedDestinyItem[]) {
+    return reviewVault(items, { [id]: ["slop"] }, new Map(), false).get(id);
+  }
+  it("distinguishes a reported zero from a missing or duplicated armor stat", () => {
+    expect(review(armor)?.group).toBe("Review");
+    const missing = armor.stats.slice(1);
+    expect(review({ ...armor, stats: missing })?.group).toBe("Verify");
+    expect(review({ ...armor, stats: [...missing, missing[0]] })?.group).toBe(
+      "Verify",
+    );
+  });
+  it("withholds advice for unknown identities or unavailable stats", () => {
+    const variants: Partial<NormalizedDestinyItem>[] = [
+      { name: "Unknown item " + armor.itemHash },
+      { tier: null, rarity: null },
+      { itemInstanceId: "0" },
+      { itemInstanceId: "different-copy" },
+      { kind: "weapon", stats: [] },
+    ];
+    for (const changes of variants) {
+      expect(review({ ...armor, ...changes })?.group).toBe("Verify");
+    }
+  });
+  it("combines protective evidence across conflicting rows regardless of order", () => {
+    const locked = { ...armor, state: { ...armor.state, locked: true } };
+    const worn = { ...armor, isEquipped: true };
+    for (const rows of [
+      [locked, worn, armor],
+      [armor, worn, locked],
+    ]) {
+      expect(review(...rows)).toEqual({
+        group: "Protected",
+        reasons: expect.arrayContaining(["Locked", "Equipped"]),
+      });
+    }
+    expect(review(armor, { ...armor })?.group).toBe("Verify");
+  });
+  it("never downgrades a copy based solely on unreliable duplicate data", () => {
+    const other = {
+      ...armor,
+      id: "other",
+      itemInstanceId: "other",
+      gearTier: 5,
+    };
+    const withDuplicate = (item: NormalizedDestinyItem) =>
+      reviewVault([armor, item], {}, new Map(), false).get(id)?.group;
+    expect(withDuplicate(other)).toBe("Review");
+    expect(withDuplicate({ ...other, missingState: true })).toBe("Keep");
+    expect(withDuplicate({ ...other, location: "postmaster" })).toBe("Keep");
+    expect(withDuplicate({ ...other, stats: [] })).toBe("Keep");
   });
 });
