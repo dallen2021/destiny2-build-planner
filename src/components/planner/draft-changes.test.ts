@@ -22,6 +22,7 @@ import {
   pieceChanges,
   undoStep,
   unresolved,
+  unsaved,
 } from "./draft-changes";
 
 const hunter = SAMPLE.characters[0];
@@ -353,4 +354,24 @@ describe("undo and the open saved build", () => {
 it("still reads libraries written by this version", () => {
   const entry = snapshot("a", base, [], hunter.id, "1");
   expect(loadLibrary(JSON.stringify([entry]))).toHaveLength(1);
+});
+
+describe("unsaved work", () => {
+  const other = { ...base, name: "Mine" };
+  it.each([
+    ["a default ranking", { ranking: "stat" as const }],
+    ["a set that needs nothing", { sets: { "AION Renewal": 0 } }],
+    ["no mods on a piece", { mods: { [base.selected.Helmet]: [] } }],
+  ])("ignores %s", (_, change) => {
+    expect(unsaved({ ...other, ...change }, other, base, items)).toBe(false);
+  });
+  it.each([
+    ["another ranking", { ranking: "edits" as const }],
+    ["a required set", { sets: { "AION Renewal": 2 } }],
+    ["a pin", { pins: [base.selected.Helmet] }],
+    ["a name", { name: "Yours" }],
+  ])("notices %s", (_, change) => {
+    expect(unsaved({ ...other, ...change }, other, base, items)).toBe(true);
+    expect(unsaved({ ...base, ...change }, undefined, base, items)).toBe(true);
+  });
 });

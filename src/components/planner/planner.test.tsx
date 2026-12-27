@@ -305,7 +305,8 @@ describe("weapon perks that are planned and already in game", () => {
     [weapon.id]: [mod],
   });
   async function choosePerk(slot: RegExp, plug: string) {
-    await press(slot);
+    if (button(slot).getAttribute("aria-expanded") !== "true")
+      await press(slot);
     await press(new RegExp("^" + plug));
     if (find(/^(Preview|Restore)/)) await press(/^(Preview|Restore)/);
   }
@@ -354,6 +355,67 @@ describe("weapon perks that are planned and already in game", () => {
     await press("Apply preview");
     expect(text(".draft-state")).toBe("Saved");
     expect(await saved()).toEqual(only(done));
+  });
+
+  it("stay when another choice is tried and the installed one restored", async () => {
+    await open(entry("a"));
+    await details();
+    await choosePerk(/^Magazine/, "Extended Mag");
+    await press("Apply preview");
+    await refresh(choices(inserted));
+    await details();
+    await choosePerk(/^Magazine/, magazine.name);
+    await choosePerk(/^Magazine/, "Extended Mag");
+    await choosePerk(/^Trait 1/, "Threat Detector");
+    await press("Apply preview");
+    expect(await saved()).toEqual(plan);
+  });
+
+  it("are not invented when a sync changes a perk that was tried and put back", async () => {
+    items = choices(SAMPLE.items);
+    await open(entry("a"));
+    await details();
+    await choosePerk(/^Magazine/, "Extended Mag");
+    await choosePerk(/^Magazine/, magazine.name);
+    await refresh(choices(inserted));
+    expect(find("Apply preview")).toBeUndefined();
+    await press("Done");
+    // Leaving goes through the browser's history, which answers later.
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(document.body.textContent).not.toContain("Preview discarded");
+  });
+
+  it("leave no preview to discard once a sync installs the previewed perk", async () => {
+    await open(entry("a"));
+    await details();
+    await choosePerk(/^Magazine/, "Extended Mag");
+    await refresh(inserted);
+    await press("Done");
+    // Leaving goes through the browser's history, which answers later.
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(document.body.textContent).not.toContain("Preview discarded");
+  });
+
+  it.each([
+    [
+      "is disabled",
+      (i: Item) => i.sockets.map((s) => ({ ...s, isEnabled: false })),
+    ],
+    ["is missing", () => []],
+  ])("can be reset when a sync says their socket %s", async (_, sockets) => {
+    await open(entry("a", { mods: only(done) }));
+    await refresh(
+      inserted.map((i) =>
+        i.id === weapon.id ? { ...i, sockets: sockets(i) } : i,
+      ),
+    );
+    expect(document.body.textContent).toContain("unavailable mods");
+    await details();
+    await press("Reset roll");
+    await press("Apply preview");
+    expect(text(".draft-state")).toBe("Unsaved draft");
   });
 
   it("are unsaved until the saved build has them too", async () => {
@@ -411,6 +473,71 @@ it("does not add an item that a refresh behind its details removed", async () =>
   await refresh(items.filter((i) => i.id !== draft.selected["Energy Weapons"]));
   expect(text("dialog")).toContain("Not in your latest inventory");
   expect(find("Use in draft")).toBeUndefined();
+});
+
+it("brings back an installed planned mod when its piece returns", async () => {
+  const mods = options(nighthawk, true).find((o) => o.mods.length === 1)!.mods;
+  items = items.map((i) =>
+    i.id === nighthawk.id
+      ? {
+          ...i,
+          sockets: i.sockets.map((s) =>
+            s.index === mods[0].index ? { ...s, plugHash: mods[0].hash } : s,
+          ),
+        }
+      : i,
+  );
+  await open(entry("a", { mods: { [nighthawk.id]: mods } }));
+  const other = items.find(
+    (x) =>
+      x.slotName === "Helmet" &&
+      x.id !== nighthawk.id &&
+      x.classType === hunter.classType,
+  )!;
+  for (const i of [other, nighthawk]) {
+    const tile = Array.from(
+      document.querySelectorAll<HTMLElement>(".open-gear"),
+    ).find((b) => b.ariaLabel!.startsWith(i.name))!;
+    await act(async () => tile.click());
+    await press("Use in draft");
+  }
+  expect(text(".draft-state")).toBe("Saved");
+});
+
+it("does not count differences nobody can see as unsaved", async () => {
+  const legs = draft.selected.Legs;
+  await open(entry("a", { pins: [nighthawk.id, legs] }));
+  for (let i = 0; i < 2; i++) {
+    await press(/^Helmet · Celestial Nighthawk/);
+    await press(i ? "Pin" : "Unpin");
+  }
+  expect(text(".draft-state")).toBe("Saved");
+});
+
+it("opens an old sample build as saved", async () => {
+  // Its mods still have the numbers that opening translates.
+  await open(
+    entry("a", { mods: { [nighthawk.id]: [{ index: 0, hash: 1005 }] } }),
+  );
+  expect(text("h1")).toBe("Mine");
+  expect(text(".draft-state")).toBe("Saved");
+});
+
+it("follows a new subclass in an untouched draft", async () => {
+  // Sample names are fixed, so this one uses the account rule.
+  await open(entry("a"));
+  await press("Reset build");
+  await press("Reset draft");
+  expect(text("h1")).toBe("Gunslinger build");
+  await refresh(
+    items.map((i) =>
+      i.bucketHash === 3284755031 && i.characterId === hunter.id
+        ? { ...i, name: "Nightstalker" }
+        : i,
+    ),
+  );
+  expect(text("h1")).toBe("Nightstalker build");
+  expect(text(".draft-state")).toBe("Equipped gear");
 });
 
 it("never calls gear equipped while a slot is empty everywhere", async () => {

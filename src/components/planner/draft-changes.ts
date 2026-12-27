@@ -86,16 +86,31 @@ export function unsettle(settled: Draft, plan: Draft, items: Item[]): Draft {
 export function touched(before: Mod[], after: Mod[], item: Item): Mod[] {
   const at = (list: Mod[], index: number) =>
     list.find((m) => m.index === index)?.hash;
-  return item.sockets.flatMap(({ index, plugHash }) =>
-    at(before, index) === at(after, index)
-      ? []
-      : [{ index, hash: at(after, index) ?? plugHash }],
-  );
+  const indexes = new Set([...before, ...after].map((m) => m.index));
+  return [...indexes].flatMap((index) => {
+    if (at(before, index) === at(after, index)) return [];
+    const plug = item.sockets.find((s) => s.index === index)?.plugHash;
+    // 0 only ends a plan. A sync can leave a socket out.
+    return [{ index, hash: at(after, index) ?? plug ?? 0 }];
+  });
 }
 const without = (list: Mod[], picks: Mod[]) =>
   list.filter((m) => !picks.some((p) => p.index === m.index));
 const holds = (item: Item, mod: Mod) =>
   item.sockets.some((s) => s.index === mod.index && s.plugHash === mod.hash);
+// Adds new choices to earlier ones. Going back to the installed plug where nothing
+// is planned is no choice at all.
+export const addPicks = (
+  picks: Mod[],
+  next: Mod[],
+  roll: Mod[],
+  item: Item,
+) => [
+  ...without(picks, next),
+  ...next.filter(
+    (p) => !holds(item, p) || roll.some((m) => m.index === p.index),
+  ),
+];
 // The changes to show, given what the item has now.
 export const overlay = (roll: Mod[], picks: Mod[], item: Item) => [
   ...without(roll, picks),
@@ -110,16 +125,51 @@ export const applyPicks = (
   saved: Mod[] = [],
 ) => [
   ...without(plan, picks),
-  ...picks.filter((p) => p.hash > 0 && (!holds(item, p) || sameMod(saved, p))),
+  ...picks.filter(
+    (p) =>
+      p.hash > 0 &&
+      (!holds(item, p) || (sameMod(saved, p) && installed(item, p))),
+  ),
 ];
+// Puts an item in the draft. A piece that comes back to the slot the open saved
+// build has it in brings back its planned mods that are in game already. Nothing
+// on screen could show that they had gone.
+export function place(
+  plan: Draft,
+  item: Item,
+  items: Item[],
+  picks: Mod[] = [],
+  saved?: Draft,
+): Draft {
+  const planned = saved?.mods[item.id] ?? [];
+  const slot = item.slotName;
+  const next = choose(plan, item, items);
+  const mods = applyPicks(
+    plan.selected[slot] !== item.id && saved?.selected[slot] === item.id
+      ? planned.filter((m) => installed(item, m))
+      : (plan.mods[item.id] ?? []),
+    picks,
+    item,
+    planned,
+  );
+  if (mods.length) next.mods[item.id] = mods;
+  else delete next.mods[item.id];
+  return next;
+}
 const sameMod = (list: Mod[], mod: Mod) =>
   list.some((m) => m.index === mod.index && m.hash === mod.hash);
 export const sameMods = (a: Mod[], b: Mod[]) =>
   a.length === b.length && a.every((m) => sameMod(b, m));
 
+// Differences that a player cannot see are not changes: the order of pins, a set
+// that needs no pieces, or a ranking spelled out instead of left to its default.
 function samePlan(a: Draft, b: Draft) {
   const tidy = (d: Draft) => ({
     ...d,
+    ranking: d.ranking ?? "stat",
+    pins: [...d.pins].sort(),
+    excluded: [...d.excluded].sort(),
+    sets: Object.fromEntries(Object.entries(d.sets).filter(([, n]) => n > 0)),
     mods: Object.fromEntries(
       Object.entries(d.mods)
         .filter(([, list]) => list.length)
@@ -139,7 +189,18 @@ export const unsaved = (
 ) =>
   saved
     ? !samePlan(plan, saved)
-    : !samePlan(settle(plan, items), settle(equipped, items));
+    : !samePlan(
+        settle(
+          defaultName(plan.name, items)
+            ? { ...plan, name: equipped.name }
+            : plan,
+          items,
+        ),
+        settle(equipped, items),
+      );
+// A new draft is named after the subclass, which can change in game.
+const defaultName = (name: string, items: Item[]) =>
+  items.some((i) => i.bucketHash === 3284755031 && name === i.name + " build");
 
 // Armor or weapons that could never be equipped together. This can happen when
 // a missing Exotic returns after another one took its place.

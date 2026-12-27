@@ -76,11 +76,10 @@ import { order } from "@/lib/planner/gear";
 import { BuildDiff, Goals, Results } from "./optimize";
 import {
   applyMatch,
-  choose,
   detach,
   exoticClash,
   settle,
-  applyPicks,
+  place,
   unsaved,
   undoStep,
   unresolved,
@@ -307,7 +306,15 @@ function Workbench({
     [items, character, sample],
   );
   const [stored, replace] = useState(baseline);
+  const [openId, open] = useState("");
   const draft = useMemo(() => settle(stored, items), [stored, items]);
+  // Another subclass in game renames a draft that still has the default name.
+  const [named, nameAs] = useState(baseline.name);
+  if (named !== baseline.name) {
+    nameAs(baseline.name);
+    if (!openId && stored.name === named)
+      replace({ ...stored, name: baseline.name });
+  }
   const [history, setHistory] = useState<Step[]>([]);
   const [view, setView] = useState(
     views.some(([id]) => id === initial) ? initial! : "planner",
@@ -347,7 +354,6 @@ function Workbench({
   const [cachedDrafts, cacheDrafts] = useState<Record<string, Draft>>({});
   const local = useRef<ReturnType<typeof readLocal> | null>(null);
   const [removeId, remove] = useState("");
-  const [openId, open] = useState("");
   const [incoming, queue] = useState<LibraryEntry>();
 
   const stash = useRef(
@@ -463,9 +469,17 @@ function Workbench({
   const emptied = unfilled.filter((s) => baseline.selected[s]);
   const changeCount = changes.length + emptied.length;
   const clash = exoticClash(selected);
-  const openDraft = library.find((e) => e.id === openId)?.draft;
+  const openDraft = savedPlan(openId);
   const dirty = unsaved(stored, openDraft, baseline, items);
   const staleMods = selected.some((i) => !selectedOption(i, draft.mods[i.id]));
+  // Old sample builds name mods by numbers that opening translates. Compare with
+  // what opening gives, unless something is missing.
+  function savedPlan(id: string) {
+    const entry = library.find((e) => e.id === id);
+    if (!entry) return;
+    const { draft, missing } = openBuild(entry, items);
+    return missing.length ? entry.draft : draft;
+  }
   const storageError =
     "Couldn’t write local storage. Check available space and browser settings.";
   function persist(entries: LibraryEntry[]) {
@@ -662,9 +676,9 @@ function Workbench({
       return;
     }
     const previous = c.id === hero ? stored : stash.current.get(c.id)?.draft;
-    const source = library.find(
-      (e) => e.id === (c.id === hero ? openId : stash.current.get(c.id)?.id),
-    )?.draft;
+    const source = savedPlan(
+      (c.id === hero ? openId : stash.current.get(c.id)?.id) ?? "",
+    );
     if (
       !replaceDraft &&
       previous &&
@@ -735,15 +749,7 @@ function Workbench({
         ? (t: Parameters<typeof toggleTag>[1]) => toggleTag(i.id, t)
         : undefined,
       swap: (picks: Mod[]) => {
-        const next = choose(stored, i, pool);
-        next.mods[i.id] = applyPicks(
-          stored.mods[i.id] ?? [],
-          picks,
-          i,
-          openDraft?.mods[i.id],
-        );
-        if (!next.mods[i.id].length) delete next.mods[i.id];
-        update(next);
+        update(place(stored, i, pool, picks, openDraft));
         notify(
           i.name + " added to draft" + (i.id === focus?.id ? "" : discarded()),
         );
@@ -755,7 +761,7 @@ function Workbench({
         const next =
           pinned || draft.selected[i.slotName] === i.id
             ? draft
-            : choose(stored, i, pool);
+            : place(stored, i, pool, [], openDraft);
         update({
           ...next,
           pins: pinned

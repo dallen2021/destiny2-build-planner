@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -25,7 +25,7 @@ import {
 } from "@/lib/planner/model";
 import { GameImage, Icon, Select, statesBeyond, useDialog } from "./parts";
 import { Comparison, ItemStats } from "./item-stats";
-import { overlay, sameMods, touched } from "./draft-changes";
+import { addPicks, overlay, sameMods, touched } from "./draft-changes";
 import { useSocketBoard } from "./socket-board";
 import type { Summary } from "@/lib/planner/catalog";
 
@@ -259,20 +259,18 @@ export function Inspector({
   const excluded = draft.excluded.includes(acting.id);
   const weapon = item.kind === "weapon";
   const name = item.family ?? item.slotName;
+  // A sync can also start or end a preview.
+  const previewing = !sameMods(roll, mods);
+  const report = useEffectEvent((on: boolean) => onPreview?.(on));
+  useEffect(() => report(previewing), [previewing]);
   function show(next: Mod[]) {
     setPicks(next);
-    const shown = overlay(roll, next, item);
-    catalog?.onRoll(shown);
-    onPreview?.(!sameMods(roll, shown));
+    catalog?.onRoll(overlay(roll, next, item));
     notify("");
   }
   function change(next: Mod[]) {
-    const moved = touched(mods, next, item);
     record([...undo.slice(-19), picks]);
-    show([
-      ...picks.filter((p) => !moved.some((m) => m.index === p.index)),
-      ...moved,
-    ]);
+    show(addPicks(picks, touched(mods, next, item), roll, item));
   }
   function undoChoice() {
     if (!undo.length) return;
