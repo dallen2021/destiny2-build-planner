@@ -582,6 +582,9 @@
 .planner .foot-note:empty {
   display: none;
 }
+.planner .foot-main .in-use {
+  white-space: nowrap;
+}
 /* While comparing: which copy the buttons change. */
 .planner .foot-target {
   display: flex;
@@ -772,6 +775,16 @@
 @media (max-width: 1100px) {
   .planner .foot-tools .ghost {
     padding: 0 11px;
+  }
+}
+/* Room to read both copy names above the buttons. */
+@media (max-width: 1100px) {
+  .planner .paired .inspect-foot {
+    flex-wrap: wrap;
+  }
+  .planner .foot-target {
+    flex: 1 0 100%;
+    max-width: none;
   }
 }
 @media (max-width: 900px) {

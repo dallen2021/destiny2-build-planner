@@ -12,6 +12,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   Archive,
@@ -54,12 +55,7 @@ import {
   type LibraryEntry,
   type Mod,
 } from "@/lib/planner/model";
-import {
-  loadLibrary,
-  snapshot,
-  restore,
-  sameDraft,
-} from "@/lib/planner/library";
+import { loadLibrary, snapshot, sameDraft } from "@/lib/planner/library";
 import type { Request, Match } from "@/lib/planner/search";
 import {
   GameImage,
@@ -82,12 +78,14 @@ import {
   applyMatch,
   choose,
   detach,
+  exoticClash,
+  settle,
   undoStep,
   unresolved,
   weaponMods,
   type Step,
 } from "./draft-changes";
-import { activeSubclass, drift } from "./build-check";
+import { activeSubclass, drift, openBuild } from "./build-check";
 import "./theme.css";
 import "./shell.css";
 import "./guardian.css";
@@ -264,6 +262,21 @@ type Panel =
   | "replace"
   | null;
 
+// guardian.css puts the stats bar above the gear at this width. The markup
+// follows, so Tab moves down the page.
+const phoneWidth = "(max-width: 720px)";
+function usePhone() {
+  return useSyncExternalStore(
+    (update) => {
+      const media = window.matchMedia(phoneWidth);
+      media.addEventListener("change", update);
+      return () => media.removeEventListener("change", update);
+    },
+    () => window.matchMedia(phoneWidth).matches,
+    () => false,
+  );
+}
+
 function Workbench({
   data,
   sample,
@@ -276,6 +289,7 @@ function Workbench({
   stale,
 }: Props) {
   const background = useBackground(theme);
+  const phone = usePhone();
   const { items, characters } = data;
   const [hero, selectHero] = useState(characters[0].id);
   const character = characters.find((c) => c.id === hero) ?? characters[0];
@@ -287,7 +301,8 @@ function Workbench({
     () => baseDraft(items, character, sample),
     [items, character, sample],
   );
-  const [draft, replace] = useState(baseline);
+  const [stored, replace] = useState(baseline);
+  const draft = useMemo(() => settle(stored, items), [stored, items]);
   const [history, setHistory] = useState<Step[]>([]);
   const [view, setView] = useState(
     views.some(([id]) => id === initial) ? initial! : "planner",
@@ -438,9 +453,15 @@ function Workbench({
   const changes = selected.filter(
     (i) => baseline.selected[i.slotName] !== i.id || draft.mods[i.id]?.length,
   );
+  // Weapons the draft leaves out. Empty armor is reported as incomplete.
+  const emptied = WEAPONS.filter(
+    (s) => baseline.selected[s] && !draft.selected[s],
+  );
+  const changeCount = changes.length + emptied.length;
+  const clash = exoticClash(selected);
   const dirty = !sameDraft(
     draft,
-    library.find((e) => e.id === openId)?.draft ?? baseline,
+    settle(library.find((e) => e.id === openId)?.draft ?? baseline, items),
   );
   const staleMods = selected.some((i) => !selectedOption(i, draft.mods[i.id]));
   const storageError =
@@ -448,8 +469,11 @@ function Workbench({
   function persist(entries: LibraryEntry[]) {
     try {
       if (!ready || savingDisabled || !local.current) return false;
-      local.current.save(loadLibrary(JSON.stringify(entries)));
-      setLibrary(entries);
+      // Keep exactly what a later read returns, so comparing the two in
+      // refreshLibrary finds real changes only.
+      const clean = loadLibrary(JSON.stringify(entries));
+      local.current.save(clean);
+      setLibrary(clean);
       return true;
     } catch {
       disableSave(true);
@@ -586,8 +610,8 @@ function Workbench({
   }
   function apply(m: Match) {
     if (!m.ids.every((id) => pool.some((i) => i.id === id))) {
-      setPanel(null);
-      warn("Your inventory changed during the search. Optimize again.");
+      closePanel();
+      notify("Your inventory changed during the search. Optimize again.");
       return;
     }
     update(applyMatch(draft, m, pool));
@@ -638,19 +662,24 @@ function Workbench({
       library.find(
         (e) => e.id === (c.id === hero ? openId : stash.current.get(c.id)?.id),
       )?.draft ?? baseDraft(items, c, sample);
-    if (!replaceDraft && previous && !sameDraft(previous, source)) {
+    if (
+      !replaceDraft &&
+      previous &&
+      !sameDraft(settle(previous, items), settle(source, items))
+    ) {
       queue(entry);
       setPanel("replace");
       return;
     }
     switchHero(c.id);
-    const { draft: next, missing } = restore(entry, items);
+    const { draft: next, missing } = openBuild(entry, items);
     const now = activeSubclass(items, c.id);
     const changed = drift(entry, data.manifestVersion, now);
     warn(
       missing.length
         ? "Choose replacements for unavailable items or mods: " +
-            missing.join(", ")
+            missing.join(", ") +
+            "."
         : [
             changed.definitions &&
               "Game definitions changed since this build was saved.",
@@ -713,7 +742,9 @@ function Workbench({
       pin: () => {
         const pinned = draft.pins.includes(i.id);
         const next =
-          pinned || selected.includes(i) ? draft : choose(draft, i, pool);
+          pinned || draft.selected[i.slotName] === i.id
+            ? draft
+            : choose(draft, i, pool);
         update({
           ...next,
           pins: pinned
@@ -752,13 +783,29 @@ function Workbench({
       },
     };
   }
+  const quickbar = (
+    <div className="quickbar">
+      <span className="quick-stats" aria-hidden="true">
+        {order.map((i) => (
+          <span key={i} data-short={points[i] < draft.targets[i] || undefined}>
+            <StatIcon index={i} />
+            <b>{points[i]}</b>
+          </span>
+        ))}
+      </span>
+      <button className="primary" onClick={() => run(draft)}>
+        <Sparkles size={16} aria-hidden="true" />
+        Optimize
+      </button>
+    </div>
+  );
   const isVault = view === "vault-clean";
   const activeSets = sets.filter((s) =>
     s.perks.some((p) => p.requiredCount <= s.count),
   );
   // Saving now would drop what a saved build needs to find these again.
   const partial = incomplete.length > 0 || staleMods;
-  const problem = partial || missing.length > 0;
+  const problem = partial || missing.length > 0 || !!clash;
   const missingNames = missing
     .map((m) => m.name ?? m.slot.replace(" Weapons", "") + " item")
     .join(", ");
@@ -998,7 +1045,7 @@ function Workbench({
                   className="ghost"
                   aria-label={
                     "Compare build with equipped" +
-                    (changes.length ? " · " + changes.length + " changed" : "")
+                    (changeCount ? " · " + changeCount + " changed" : "")
                   }
                   onClick={() => setPanel("compare")}
                 >
@@ -1006,8 +1053,8 @@ function Workbench({
                   <span>
                     Compare<span className="long"> build</span>
                   </span>
-                  {changes.length > 0 && (
-                    <span className="count">{changes.length}</span>
+                  {changeCount > 0 && (
+                    <span className="count">{changeCount}</span>
                   )}
                 </button>
                 <button
@@ -1043,10 +1090,17 @@ function Workbench({
                     ". " +
                     (signedIn ? "Refresh to look again, choose" : "Choose") +
                     " a replacement, or reset. Saving is off until then, so no saved item is lost."
-                  : problem
-                    ? "Incomplete gear or unavailable mods. Select replacement pieces or reset."
-                    : !warning &&
-                      "Partial inventory or stale definitions. Check Bungie before relying on these results."}
+                  : clash
+                    ? "Only one Exotic " +
+                      (clash.kind === "weapon" ? "weapon" : "armor piece") +
+                      " can be equipped. Replace " +
+                      clash.names.join(" or ") +
+                      " before saving."
+                    : warning
+                      ? ""
+                      : problem
+                        ? "Incomplete gear or unavailable mods. Select replacement pieces or reset."
+                        : "Partial inventory or stale definitions. Check Bungie before relying on these results."}
               </span>
               {savingDisabled && (
                 <button
@@ -1063,6 +1117,7 @@ function Workbench({
           )}
           {view === "planner" && (
             <div className="workspace">
+              {phone && quickbar}
               <div className="stage">
                 <Stage3D
                   key={hero}
@@ -1090,23 +1145,7 @@ function Workbench({
                   {SLOTS.map(renderSlot)}
                 </section>
               </div>
-              <div className="quickbar">
-                <span className="quick-stats" aria-hidden="true">
-                  {order.map((i) => (
-                    <span
-                      key={i}
-                      data-short={points[i] < draft.targets[i] || undefined}
-                    >
-                      <StatIcon index={i} />
-                      <b>{points[i]}</b>
-                    </span>
-                  ))}
-                </span>
-                <button className="primary" onClick={() => run(draft)}>
-                  <Sparkles size={16} aria-hidden="true" />
-                  Optimize
-                </button>
-              </div>
+              {!phone && quickbar}
               <aside className="stats-pane" aria-label="Armor stats">
                 <div className="rule">
                   <h2>Armor stats</h2>
@@ -1485,7 +1524,7 @@ function Workbench({
               <div className="rule">
                 <h3>Changes to make in game</h3>
                 <span>
-                  {changes.length || (missing.length ? "Unknown" : "None")}
+                  {changeCount || (missing.length ? "Unknown" : "None")}
                 </span>
               </div>
               {missing.length > 0 && (
@@ -1494,8 +1533,16 @@ function Workbench({
                   these totals leave them out.
                 </p>
               )}
+              {emptied.length > 0 && (
+                <p className="negative">
+                  Nothing chosen for{" "}
+                  {emptied.map((s) => s.replace(" Weapons", "")).join(", ")}.
+                  Your equipped weapon there isn’t part of this draft.
+                </p>
+              )}
               {!changes.length ? (
-                !missing.length && (
+                !missing.length &&
+                !emptied.length && (
                   <p className="quiet">
                     Your draft matches your equipped gear.
                   </p>
@@ -1515,6 +1562,8 @@ function Workbench({
                               ? "Replaces " + was.name + " · "
                               : "Equipped · "}
                             {identify(i)}
+                            {i.location === "postmaster" &&
+                              " · Collect from the Postmaster first"}
                           </small>
                           {draft.mods[i.id]?.map((m) => (
                             <small className="ice" key={m.index}>

@@ -605,7 +605,9 @@ export function Inspector({
               <span>{issue}</span>
             ) : inDraft && !changed ? (
               <>
-                {comparing && <span>{letter} is in your draft</span>}
+                {comparing && (
+                  <span className="in-use">{letter} is in your draft</span>
+                )}
                 <button className="primary" onClick={close}>
                   Done
                 </button>

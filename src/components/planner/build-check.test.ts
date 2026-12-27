@@ -65,6 +65,35 @@ describe("saved build check", () => {
     expect(named("missing")).toEqual([]);
   });
 
+  it("accepts a planned mod that is already inserted", () => {
+    const helm = SAMPLE.items.find((i) => i.id === helmet)!;
+    const socket = helm.sockets.find((s) => s.reusablePlugs.length)!;
+    const hash = socket.reusablePlugs.find(
+      (p) => p.plugHash !== socket.plugHash,
+    )!.plugHash;
+    const planned = {
+      ...entry,
+      draft: { ...draft, mods: { [helmet]: [{ index: socket.index, hash }] } },
+    };
+    const items = edit(helmet, {
+      sockets: helm.sockets.map((s) =>
+        s === socket ? { ...s, plugHash: hash } : s,
+      ),
+    });
+    const { gear, draft: opened } = checkBuild(planned, items, hunter, "1");
+    expect(gear.every((g) => g.state === "equipped")).toBe(true);
+    expect(opened.selected.Helmet).toBe(helmet);
+  });
+
+  it("treats a reused id with another item behind it as missing", () => {
+    expect(state(edit(helmet, { itemHash: 1 }))).toBe("missing");
+  });
+
+  it("does not blame gear when the Guardian is gone", () => {
+    const { gear } = checkBuild(entry, SAMPLE.items, undefined, "1");
+    expect(new Set(gear.map((g) => g.state))).toEqual(new Set(["found"]));
+  });
+
   it("notices changed definitions, rules and subclass", () => {
     expect(drift(entry, "2", subclass).definitions).toBe(true);
     expect(drift({ ...entry, rules: 2 }, "1", subclass).definitions).toBe(true);

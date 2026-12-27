@@ -28,10 +28,21 @@ These replace `planner.css`, `arsenal.css` and `inspection.css`. `horizon.css` r
 ## Screens
 
 - **Navigation**: a top bar on desktop and a bottom tab bar below 1000 px. The menu button is gone.
-- **Planner**: named weapon and armor rails beside the Guardian, totals and Optimize in one panel. On phones the Guardian stands beside a readable gear list, and the six totals and Optimize stay within reach until the full panel scrolls into view.
+- **Planner**: named weapon and armor rails beside the Guardian, totals and Optimize in one panel. On phones the Guardian stands beside a readable gear list, with the six totals and Optimize above it. On tablets that bar stays at the bottom of the screen until the full panel scrolls into view.
 - **Inventory**: grouped filters (one group is "or", separate groups are "and"), set filters, the matching perk shown on each result, and one keyboard stop with arrow keys.
 - **Item detail**: art behind the page, sockets grouped by purpose, and a fixed effect panel with the only Preview button.
-- **A/B**: stats and sockets aligned by hash and role, with an option to show differences only.
-- **Optimizer results**: equipped, draft and result side by side, with set gains and losses.
-- **Saved builds**: a preview with the exact gear, totals, unmet targets, where each piece is and what would change.
+- **A/B**: stats aligned by hash and sockets by purpose, with an option to show differences only. Raid, artifice and unknown sockets stay unmatched unless their plug category is the same. The footer names the copy its buttons change.
+- **Optimizer results**: equipped, draft and result side by side, with set gains and losses, every draft mod the result changes or drops, and any pin it cannot keep.
+- **Saved builds**: a preview with the exact gear, totals, unmet targets, where each piece is and what would change. It names the subclass behind the totals and says when definitions or the subclass changed since saving.
 - **Vault Clean**: protection and advice are separate, every reason is listed, and copies of one item sit together.
+
+## Draft safety
+
+`draft-changes.ts` and `build-check.ts` hold these rules as plain functions with tests.
+
+- A selected item missing from the latest inventory keeps its reference in the draft. Saving is off until it returns or is replaced, because a saved build needs the item's name and hash to find it again.
+- Applying an optimizer result replaces only armor. Weapon choices stay, and pins the result cannot keep are removed after the dialog says so. Undo restores the whole draft.
+- A planned mod that is now inserted in game stops counting as a change. `settle` drops it before the model checks the draft, because the model lists only mods that are not installed.
+- Saving is also off while the draft holds two Exotic weapons or two Exotic armor pieces.
+- Reset closes the saved build and Undo opens it again, unless it was changed or deleted elsewhere.
+- A preview says "Ready" only when every piece is found and usable and nothing around the build changed. `eligible` in `src/lib/planner/model.ts` decides what is usable.

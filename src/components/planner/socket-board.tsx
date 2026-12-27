@@ -37,8 +37,14 @@ const purposes: [RegExp, string][] = [
   [/\.transfusers\.level|^weapon level boost/, "Level Boost"],
   [/^mementos?\b/, "Memento"],
   [/\.(memories|extractors)$|^deepsight/, "Deepsight"],
-  [/catalyst|^v400\.empty\.exotic\.masterwork/, "Catalyst"],
-  [/^weapon_tiering_kill_vfx/, "Kill effect"],
+  // Inserted catalysts use one category per weapon, such as
+  // v620.exotic.weapon.masterwork. Stat masterworks are under "plugs".
+  [
+    /catalyst|^(?!v\d{3}\.plugs)v\d{3}[._]\S+[._]masterwork$|^exotic_weapon_masterwork_upgrade$/,
+    "Catalyst",
+  ],
+  // The second one is a combat flair, unlike v540.weapon.mod_confetti.
+  [/^(weapon_tiering_kill_vfx|v900weapon\.mod_confetti$)/, "Kill effect"],
   [/^enhancements\.v2_general$/, "General mod"],
   [/^enhancements\.v2_head$/, "Helmet mod"],
   [/^enhancements\.v2_arms$/, "Gauntlet mod"],
@@ -64,7 +70,7 @@ export function socketTitle(s: Socket) {
 // compared across them. A loose title such as "Mod" is not proof. Those need
 // the same plug category, and a socket without one matches nothing.
 function socketKey(s: Socket) {
-  if (/^v\d{3}\.?weapon\.(mod_|\w+_mods$)/.test(s.category ?? ""))
+  if (/^v\d{3}\.weapon\.(mod_|\w+_mods$)/.test(s.category ?? ""))
     return "weapon mod";
   const title = socketTitle(s);
   const loose = purpose(s)

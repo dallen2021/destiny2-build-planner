@@ -7,6 +7,7 @@ import {
   type Item,
   type LibraryEntry,
 } from "@/lib/planner/model";
+import { settle } from "./draft-changes";
 
 export type Gear = {
   slot: string;
@@ -43,6 +44,11 @@ export function activeSubclass(items: Item[], character?: string) {
   )?.name;
 }
 
+// The planner and the preview open a build the same way.
+export function openBuild(entry: LibraryEntry, items: Item[]) {
+  return restore({ ...entry, draft: settle(entry.draft, items) }, items);
+}
+
 // What changed around a saved build since it was stored.
 export function drift(
   entry: LibraryEntry,
@@ -55,8 +61,16 @@ export function drift(
   };
 }
 
+// "found" is gear we cannot check, because its Guardian is not here.
 export type GearState =
-  "empty" | "missing" | "mods" | "unusable" | "equipped" | "ready" | "moved";
+  | "found"
+  | "empty"
+  | "missing"
+  | "mods"
+  | "unusable"
+  | "equipped"
+  | "ready"
+  | "moved";
 
 export function checkBuild(
   entry: LibraryEntry,
@@ -64,8 +78,7 @@ export function checkBuild(
   character: CharacterSummary | undefined,
   version: string,
 ) {
-  // The same restore the planner runs, so this shows what opening will do.
-  const { draft } = restore(entry, items);
+  const { draft } = openBuild(entry, items);
   const gear = gearFor(entry, new Map(items.map((i) => [i.id, i]))).map((g) => {
     const { item } = g;
     const state: GearState = g.missing
@@ -74,13 +87,15 @@ export function checkBuild(
         ? "empty"
         : draft.selected[g.slot] !== item.id
           ? "mods"
-          : !character || !eligible(item, character.classType)
-            ? "unusable"
-            : item.characterId !== character.id
-              ? "moved"
-              : item.isEquipped
-                ? "equipped"
-                : "ready";
+          : !character
+            ? "found"
+            : !eligible(item, character.classType)
+              ? "unusable"
+              : item.characterId !== character.id
+                ? "moved"
+                : item.isEquipped
+                  ? "equipped"
+                  : "ready";
     return { ...g, state };
   });
   const subclass = activeSubclass(items, character?.id);

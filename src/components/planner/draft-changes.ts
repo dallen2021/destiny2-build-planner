@@ -32,6 +32,37 @@ export function unresolved(
   );
 }
 
+// A planned mod stops being a change once it is inserted in game. The model has
+// no option for "already installed", so it would call the whole piece invalid.
+export function settle(draft: Draft, items: Item[]): Draft {
+  let changed = false;
+  const mods = Object.fromEntries(
+    Object.entries(draft.mods).flatMap(([id, list]) => {
+      const item = items.find((i) => i.id === id);
+      const left = list.filter(
+        (m) =>
+          !item?.sockets.some(
+            (s) => s.index === m.index && s.plugHash === m.hash,
+          ),
+      );
+      if (left.length !== list.length) changed = true;
+      return left.length || left.length === list.length ? [[id, left]] : [];
+    }),
+  );
+  return changed ? { ...draft, mods } : draft;
+}
+
+// Armor or weapons that could never be equipped together. This can happen when
+// a missing Exotic returns after another one took its place.
+export function exoticClash(selected: Item[]) {
+  for (const kind of ["armor", "weapon"]) {
+    const exotics = selected.filter(
+      (i) => i.kind === kind && i.rarity === "Exotic",
+    );
+    if (exotics.length > 1) return { kind, names: exotics.map((i) => i.name) };
+  }
+}
+
 // Put one item in the draft. A pin on a missing copy leaves with that copy.
 export function choose(draft: Draft, item: Item, items: Item[]): Draft {
   const old = draft.selected[item.slotName];

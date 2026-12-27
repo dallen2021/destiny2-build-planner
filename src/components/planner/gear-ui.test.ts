@@ -112,6 +112,23 @@ describe("socket titles", () => {
     expect(title("enhancements.raid_v620")).toBe("Raid mod");
   });
 
+  it("gives an inserted catalyst the title of its empty socket", () => {
+    const empty = "v400.empty.exotic.masterwork";
+    expect(title(empty, "Empty Catalyst Socket")).toBe("Catalyst");
+    expect(title("v620.exotic.weapon.masterwork")).toBe("Catalyst");
+    expect(title("v420.repackage.pulse_rifle0.masterwork")).toBe("Catalyst");
+    expect(title("v300_new_hand_cannon0_masterwork")).toBe("Catalyst");
+    expect(title("exotic_weapon_masterwork_upgrade")).toBe("Catalyst");
+    expect(title("v400.plugs.weapons.masterworks.stat.range")).toBe(
+      "Masterwork",
+    );
+  });
+
+  it("files a combat flair with kill effects, not weapon mods", () => {
+    expect(title("v900weapon.mod_confetti")).toBe("Kill effect");
+    expect(title("v540.weapon.mod_confetti")).toBe("Mod");
+  });
+
   it("trusts a catalog role", () => {
     expect(title("frames", "Firefly", "Trait")).toBe("Trait");
     expect(title("scopes", "Scope", "Scope")).toBe("Scope");

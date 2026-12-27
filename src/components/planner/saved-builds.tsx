@@ -81,21 +81,20 @@ const place = (item: Item) =>
   item.location === "postmaster"
     ? "In the Postmaster. Collect it first."
     : "This Guardian can’t equip it right now";
-const held = (item: Item, items: Item[]) => {
-  const owner = items.find(
-    (i) => i.isEquipped && i.characterId === item.characterId,
-  );
-  if (item.location === "vault") return "In your vault";
-  return (
-    (item.isEquipped ? "Equipped by" : "Held by") +
-    " another Guardian" +
-    (owner?.className ? " · " + owner.className : "")
-  );
+const held = (item: Item, characters: CharacterSummary[]) => {
+  const owner = characters.find((c) => c.id === item.characterId);
+  return item.location === "vault"
+    ? "In your vault"
+    : item.location === "postmaster"
+      ? "In the Postmaster"
+      : (item.isEquipped ? "Equipped by " : "Held by ") +
+        (owner ? "your " + owner.className : "another Guardian");
 };
 
 function Preview({
   entry,
   items,
+  characters,
   character,
   manifestVersion,
   onOpen,
@@ -103,6 +102,7 @@ function Preview({
 }: {
   entry: LibraryEntry;
   items: Item[];
+  characters: CharacterSummary[];
   character?: CharacterSummary;
   manifestVersion: string;
   onOpen: () => void;
@@ -185,7 +185,7 @@ function Preview({
       <p className="quiet">
         {[
           character?.className ?? "Guardian not found",
-          !changed.subclass && entry.subclass,
+          (!character || !changed.subclass) && entry.subclass,
         ]
           .filter(Boolean)
           .join(" · ")}{" "}
@@ -249,7 +249,8 @@ function Preview({
             unusable: item ? place(item) : "",
             equipped: "Equipped",
             ready: "Carried",
-            moved: item ? held(item, items) : "",
+            found: item ? held(item, characters) : "",
+            moved: item ? held(item, characters) : "",
           };
           return (
             <li
@@ -444,6 +445,7 @@ export function SavedBuilds({
   const heading = useRef<HTMLHeadingElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const deleting = useRef<{ id: string; index: number } | null>(null);
+  // The build behind an open preview or "Replace your draft?" dialog.
   const previewing = useRef<{ id: string; index: number } | null>(null);
 
   const builds = useMemo(() => {
@@ -469,6 +471,7 @@ export function SavedBuilds({
   const terms = searchable(query).split(/\s+/).filter(Boolean);
   const preview = builds.find((b) => b.entry.id === previewId);
   const shown = builds.filter((b) => terms.every((t) => b.text.includes(t)));
+  const previewIndex = shown.findIndex((b) => b.entry.id === previewId);
   // Another tab can delete the build behind an open preview.
   if (previewId && !preview) setPreview("");
 
@@ -486,7 +489,8 @@ export function SavedBuilds({
     );
     const card = cards.find((c) => c.dataset.build === target.id);
     const next =
-      card?.querySelector<HTMLElement>("[data-delete]") ??
+      card?.querySelector<HTMLElement>("[data-delete]:not(:disabled)") ??
+      card ??
       cards[Math.min(target.index, cards.length - 1)] ??
       heading.current;
     next?.focus();
@@ -543,7 +547,10 @@ export function SavedBuilds({
                 previewing.current = { id: entry.id, index };
                 setPreview(entry.id);
               }}
-              onOpen={() => onOpen(entry)}
+              onOpen={() => {
+                previewing.current = { id: entry.id, index };
+                onOpen(entry);
+              }}
               onDelete={() => {
                 deleting.current = { id: entry.id, index };
                 onDelete(entry);
@@ -588,9 +595,11 @@ export function SavedBuilds({
         <Preview
           entry={preview.entry}
           items={items}
+          characters={characters}
           manifestVersion={manifestVersion}
           character={preview.character}
           onOpen={() => {
+            previewing.current = { id: previewId, index: previewIndex };
             setPreview("");
             onOpen(preview.entry);
           }}

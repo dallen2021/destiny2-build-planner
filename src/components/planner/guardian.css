@@ -676,6 +676,7 @@
   /* Above the gear, so it never covers a slot. */
   .planner .quickbar {
     position: static;
+    z-index: auto;
     order: -1;
     margin: 0 -6px;
     padding: 3px 3px 3px 8px;

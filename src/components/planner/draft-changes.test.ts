@@ -16,6 +16,8 @@ import {
   brokenPins,
   choose,
   detach,
+  exoticClash,
+  settle,
   pieceChanges,
   undoStep,
   unresolved,
@@ -113,6 +115,44 @@ describe("gear missing from a partial sync", () => {
     expect(choose(draft, next, gone).pins).toEqual([worn("Legs").id]);
     expect(choose(draft, next, armor).pins).toEqual(draft.pins);
     expect(choose(draft, next, gone).selected.Helmet).toBe(next.id);
+  });
+});
+
+describe("a planned mod that was inserted in game", () => {
+  const piece = worn("Helmet");
+  const [mod, other] = statMods(piece);
+  const draft = { ...base, mods: { [piece.id]: [mod], elsewhere: [other] } };
+  const inserted = items.map((i) =>
+    i.id === piece.id
+      ? {
+          ...i,
+          sockets: i.sockets.map((s) =>
+            s.index === mod.index ? { ...s, plugHash: mod.hash } : s,
+          ),
+        }
+      : i,
+  );
+
+  it("is no longer a change", () => {
+    expect(settle(draft, inserted).mods).toEqual({ elsewhere: [other] });
+  });
+  it("leaves every other plan alone", () => {
+    expect(settle(draft, items)).toBe(draft);
+    expect(
+      settle({ ...draft, mods: { [piece.id]: [other] } }, inserted).mods,
+    ).toEqual({ [piece.id]: [other] });
+    expect(settle(draft, [])).toBe(draft);
+  });
+});
+
+it("finds two Exotics that cannot be equipped together", () => {
+  const ace = items.find((i) => i.name === "Ace of Spades")!;
+  const second = { ...ace, id: "x", slotName: "Power Weapons" };
+  const helmet = { ...worn("Helmet"), rarity: "Exotic" };
+  expect(exoticClash([ace, helmet])).toBeUndefined();
+  expect(exoticClash([ace, second, helmet])).toEqual({
+    kind: "weapon",
+    names: [ace.name, ace.name],
   });
 });
 
