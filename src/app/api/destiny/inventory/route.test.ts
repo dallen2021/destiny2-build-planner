@@ -142,6 +142,16 @@ describe("Inventory coverage for Vault Clean", () => {
   });
 
   it.each([
+    ["missing profile roster", { profile: undefined }],
+    [
+      "malformed instance entry",
+      {
+        itemComponents: {
+          ...profile.itemComponents,
+          instances: { data: { [saved]: {}, [other]: [] } },
+        },
+      },
+    ],
     [
       "missing character inventory",
       { characterInventories: { data: { a: empty } } },

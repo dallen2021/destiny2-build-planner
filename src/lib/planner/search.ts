@@ -1,3 +1,4 @@
+import { indexItemCopies } from "../destiny/item-copies";
 import {
   SLOTS,
   STATS,
@@ -155,8 +156,16 @@ export function solve(
   const result: Result = { matches: [], complete: true, visited: 0 };
   const fail = (error: string) => ({ ...result, error });
   const skips = new Set([...draft.excluded, ...excluded]);
+  const copies = character ? indexItemCopies(items) : null;
   const eligibleItems = items.filter(
-    (i) => i.kind === "armor" && eligible(i, cls) && !skips.has(i.id),
+    (i) =>
+      i.kind === "armor" &&
+      (!copies ||
+        (i.id !== "0" &&
+          i.id === i.itemInstanceId &&
+          copies.get(i.id) === i)) &&
+      eligible(i, cls) &&
+      !skips.has(i.id),
   );
   const pins = eligibleItems.filter((i) => draft.pins.includes(i.id));
   if (pins.length !== draft.pins.length)
@@ -298,8 +307,7 @@ export function solve(
       if (targets[j] > 0) missing += Math.max(0, targets[j] - high);
       if (last && missing > last.missing) return;
       overflow += Math.max(0, low - 200);
-      if (j !== priority && targets[j] > 0 && targets[j] > low)
-        mask |= 1 << j;
+      if (j !== priority && targets[j] > 0 && targets[j] > low) mask |= 1 << j;
     }
     // Different goals can compete for the same stat socket. Every subset of
     // outstanding goals gives a lower bound on how many points must be missed.

@@ -1,8 +1,10 @@
+import { indexItemCopies } from "../destiny/item-copies";
 import type { DestinyInventoryApiPayload } from "../destiny/inventory";
 import type { LibraryEntry, Draft, Item } from "./model";
 import { eligible, selectedOption, SLOTS, WEAPONS } from "./model";
 import {
   checkReferences,
+  pendingMods,
   referenceIds,
   validItemHash,
 } from "./library-records";
@@ -149,13 +151,9 @@ function resolveGear(
   const { repeated } = referenceIds(selected);
   const planned = plannedMods(draft);
   const mods = { ...planned };
-  const copies = new Map<string, Item | null>();
+  const copies = indexItemCopies(items);
   const classes = new Set<Item["classType"]>();
   for (const item of items) {
-    // Never choose between conflicting sightings of one instance.
-    copies.set(item.id, copies.has(item.id) ? null : item);
-    if (item.itemInstanceId && item.itemInstanceId !== item.id)
-      copies.set(item.itemInstanceId, null);
     if (
       item.isEquipped &&
       item.characterId === character &&
@@ -235,25 +233,8 @@ function resolveGear(
       continue;
     }
     if (mods[id]?.length) {
-      const changes = mods[id];
-      if (new Set(changes.map((m) => m.index)).size !== changes.length) {
-        unavailable(slot, id, "mods");
-        continue;
-      }
-      // ItemStats already includes changes applied in game since the save.
-      // Revalidate only the outstanding changes against this exact copy.
-      const pending = changes.filter(
-        (m) =>
-          !item.sockets.some(
-            (s) =>
-              s.index === m.index &&
-              s.plugHash === m.hash &&
-              s.isVisible &&
-              s.isEnabled &&
-              validItemHash(m.hash),
-          ),
-      );
-      if (!selectedOption(item, pending)) {
+      const pending = pendingMods(item, mods[id]);
+      if (!pending || !selectedOption(item, pending)) {
         unavailable(slot, id, "mods");
         continue;
       }

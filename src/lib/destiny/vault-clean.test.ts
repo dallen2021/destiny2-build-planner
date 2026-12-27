@@ -154,6 +154,7 @@ describe("Vault Clean protection by instance", () => {
       });
     }
     expect(review(armor, { ...armor })?.group).toBe("Verify");
+    expect(review(armor, { ...armor, id: "conflict" })?.group).toBe("Verify");
   });
   it("never downgrades a copy based solely on unreliable duplicate data", () => {
     const other = {

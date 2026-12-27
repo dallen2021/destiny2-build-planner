@@ -40,7 +40,7 @@ function piece(
   slot: number,
   health: number,
   grenade: number,
-  id = String(slot),
+  id = "piece-" + slot,
 ): Item {
   return {
     ...pieces[slot],
@@ -198,6 +198,34 @@ describe("Whole armor sets", () => {
       solve({ ...r, draft: { ...r.draft, sets: { unknown: 2 } } }).error,
     ).toMatch(/legal/);
   });
+  it("rejects conflicting sightings before filtering the candidate pool", () => {
+    const spare = piece(0, 90, 90, "spare");
+    const conflict = { ...spare, location: "postmaster" as const };
+    const moved = { ...spare, id: "changed-id" };
+    const r = req([...pieces, spare, conflict, moved, piece(0, 99, 99, "0")]);
+    const result = solve(r);
+    expect(result.matches.map((m) => m.ids)).toEqual([pieces.map((p) => p.id)]);
+    const tried = search({ ...r, tryId: spare.id });
+    expect(searchBlocked(tried.withItem)).toBe(true);
+    expect(tried.without?.matches[0].ids).toEqual(pieces.map((p) => p.id));
+  });
+
+  it("keeps the best combinations when an unset priority has a negative offset", () => {
+    const inventory = SLOTS.flatMap((_, i) => [
+      piece(i, 20, 0, "health-" + i),
+      piece(i, 15, 1, "priority-" + i),
+    ]);
+    const r = req(inventory);
+    r.draft.targets = [0, 95, 0, 0, 0, 0];
+    r.offset = [0, 0, 0, -10, 0, 0];
+    const result = solve(r);
+    expect(result.matches).toHaveLength(3);
+    for (const m of result.matches) {
+      expect(m.missing).toBe(0);
+      expect(m.stats).toEqual([0, 95, 0, -9, 0, 0]);
+    }
+  });
+
   it("compares one copy against a search that excludes it", () => {
     const r = search({ ...req(pool), tryId: pieces[0].id });
     expect(r.withItem.matches[0].ids).toContain(pieces[0].id);

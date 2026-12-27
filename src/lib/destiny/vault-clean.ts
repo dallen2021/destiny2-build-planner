@@ -1,3 +1,4 @@
+import { indexItemCopies } from "./item-copies";
 import { ARMOR_3_STAT_NAME_BY_HASH } from "./inventory";
 import type { NormalizedDestinyItem } from "./inventory";
 import {
@@ -221,6 +222,7 @@ export function reviewVault(
   protectedBy: Map<string, string[]>,
   incomplete: boolean,
 ) {
+  const identities = indexItemCopies(items);
   const copies = new Map<
     string,
     {
@@ -246,7 +248,7 @@ export function reviewVault(
     copies.set(item.id, {
       item,
       reasons,
-      reliable: !prior && !incomplete && canAssess(item),
+      reliable: identities.get(item.id) === item && !incomplete && canAssess(item),
     });
   }
 

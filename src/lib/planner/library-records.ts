@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { LibraryEntry } from "./model";
+import type { Item, LibraryEntry, Mod } from "./model";
 
 const record = z.record(z.string(), z.string());
 const schema = z.array(
@@ -42,6 +42,24 @@ export function validItemHash(hash: number | undefined): hash is number {
     Number.isInteger(hash) &&
     hash > 0 &&
     hash <= 0xffffffff
+  );
+}
+
+// The saved plan includes installed perks and mods. They can stop appearing
+// in the alternative pool after being applied. Only validate pending changes
+// against that pool, while rejecting duplicate requests for the same socket.
+export function pendingMods(item: Item, changes: Mod[]) {
+  if (new Set(changes.map((m) => m.index)).size !== changes.length) return null;
+  return changes.filter(
+    (m) =>
+      !item.sockets.some(
+        (s) =>
+          s.index === m.index &&
+          s.plugHash === m.hash &&
+          s.isVisible &&
+          s.isEnabled &&
+          validItemHash(m.hash),
+      ),
   );
 }
 

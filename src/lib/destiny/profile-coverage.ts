@@ -45,15 +45,15 @@ export function hasInventoryCoverage(
 ) {
   const ids = characterIds(profile);
   if (!ids) return false;
-  if (profile.profile !== undefined) {
-    const roster = enabledData(profile.profile)?.characterIds;
-    if (
-      !Array.isArray(roster) ||
-      roster.length !== ids.length ||
-      !ids.every((id) => roster.includes(id))
-    )
-      return false;
-  }
+  // Profiles is requested independently. The per-character maps can agree
+  // with each other while silently omitting the same Guardian.
+  const roster = enabledData(profile.profile)?.characterIds;
+  if (
+    !Array.isArray(roster) ||
+    roster.length !== ids.length ||
+    !ids.every((id) => roster.includes(id))
+  )
+    return false;
   if (!Array.isArray(enabledData(profile.profileInventory)?.items))
     return false;
   for (const component of [
@@ -76,7 +76,9 @@ export function hasInventoryCoverage(
   for (const { kind, location, itemInstanceId } of items) {
     if (kind !== "weapon" && kind !== "armor") continue;
     if (location === "postmaster" || !itemInstanceId) continue;
-    if (!instances[itemInstanceId]) return false;
+    const instance = instances[itemInstanceId];
+    if (!instance || typeof instance !== "object" || Array.isArray(instance))
+      return false;
   }
   return true;
 }
