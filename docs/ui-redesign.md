@@ -13,14 +13,14 @@ Base: `codex/d2-planner-ui-base` at `e472181`. Scope: the live planner at `src/a
 
 ## Structure
 
-| File | Contents |
-| --- | --- |
-| `theme.css` | Tokens, resets, buttons, selects, fields, item tiles, chips, dialogs |
-| `shell.css` | Header, navigation, title row, notices, footer |
-| `guardian.css` | Stage, sky, gear rails, totals, theme picker |
-| `gear.css` | Inventory, tray, Vault Clean, Armory |
-| `inspect.css` | Item detail, sockets, comparison |
-| `build.css` | Targets, results, build comparison, saved build preview |
+| File           | Contents                                                             |
+| -------------- | -------------------------------------------------------------------- |
+| `theme.css`    | Tokens, resets, buttons, selects, fields, item tiles, chips, dialogs |
+| `shell.css`    | Header, navigation, title row, notices, footer                       |
+| `guardian.css` | Stage, sky, gear rails, totals, theme picker                         |
+| `gear.css`     | Inventory, tray, Vault Clean, Armory                                 |
+| `inspect.css`  | Item detail, sockets, comparison                                     |
+| `build.css`    | Targets, results, build comparison, saved build preview              |
 
 These replace `planner.css`, `arsenal.css` and `inspection.css`. `starfall.css` is unchanged.
 

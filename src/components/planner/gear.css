@@ -11,9 +11,14 @@
   background: var(--bg);
 }
 @media (min-width: 1001px) and (min-height: 700px) {
-  .planner .arsenal:not([data-tray], .catalog) .browser-tools {
+  .planner
+    .arsenal:not([data-tray], .catalog, [data-filtering])
+    .browser-tools {
     position: sticky;
     top: 0;
+  }
+  .planner .arsenal:not([data-tray]) .open-gear {
+    scroll-margin-top: 170px;
   }
 }
 .planner .search-row {

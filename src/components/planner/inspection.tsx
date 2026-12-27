@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -29,6 +29,8 @@ import { useSocketBoard } from "./socket-board";
 import type { Summary } from "@/lib/planner/catalog";
 
 type Props = {
+  // Says whether the socket choices shown differ from the draft.
+  onPreview?: (pending: boolean) => void;
   item: Item;
   all: Item[];
   draft: Draft;
@@ -218,9 +220,11 @@ export function Inspector({
   identify,
   compareId,
   offset = [],
+  onPreview,
   catalog,
 }: Props) {
   const dialog = useDialog();
+  const tagButton = useRef<HTMLButtonElement>(null);
   const [initial] = useState(catalog?.roll ?? draft.mods[item.id] ?? []);
   const [mods, setMods] = useState(initial);
   const [undo, record] = useState<Mod[][]>([]);
@@ -245,6 +249,7 @@ export function Inspector({
     record(back ? undo.slice(0, -1) : [...undo.slice(-19), mods]);
     setMods(next);
     catalog?.onRoll(next);
+    onPreview?.(JSON.stringify(initial) !== JSON.stringify(next));
     notify("");
   }
   const { board, effect } = useSocketBoard({ item, mods, change });
@@ -272,8 +277,10 @@ export function Inspector({
       aria-label={"Inspect " + item.name}
       onCancel={(e) => {
         e.preventDefault();
-        if (showTags) tagPanel(false);
-        else if (comparing) compare("");
+        if (showTags) {
+          tagPanel(false);
+          tagButton.current?.focus();
+        } else if (comparing) compare("");
         else close();
       }}
     >
@@ -466,6 +473,7 @@ export function Inspector({
               </button>
             ) : (
               <button
+                ref={tagButton}
                 className="ghost"
                 aria-expanded={showTags}
                 onClick={() => tagPanel(!showTags)}
@@ -497,17 +505,17 @@ export function Inspector({
             )}
             <button
               className="ghost"
-              disabled={!undo.length}
+              aria-disabled={!undo.length}
               aria-label="Undo choice"
-              onClick={() => change(undo[undo.length - 1], true)}
+              onClick={() => undo.length && change(undo[undo.length - 1], true)}
             >
               <Undo2 size={16} /> Undo
             </button>
             <button
               className="ghost"
-              disabled={!mods.length}
+              aria-disabled={!mods.length}
               aria-label="Reset roll"
-              onClick={() => change([])}
+              onClick={() => mods.length && change([])}
             >
               <RotateCcw size={16} /> Reset
             </button>

@@ -122,6 +122,7 @@ export function Planner(account: Account) {
   const [error, setError] = useState(
     account.auth ? authErrors[account.auth] : "",
   );
+  const [stale, setStale] = useState(false);
   const retryAt = useRef(0);
   const reload = useCallback(async () => {
     if (!membership) return;
@@ -148,7 +149,9 @@ export function Planner(account: Account) {
       if (!json.characters.length)
         throw new Error("No Guardians found on this account.");
       setLive(json);
+      setStale(false);
     } catch (e) {
+      setStale(true);
       setError(
         e instanceof Error ? e.message : "Could not refresh your inventory.",
       );
@@ -204,7 +207,7 @@ export function Planner(account: Account) {
             account.accounts.find((a) => a.membershipId === live.membershipId)
               ?.displayName
           }
-          stale={!!error}
+          stale={stale}
           data={live ?? SAMPLE}
           initial={account.view}
           theme={account.theme}
@@ -333,7 +336,9 @@ function Workbench({
   const refreshLibrary = useEffectEvent((external: boolean) => {
     if (external)
       setPanel((current) =>
-        current === "delete" || current === "save" ? null : current,
+        current === "delete" || current === "save" || current === "replace"
+          ? null
+          : current,
       );
     try {
       local.current = readLocal(localStorage, storage);
@@ -443,8 +448,23 @@ function Workbench({
     replace(next);
     peek(undefined);
   }
+  // Socket choices in item detail that were never applied to the draft.
+  const pending = useRef(false);
+  // Focus would fall to the page body when a view or dialog that held it goes.
+  function keepFocus() {
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body)
+        document
+          .getElementById("planner-content")
+          ?.focus({ preventScroll: true });
+    });
+  }
   useEffect(() => {
     const pop = () => {
+      if (pending.current)
+        notify("Preview discarded. Your draft is unchanged.");
+      pending.current = false;
+      keepFocus();
       const v = new URLSearchParams(location.search).get("view") || "planner";
       setView(views.some(([k]) => k === v) ? v : "planner");
       peek(undefined);
@@ -453,7 +473,14 @@ function Workbench({
     window.addEventListener("popstate", pop);
     return () => window.removeEventListener("popstate", pop);
   }, []);
+  // Item detail adds a history entry, so leave through it or Back goes dead.
+  function closePanel() {
+    if (window.history.state?.gearDetail) window.history.back();
+    else setPanel(null);
+  }
   function nav(id: string) {
+    pending.current = false;
+    keepFocus();
     setView(id);
     peek(undefined);
     setPanel(null);
@@ -630,9 +657,14 @@ function Workbench({
         slot={s}
         active={slot === s}
         pinned={!!item && draft.pins.includes(item.id)}
-        changed={
-          !!item &&
-          (baseline.selected[s] !== item.id || !!draft.mods[item.id]?.length)
+        status={
+          !item
+            ? undefined
+            : draft.selected[s] !== item.id
+              ? "Preview"
+              : baseline.selected[s] !== item.id || draft.mods[item.id]?.length
+                ? "Draft"
+                : undefined
         }
         onInspect={() => item && inspect(item)}
         onPick={() => pick(s)}
@@ -853,8 +885,9 @@ function Workbench({
                   className="subtle square"
                   title="Undo"
                   aria-label="Undo"
-                  disabled={!history.length}
+                  aria-disabled={!history.length}
                   onClick={() => {
+                    if (!history.length) return;
                     replace(history[history.length - 1]);
                     setHistory(history.slice(0, -1));
                   }}
@@ -869,9 +902,18 @@ function Workbench({
                 >
                   <RotateCcw size={17} />
                 </button>
-                <button className="ghost" onClick={() => setPanel("compare")}>
+                <button
+                  className="ghost"
+                  aria-label={
+                    "Compare build with equipped" +
+                    (changes.length ? " · " + changes.length + " changed" : "")
+                  }
+                  onClick={() => setPanel("compare")}
+                >
                   <Scale size={16} aria-hidden="true" />
-                  Compare
+                  <span>
+                    Compare<span className="long"> build</span>
+                  </span>
                   {changes.length > 0 && (
                     <span className="count">{changes.length}</span>
                   )}
@@ -1112,9 +1154,9 @@ function Workbench({
           compareId={comparison}
           identify={identify}
           offset={offset}
-          close={() => {
-            if (window.history.state?.gearDetail) window.history.back();
-            else setPanel(null);
+          close={closePanel}
+          onPreview={(changed) => {
+            pending.current = changed;
           }}
           current={focused}
           issue={swapIssue(focus, selected, character.classType, draft)}
@@ -1144,8 +1186,12 @@ function Workbench({
                 : [...draft.pins, focus.id],
               excluded: draft.excluded.filter((id) => id !== focus.id),
             });
-            setPanel(null);
-            notify(pinned ? "Item unpinned" : "Item pinned");
+            notify(
+              (pinned ? "Item unpinned" : "Item pinned") +
+                (pending.current ? ". Preview discarded" : ""),
+            );
+            pending.current = false;
+            closePanel();
           }}
           exclude={() => {
             update({
@@ -1155,10 +1201,18 @@ function Workbench({
                 : [...draft.excluded, focus.id],
               pins: draft.pins.filter((id) => id !== focus.id),
             });
-            setPanel(null);
-            notify("Optimizer exclusions updated");
+            notify(
+              "Optimizer exclusions updated" +
+                (pending.current ? ". Preview discarded" : ""),
+            );
+            pending.current = false;
+            closePanel();
           }}
-          tryPiece={() => run(draft, focus.id)}
+          tryPiece={() => {
+            if (pending.current) notify("Preview discarded");
+            pending.current = false;
+            run(draft, focus.id);
+          }}
         />
       )}
       {panel && panel !== "inspect" && (
@@ -1180,7 +1234,7 @@ function Workbench({
               replace: "Replace your unsaved draft?",
             }[panel]
           }
-          close={() => setPanel(null)}
+          close={closePanel}
           wide={panel === "results" || panel === "compare"}
         >
           {(panel === "save" || panel === "rename") && (
@@ -1314,7 +1368,7 @@ function Workbench({
                 const next = d.allowMods ? d : { ...d, mods: weaponMods };
                 update(next);
                 if (search) run(next);
-                else setPanel(null);
+                else closePanel();
               }}
             />
           )}
@@ -1324,7 +1378,7 @@ function Workbench({
               equipped={original}
               current={totals(selected, draft, offset)}
               selected={armor}
-              close={() => setPanel(null)}
+              close={closePanel}
               edit={() => setPanel("goals")}
               apply={apply}
             />

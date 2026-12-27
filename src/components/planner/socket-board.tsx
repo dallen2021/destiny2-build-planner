@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useState, type KeyboardEvent, useRef } from "react";
 import { Check, ChevronDown, Search } from "lucide-react";
 import type {
   NormalizedPlug as Plug,
@@ -15,18 +15,44 @@ import { selectedOption, type Item, type Mod } from "@/lib/planner/model";
 import { GameImage, StatIcon } from "./parts";
 
 // Several sockets share the "Mod" role. An empty one names its real purpose.
+// Live items carry only a plug category. These have a more exact name than
+// labelSocket's fallback, and an empty socket must match its filled twin.
+const purposes: [RegExp, string][] = [
+  [/^tubes\b/, "Launcher Barrel"],
+  [/^scopes\b/, "Sight"],
+  [/^batteries\b/, "Battery"],
+  [/^blades\b/, "Blade"],
+  [/^guards\b/, "Guard"],
+  [/^bowstrings\b/, "Bowstring"],
+  [/^arrows\b/, "Arrow"],
+  [/^hafts\b/, "Haft"],
+  [/^rails\b/, "Rail"],
+  [/^bolts\b/, "Bolt"],
+  [/^barrels\b/, "Barrel"],
+  [/^magazines(_gl)?\b/, "Magazine"],
+  [/^(frames|traits)\b/, "Trait"],
+  [/^origins?\b/, "Origin"],
+  [/^(grips)\b/, "Grip"],
+  [/^stocks\b/, "Stock"],
+  [/\.transfusers\.level|^weapon level boost/, "Level Boost"],
+  [/^mementos?\b/, "Memento"],
+  [/\.(memories|extractors)$|^deepsight/, "Deepsight"],
+  [/catalyst|^v400\.empty\.exotic\.masterwork/, "Catalyst"],
+];
 export function socketTitle(s: Socket) {
-  const role = labelSocket(s);
-  if (role !== "Mod") return role;
-  if (s.category?.includes("catalyst")) return "Catalyst";
-  return s.name.match(/^Empty (?!Mod )(.+) Socket$/)?.[1] ?? role;
+  if (s.role && !/^(Mod|Perk)$/.test(s.role)) return s.role;
+  const empty = s.name.match(/^Empty (.+) Socket$/)?.[1].toLowerCase();
+  for (const key of [empty, s.category])
+    for (const [pattern, title] of purposes)
+      if (key && pattern.test(key)) return title;
+  return labelSocket(s);
 }
 function group(s: Socket) {
   const title = socketTitle(s);
   if (title === "Intrinsic") return "Intrinsic";
   if (/^(Shader|Ornament)$/.test(title)) return "Appearance";
   if (/Tracker|Memento/.test(title)) return "Trackers & mementos";
-  if (/Mod|mod|Masterwork|Catalyst|Tuning|Boost/.test(title))
+  if (/Mod|mod|Masterwork|Catalyst|Tuning|Boost|Deepsight/.test(title))
     return "Mods & upgrades";
   return "Perks";
 }
@@ -56,6 +82,8 @@ function impacts(item: Item, p: Plug) {
     )
     .map(([h, n]) => ({ hash: +h, n, name: game.stats[+h].name }));
 }
+const brief = (stat: string) =>
+  stat.replace(" Direction", "").replace(" Effectiveness", "");
 const title = (p: Plug) => (p.enhanced ? "Enhanced " : "") + p.name;
 const options = (s: Socket): Plug[] => [
   s,
@@ -108,6 +136,17 @@ export function useSocketBoard({
 }) {
   const catalog = item.location === "catalog";
   const sockets = item.sockets.filter((s) => s.isVisible);
+  const panel = useRef<HTMLElement>(null);
+  // Two traits need two names.
+  const label = (s: Socket) => {
+    const twins = sockets.filter((o) => socketTitle(o) === socketTitle(s));
+    return (
+      socketTitle(s) +
+      (twins.length > 1 && socketTitle(s) !== "Intrinsic"
+        ? " " + (twins.indexOf(s) + 1)
+        : "")
+    );
+  };
   const [selection, pin] = useState<Highlight>();
   const [hover, peek] = useState<Highlight>();
   const [filter, narrow] = useState("");
@@ -150,10 +189,12 @@ export function useSocketBoard({
   }
   function socketCell(slot: Socket) {
     const plug = choice(slot, mods);
-    const role = socketTitle(slot);
+    const role = label(slot);
     const many = options(slot).length > 1;
     const isOpen = many && expanded === slot.index;
-    const { target, ...events } = watch(slot, plug);
+    // Keyboard focus on a socket keeps the pinned choice, so Tab can still
+    // reach its Preview button in the effect panel.
+    const { target, onPointerEnter, onPointerLeave } = watch(slot, plug);
     return (
       <button
         key={slot.index}
@@ -170,7 +211,8 @@ export function useSocketBoard({
         ]
           .filter(Boolean)
           .join(" · ")}
-        {...events}
+        onPointerEnter={onPointerEnter}
+        onPointerLeave={onPointerLeave}
         onClick={() => {
           pin(target);
           peek(undefined);
@@ -207,7 +249,7 @@ export function useSocketBoard({
     return (
       <div className="alternatives">
         <div className="alternatives-head">
-          <h4>{socketTitle(slot)} choices</h4>
+          <h4>{label(slot)} choices</h4>
           <span role="status">
             {text ? shown.length + " of " : ""}
             {all.length}
@@ -217,7 +259,7 @@ export function useSocketBoard({
               <Search size={15} aria-hidden="true" />
               <input
                 type="search"
-                aria-label={"Filter " + socketTitle(slot) + " choices"}
+                aria-label={"Filter " + label(slot) + " choices"}
                 placeholder="Filter choices"
                 value={filter}
                 onChange={(e) => narrow(e.target.value)}
@@ -246,7 +288,7 @@ export function useSocketBoard({
                   : "";
             const effect = impacts(item, plug)
               .slice(0, 3)
-              .map((i) => i.name + " " + formatDelta(i.n))
+              .map((i) => brief(i.name) + " " + formatDelta(i.n))
               .join(", ");
             return (
               <button
@@ -350,12 +392,18 @@ export function useSocketBoard({
 
   const effects = impacts(item, p);
   const effect = (
-    <section className="effect" aria-label="Selected perk or mod">
+    <section
+      ref={panel}
+      tabIndex={-1}
+      className="effect"
+      aria-label="Selected perk or mod"
+      aria-live="polite"
+    >
       <div className="effect-title">
         <GameImage path={p.icon} />
         <div>
           <small>
-            {socketTitle(s)}
+            {label(s)}
             {p.cost != null ? " · " + p.cost + " energy" : ""}
           </small>
           <strong>{p.plugHash ? title(p) : "No selection"}</strong>
@@ -381,7 +429,7 @@ export function useSocketBoard({
           </ul>
         )}
       </div>
-      <div className="effect-action" aria-live="polite">
+      <div className="effect-action">
         {why ? (
           <span className="effect-why">{why}</span>
         ) : isActive ? (
@@ -397,6 +445,8 @@ export function useSocketBoard({
               change(next);
               pin({ index: s.index, hash: p.plugHash });
               peek(undefined);
+              // This button is about to go. Keep focus where the result shows.
+              panel.current?.focus({ preventScroll: true });
             }}
           >
             {p === s ? "Restore" : "Preview"}

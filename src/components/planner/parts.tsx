@@ -254,7 +254,7 @@ export function GearSlot({
   onPick,
   onInspect,
   pinned,
-  changed,
+  status,
 }: {
   item?: Item;
   slot: string;
@@ -262,7 +262,7 @@ export function GearSlot({
   onPick: () => void;
   onInspect: () => void;
   pinned: boolean;
-  changed: boolean;
+  status?: "Draft" | "Preview";
 }) {
   const label = slot.replace(" Weapons", "");
   return (
@@ -276,7 +276,11 @@ export function GearSlot({
           (item?.name ?? "Choose gear") +
           (item ? " · " + itemStates(item) : "") +
           (pinned ? " · Pinned" : "") +
-          (changed ? " · Changed in draft" : "")
+          (status === "Draft"
+            ? " · Changed in draft"
+            : status
+              ? " · Previewing"
+              : "")
         }
         title={item ? "Inspect " + item.name : "Select " + slot}
       >
@@ -290,7 +294,7 @@ export function GearSlot({
           <strong data-exotic={item?.rarity === "Exotic" || undefined}>
             {item?.name ?? "Choose gear"}
           </strong>
-          {changed && <em>Draft</em>}
+          {status && <em>{status}</em>}
         </span>
       </button>
       <button

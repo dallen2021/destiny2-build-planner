@@ -27,6 +27,9 @@
   gap: 10px;
   min-width: 0;
   grid-row: 1;
+  /* The Guardian canvas is wider than its column. Keep the rails on top. */
+  position: relative;
+  z-index: 1;
 }
 .planner .rail.weapons {
   grid-column: 1;
@@ -226,6 +229,12 @@
   gap: 8px;
   padding-top: 10px;
 }
+.planner .stage-tools .planner-select svg:first-child {
+  display: none;
+}
+.planner .stage-tools .planner-select svg + select {
+  padding-left: 12px;
+}
 .planner .stage-tools .planner-select {
   flex: 1 1 130px;
   max-width: 172px;
@@ -241,7 +250,7 @@
   display: grid;
   place-items: center;
   width: var(--control);
-  height: calc(var(--control) - 2px);
+  height: var(--control);
   color: var(--soft);
 }
 .planner .tool-icon:hover {
@@ -319,8 +328,11 @@
 .planner .stat-status {
   min-height: 20px;
   margin: 6px 0 14px;
+  overflow: hidden;
   color: var(--soft);
   font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .planner .stat-status svg {
   display: inline;
@@ -341,9 +353,13 @@
   margin-bottom: 14px;
   font-size: 15px;
 }
+/* Three rows and one status line are reserved, so a hover preview never
+   changes the panel height and moves the gear under the pointer. */
 .planner .set-lines {
   display: grid;
-  gap: 4px;
+  align-content: start;
+  gap: 2px;
+  min-height: 136px;
 }
 .planner .set-lines button {
   display: flex;
@@ -751,5 +767,15 @@
 @media (max-width: 1100px) and (max-height: 520px) {
   .planner .quickbar {
     position: static;
+  }
+}
+@media (pointer: coarse) {
+  .planner :is(.stat-row, .theme-toggle, .model-status button) {
+    min-height: 44px;
+  }
+}
+@media (min-width: 721px) and (max-width: 1100px) {
+  .planner .set-lines {
+    min-height: 44px;
   }
 }

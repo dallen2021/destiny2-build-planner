@@ -149,6 +149,8 @@ body:has(.planner) main {
   align-items: center;
   gap: 7px;
   min-height: calc(var(--control) - 6px);
+  min-width: 44px;
+  justify-content: center;
   padding: 0 13px;
   color: var(--soft);
   font-size: 13.5px;
@@ -298,6 +300,15 @@ body:has(.planner) main {
   border-radius: 2px;
   background: var(--raised);
   box-shadow: 0 10px 40px #000b;
+  pointer-events: none;
+}
+@media (max-width: 1100px) {
+  .planner:has(.quickbar) .toast {
+    bottom: calc(var(--tabs) + 84px);
+  }
+}
+.planner:has(.pair-rail) .toast {
+  bottom: calc(var(--tabs) + 140px);
 }
 .planner .toast svg {
   flex: none;
@@ -411,8 +422,23 @@ body:has(.planner) main {
     display: none;
   }
 }
+@media (max-width: 380px) {
+  .planner .player {
+    display: none;
+  }
+}
 @media (max-width: 350px) {
   .planner .title-actions > .ghost {
     padding: 0 8px;
+  }
+}
+@media (pointer: coarse) {
+  .planner .guardians button {
+    min-height: 44px;
+  }
+}
+@media (max-width: 720px) {
+  .planner .search-row .long {
+    display: none;
   }
 }

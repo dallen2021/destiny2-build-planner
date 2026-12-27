@@ -101,7 +101,9 @@ export function perkMatch(item: Item, query: string, installedOnly: boolean) {
     for (const s of item.sockets)
       for (const p of s.reusablePlugs)
         if (plain(p.name).includes(query))
-          return { name: p.name, installed: false };
+          return p.canInsert && p.isEnabled
+            ? { name: p.name, installed: false }
+            : undefined;
 }
 
 export function Inventory({
@@ -439,7 +441,7 @@ export function Inventory({
               <Copy size={13} aria-hidden="true" /> {all.length} copies of{" "}
               {group[0].name}
               {group.length < all.length &&
-                " · " + (all.length - group.length) + " in other groups"}
+                " · " + (all.length - group.length) + " not in this list"}
             </span>
             <button
               className="text-link"
@@ -479,6 +481,7 @@ export function Inventory({
       data-tray={!fullscreen || undefined}
       data-list={list || undefined}
       data-picking={picking || undefined}
+      data-filtering={filtering || undefined}
       aria-label={vault ? "Vault Clean" : "Available gear"}
     >
       {vault && (
@@ -576,13 +579,20 @@ export function Inventory({
           <button
             className="ghost"
             aria-pressed={picking}
+            aria-label={picking ? "Stop comparing" : "Compare items"}
             onClick={() => {
               start(!picking);
               update({ pair: [] });
             }}
           >
             <ArrowLeftRight size={16} aria-hidden="true" />
-            {picking ? "Stop comparing" : "Compare"}
+            {picking ? (
+              "Stop"
+            ) : (
+              <span>
+                Compare<span className="long"> items</span>
+              </span>
+            )}
           </button>
         </div>
         {filtering && (

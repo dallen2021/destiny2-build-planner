@@ -49,7 +49,7 @@
 .planner :is(button, select, summary, a, label) {
   cursor: pointer;
 }
-.planner button:disabled {
+.planner :is(button:disabled, [aria-disabled="true"]) {
   cursor: default;
 }
 .planner :is(button, a, summary) {
@@ -87,6 +87,9 @@
   text-transform: uppercase;
   overflow-wrap: anywhere;
   text-wrap: balance;
+}
+.planner small {
+  font-size: 12.5px;
 }
 .planner :is(.quiet, .quiet small) {
   color: var(--soft);
@@ -153,14 +156,14 @@
   color: var(--gold-ink);
   font-weight: 640;
 }
-.planner .primary:hover:not(:disabled) {
+.planner .primary:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--gold-bright);
 }
 .planner .ghost {
   border-color: var(--line-strong);
   background: #111824c4;
 }
-.planner :is(.ghost, .subtle):hover:not(:disabled) {
+.planner :is(.ghost, .subtle):hover:not(:disabled, [aria-disabled="true"]) {
   border-color: var(--gold);
   color: var(--gold-bright);
 }
@@ -187,7 +190,7 @@
   text-decoration: underline;
   text-underline-offset: 4px;
 }
-.planner :is(.primary, .ghost, .subtle):disabled {
+.planner :is(.primary, .ghost, .subtle):is(:disabled, [aria-disabled="true"]) {
   border-color: var(--line);
   background: transparent;
   color: #8793a5;
@@ -217,7 +220,7 @@
   font-size: 13px;
   font-weight: 500;
 }
-.planner button.chip:hover:not(:disabled) {
+.planner button.chip:hover:not(:disabled, [aria-disabled="true"]) {
   border-color: var(--gold);
 }
 .planner .chip[aria-pressed="true"] {
@@ -387,16 +390,11 @@
   overflow: hidden;
   padding: 0 4px;
   color: var(--paper);
-  font-size: 10px;
-  font-weight: 560;
-  line-height: 1.15;
+  font: 600 12px/1.05 var(--display);
   text-align: center;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
-}
-.planner .tile-icon.small > small {
-  font-size: 9px;
 }
 .planner .tile-empty {
   border: 1px dashed var(--line-strong);
@@ -433,12 +431,10 @@
 .planner .tile-mw {
   right: 0;
   bottom: 0;
-  padding: 2px 3px;
+  padding: 1px 3px;
   background: #ffe08a;
   color: #2d2006;
-  font-size: 9px;
-  font-weight: 760;
-  line-height: 1.1;
+  font: 700 12px/1.1 var(--display);
 }
 .planner [data-exotic] {
   color: #ffd76d;
@@ -458,6 +454,20 @@
 }
 
 /* Dialogs keep native modal behavior. On phones they become sheets. */
+/* Keep focused controls clear of the bars pinned to the bottom. */
+@media (max-width: 1100px) {
+  html:has(.planner) {
+    scroll-padding-bottom: 80px;
+  }
+  html:has(.planner .quickbar) {
+    scroll-padding-bottom: 150px;
+  }
+}
+@media (max-width: 1100px) and (max-height: 520px) {
+  html:has(.planner .quickbar) {
+    scroll-padding-bottom: 80px;
+  }
+}
 html:has(:is(.planner-modal, .item-screen)[open]) {
   overflow: hidden;
 }

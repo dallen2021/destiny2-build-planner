@@ -22,6 +22,7 @@ import {
   type Item,
   type LibraryEntry,
 } from "@/lib/planner/model";
+import { itemStates } from "@/lib/planner/gear";
 import { restore } from "@/lib/planner/library";
 import { ClassIcon, Icon, Modal } from "./parts";
 import { BuildDiff } from "./optimize";
@@ -82,7 +83,8 @@ function GearTile({ gear }: { gear: Gear }) {
     slot.replace(" Weapons", "") +
     ": " +
     name +
-    (missing ? " (not found)" : "");
+    (missing ? " (not found)" : "") +
+    (item ? " · " + itemStates(item) : "");
   return (
     <li className={styles.tile} title={label}>
       {item ? (
@@ -122,7 +124,24 @@ function Preview({
   const now = offset && totals(equipped, { ...draft, mods: {} }, offset);
   const then = offset && totals(pieces, draft, offset);
   const swaps = pieces.filter((i) => !equipped.includes(i));
-  const away = swaps.filter((i) => i.characterId !== character?.id);
+  const away = swaps.filter(
+    (i) => i.characterId !== character?.id || i.location === "postmaster",
+  );
+  const inserts = pieces.reduce(
+    (n, i) => n + (draft.mods[i.id]?.length ?? 0),
+    0,
+  );
+  const count = (n: number, noun: string) =>
+    n + " " + noun + (n === 1 ? "" : "s");
+  const steps = [
+    swaps.length && count(swaps.length, "item") + " to equip",
+    away.length && away.length + " to retrieve first",
+    inserts && count(inserts, "mod or perk change"),
+  ].filter(Boolean);
+  const owned = new Map(bonuses(pieces).map((s) => [s.name, s.count]));
+  const shortSets = Object.entries(draft.sets).filter(
+    ([name, need]) => need > (owned.get(name) ?? 0),
+  );
   const sets = bonuses(pieces).flatMap((s) =>
     s.perks
       .filter((p) => p.requiredCount <= s.count)
@@ -141,13 +160,8 @@ function Preview({
           ? "This Guardian isn’t on the connected account."
           : missing.length
             ? "Not ready. Gear or mods missing: " + missing.join(", ")
-            : swaps.length
-              ? "Ready. " +
-                swaps.length +
-                (swaps.length === 1 ? " item" : " items") +
-                " to equip, " +
-                away.length +
-                " to retrieve first."
+            : steps.length
+              ? "All gear found. " + steps.join(", ") + "."
               : "Ready. You already have this gear equipped."}
       </p>
       {now && then && (
@@ -160,6 +174,14 @@ function Preview({
         />
       )}
       {sets.length > 0 && <p className="quiet">{sets.join(", ")}</p>}
+      {shortSets.length > 0 && (
+        <p className="negative">
+          Required sets not met:{" "}
+          {shortSets
+            .map(([n, need]) => n + " " + (owned.get(n) ?? 0) + " of " + need)
+            .join(", ")}
+        </p>
+      )}
       <div className="rule">
         <h3>Gear</h3>
         <span>Exact saved copies</span>

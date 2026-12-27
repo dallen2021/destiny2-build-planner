@@ -10,6 +10,7 @@ import {
   modLabel,
   type Draft,
   type Item,
+  type Mod,
 } from "@/lib/planner/model";
 import { Icon, Select, StatIcon } from "./parts";
 
@@ -105,6 +106,7 @@ export function Goals({
     (n) => Number.isInteger(n) && n >= 0 && n <= 200,
   );
   const required = Object.values(goal.sets).filter(Boolean).length;
+  const [startOpen] = useState(required > 0);
   return (
     <>
       <p className="quiet">
@@ -184,7 +186,7 @@ export function Goals({
         </Select>
       </div>
       {sets.length > 0 && (
-        <details className="fold" open={required > 0}>
+        <details className="fold" open={startOpen}>
           <summary>Required sets{required ? " · " + required : ""}</summary>
           {sets.map((s) => (
             <div className="pref-row" key={s.name}>
@@ -456,8 +458,21 @@ export function Results({
               const was = selected.find((s) => s.slotName === i.slotName);
               const swap = was?.id !== i.id;
               const mods = match.mods[i.id] ?? [];
+              const had = swap ? [] : (draft.mods[i.id] ?? []);
+              const lacks = (list: Mod[], m: Mod) =>
+                !list.some((x) => x.index === m.index && x.hash === m.hash);
+              const added = mods.filter((m) => lacks(had, m));
+              // Applying a result keeps only its own armor mods.
+              const dropped = had.filter(
+                (m) => !mods.some((x) => x.index === m.index),
+              );
               return (
-                <li key={i.id} data-same={(!swap && !mods.length) || undefined}>
+                <li
+                  key={i.id}
+                  data-same={
+                    (!swap && !added.length && !dropped.length) || undefined
+                  }
+                >
                   <Icon item={i} small />
                   <div>
                     <strong>{i.name}</strong>
@@ -467,9 +482,14 @@ export function Results({
                         : "Already in your draft"}{" "}
                       · <span className="states">{i.location}</span>
                     </small>
-                    {mods.map((mod) => (
+                    {added.map((mod) => (
                       <small className="ice" key={mod.index}>
                         Insert {modLabel(i, mod)}
+                      </small>
+                    ))}
+                    {dropped.map((mod) => (
+                      <small className="negative" key={mod.index}>
+                        Removes your draft mod: {modLabel(i, mod)}
                       </small>
                     ))}
                   </div>

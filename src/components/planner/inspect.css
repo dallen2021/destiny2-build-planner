@@ -537,7 +537,7 @@
   border-top: 1px solid var(--line);
 }
 .planner .fold summary {
-  padding: 11px 0;
+  padding: 12px 0;
   font-weight: 560;
 }
 .planner .fold summary:hover {
