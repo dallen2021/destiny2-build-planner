@@ -18,17 +18,17 @@ import {
   BookOpen,
   Bookmark,
   Check,
-  ChevronDown,
+  ChevronRight,
+  CircleAlert,
   Copy,
-  Eye,
   Grid2X2,
   Layers,
   Link2,
   LogOut,
-  Menu,
   Pencil,
   RefreshCw,
   RotateCcw,
+  Scale,
   SlidersHorizontal,
   Sparkles,
   Undo2,
@@ -63,11 +63,11 @@ import {
 import type { Request, Match } from "@/lib/planner/search";
 import {
   GameImage,
+  Icon,
   StatIcon,
   Modal,
   ClassIcon,
   GearSlot,
-  Select,
   StatBar,
   Subclass,
 } from "./parts";
@@ -77,10 +77,13 @@ import { SavedBuilds } from "./saved-builds";
 import { Armory } from "./armory";
 import { readLocal } from "@/lib/planner/storage";
 import { order } from "@/lib/planner/gear";
-import { Goals, Results } from "./optimize";
-import "./planner.css";
-import "./arsenal.css";
-import "./inspection.css";
+import { BuildDiff, Goals, Results } from "./optimize";
+import "./theme.css";
+import "./shell.css";
+import "./guardian.css";
+import "./gear.css";
+import "./inspect.css";
+import "./build.css";
 
 type Account = {
   signedIn: boolean;
@@ -162,36 +165,46 @@ export function Planner(account: Account) {
   return (
     <div className="planner">
       {account.signedIn && !membership && (
-        <div className="notice">
-          Choose a linked profile
+        <div className="notice choose-profile">
+          <span>Choose a linked profile</span>
           {account.accounts.map((a) => (
             <button
-              className="outline"
+              className="ghost"
               key={a.membershipId}
               onClick={() => setMembership(a.membershipId)}
             >
-              {a.displayName} · Platform {a.membershipType}
+              <span className="clip">{a.displayName ?? "Destiny profile"}</span>
+              <small>Platform {a.membershipType}</small>
             </button>
           ))}
         </div>
       )}
       {error && (
         <div className="notice" role="alert">
-          {live ? "Showing last sync. " : ""}
-          {error}
+          <CircleAlert size={17} aria-hidden="true" />
+          <span>
+            {live ? "Showing your last sync. " : ""}
+            {error}
+          </span>
           <a href="/api/auth/login">Reconnect</a>
           <button onClick={() => setError("")}>Dismiss</button>
         </div>
       )}
       {busy && !live ? (
-        <div className="loading-plan">
-          <RefreshCw className="spinning" />
+        <div className="loading-plan" role="status">
+          <RefreshCw className="spinning" aria-hidden="true" />
           Loading your Guardians and gear…
         </div>
       ) : (
         <Workbench
           key={live?.membershipId ?? "sample"}
           signedIn={account.signedIn}
+          player={
+            live &&
+            account.accounts.find((a) => a.membershipId === live.membershipId)
+              ?.displayName
+          }
+          stale={!!error}
           data={live ?? SAMPLE}
           initial={account.view}
           theme={account.theme}
@@ -204,12 +217,13 @@ export function Planner(account: Account) {
   );
 }
 
+// Short labels fit five tabs across a 320 px phone.
 const views = [
-  ["planner", "Planner"],
-  ["inventory", "Inventory"],
-  ["catalog", "Armory"],
-  ["library", "Saved builds"],
-  ["vault-clean", "Vault Clean"],
+  ["planner", "Planner", "Planner"],
+  ["inventory", "Inventory", "Gear"],
+  ["catalog", "Armory", "Armory"],
+  ["library", "Saved builds", "Builds"],
+  ["vault-clean", "Vault Clean", "Clean"],
 ];
 const viewIcons = [Grid2X2, Layers, BookOpen, Bookmark, Archive];
 type Props = {
@@ -220,6 +234,8 @@ type Props = {
   initial?: string;
   theme?: string;
   signedIn: boolean;
+  player?: string;
+  stale: boolean;
 };
 type Panel =
   | "goals"
@@ -232,6 +248,7 @@ type Panel =
   | "sets"
   | "reset"
   | "delete"
+  | "replace"
   | null;
 
 function Workbench({
@@ -242,6 +259,8 @@ function Workbench({
   initial,
   signedIn,
   theme,
+  player,
+  stale,
 }: Props) {
   const background = useBackground(theme);
   const { items, characters } = data;
@@ -263,7 +282,6 @@ function Workbench({
   const [panel, setPanel] = useState<Panel>(
     initial === "optimizer" ? "goals" : null,
   );
-  const [mobile, setMobile] = useState(false);
   const [catalogQuery, searchCatalog] = useState("");
   const [comparison, setComparison] = useState<string>();
   const [browsers, setBrowsers] = useState<
@@ -276,7 +294,10 @@ function Workbench({
   };
   const slot = browse.slot;
   function updateBrowser(change: Partial<typeof browse>) {
-    setBrowsers((all) => ({ ...all, [browserKey]: { ...browse, ...change } }));
+    setBrowsers((all) => ({
+      ...all,
+      [browserKey]: { ...(all[browserKey] ?? browse), ...change },
+    }));
   }
   function setSlot(slot: string) {
     updateBrowser({ slot });
@@ -294,6 +315,7 @@ function Workbench({
   const local = useRef<ReturnType<typeof readLocal> | null>(null);
   const [removeId, remove] = useState("");
   const [openId, open] = useState("");
+  const [incoming, queue] = useState<LibraryEntry>();
 
   const stash = useRef(
     new Map<string, { draft: Draft; id: string; history: Draft[] }>(),
@@ -397,6 +419,10 @@ function Workbench({
   const changes = selected.filter(
     (i) => baseline.selected[i.slotName] !== i.id || draft.mods[i.id]?.length,
   );
+  const dirty = !sameDraft(
+    draft,
+    library.find((e) => e.id === openId)?.draft ?? baseline,
+  );
   const staleMods = selected.some((i) => !selectedOption(i, draft.mods[i.id]));
   const storageError =
     "Couldn’t write local storage. Check available space and browser settings.";
@@ -421,7 +447,6 @@ function Workbench({
     const pop = () => {
       const v = new URLSearchParams(location.search).get("view") || "planner";
       setView(views.some(([k]) => k === v) ? v : "planner");
-      setMobile(false);
       peek(undefined);
       setPanel(null);
     };
@@ -430,8 +455,6 @@ function Workbench({
   }, []);
   function nav(id: string) {
     setView(id);
-
-    setMobile(false);
     peek(undefined);
     setPanel(null);
     window.history[
@@ -480,7 +503,7 @@ function Workbench({
   function pick(s: string) {
     setSlot(s);
     peek(undefined);
-    const inventory = document.querySelector(".inventory");
+    const inventory = document.querySelector(".arsenal");
     if (
       inventory &&
       inventory.getBoundingClientRect().top > window.innerHeight - 215
@@ -557,7 +580,7 @@ function Workbench({
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  function load(entry: LibraryEntry) {
+  function load(entry: LibraryEntry, replaceDraft = false) {
     const c = characters.find((c) => c.id === entry.character);
     if (!c) {
       warn("This Guardian isn’t available.");
@@ -568,16 +591,11 @@ function Workbench({
       library.find(
         (e) => e.id === (c.id === hero ? openId : stash.current.get(c.id)?.id),
       )?.draft ?? baseDraft(items, c, sample);
-    if (
-      previous &&
-      !sameDraft(previous, source) &&
-      !window.confirm(
-        "Open this saved build and replace the unsaved draft for " +
-          c.className +
-          "?",
-      )
-    )
+    if (!replaceDraft && previous && !sameDraft(previous, source)) {
+      queue(entry);
+      setPanel("replace");
       return;
+    }
     switchHero(c.id);
     const { draft: next, missing } = restore(entry, items);
     const changed =
@@ -612,6 +630,10 @@ function Workbench({
         slot={s}
         active={slot === s}
         pinned={!!item && draft.pins.includes(item.id)}
+        changed={
+          !!item &&
+          (baseline.selected[s] !== item.id || !!draft.mods[item.id]?.length)
+        }
         onInspect={() => item && inspect(item)}
         onPick={() => pick(s)}
       />
@@ -686,16 +708,19 @@ function Workbench({
   );
   return (
     <>
+      <a className="skip" href="#planner-content">
+        Skip to content
+      </a>
       <header className="planner-top">
         <div className="planner-wrap top-row">
           <button className="wordmark" onClick={() => nav("planner")}>
-            <Image src="/icon.svg" width={36} height={34} alt="" />
+            <Image src="/icon.svg" width={34} height={34} alt="" />
             <span>
               D2 <b>Build Planner</b>
             </span>
           </button>
-          <nav className={mobile ? "opened" : ""}>
-            {views.map(([id, label], i) => {
+          <nav aria-label="Main">
+            {views.map(([id, label, short], i) => {
               const Glyph = viewIcons[i];
               return (
                 <button
@@ -703,8 +728,9 @@ function Workbench({
                   onClick={() => nav(id)}
                   aria-current={view === id ? "page" : undefined}
                 >
-                  <Glyph size={16} />
-                  {label}
+                  <Glyph size={17} aria-hidden="true" />
+                  <span className="long">{label}</span>
+                  <span className="short">{short}</span>
                 </button>
               );
             })}
@@ -712,8 +738,14 @@ function Workbench({
           <div className="account-tools">
             {signedIn ? (
               <>
+                {player && (
+                  <span className="player" title={player}>
+                    {player}
+                  </span>
+                )}
                 <button
                   title="Refresh inventory"
+                  aria-label="Refresh inventory"
                   className="square subtle"
                   onClick={reload}
                   disabled={busy}
@@ -721,122 +753,145 @@ function Workbench({
                   <RefreshCw className={busy ? "spinning" : ""} size={17} />
                 </button>
                 <form method="post" action="/api/auth/logout">
-                  <button className="outline">
+                  <button className="ghost" aria-label="Sign out">
                     <LogOut size={15} />
-                    Sign out
+                    <span className="long">Sign out</span>
                   </button>
                 </form>
               </>
             ) : (
-              <a className="outline connect" href="/api/auth/login">
-                <Link2 size={18} />
-                Connect Bungie
+              <a className="ghost connect" href="/api/auth/login">
+                <Link2 size={17} aria-hidden="true" />
+                <span>
+                  <span>
+                    Connect<span className="long"> Bungie</span>
+                  </span>
+                </span>
               </a>
             )}
-            <button
-              onClick={() => setMobile(!mobile)}
-              className="square subtle mobile-menu"
-              aria-label="Navigation"
-              aria-expanded={mobile}
-            >
-              <Menu size={20} />
-            </button>
           </div>
         </div>
       </header>
-      <div className="planner-wrap planner-body" data-view={view}>
+      <div
+        className="planner-wrap planner-body"
+        data-view={view}
+        id="planner-content"
+        tabIndex={-1}
+      >
         <div className={view === "planner" ? "observatory" : "desk"}>
-          {view !== "library" && (
-            <div className="title-row">
-              <div className="title-block">
-                <div className="meta">
-                  <Select
-                    icon={<ClassIcon cls={character.classType} />}
-                    label="Guardian"
-                    value={hero}
-                    onChange={switchHero}
-                  >
+          <div className="title-row">
+            <div className="title-block">
+              <div className="meta">
+                {view !== "library" && (
+                  <div className="guardians" role="group" aria-label="Guardian">
                     {characters.map((c) => (
-                      <option value={c.id} key={c.id}>
-                        {c.className}
-                      </option>
+                      <button
+                        key={c.id}
+                        aria-pressed={c.id === hero}
+                        title={c.className + " · " + c.light + " Power"}
+                        onClick={() => switchHero(c.id)}
+                      >
+                        <ClassIcon cls={c.classType} />
+                        <span>{c.className}</span>
+                        {characters.some(
+                          (o) => o !== c && o.className === c.className,
+                        ) && <small>{c.light}</small>}
+                      </button>
                     ))}
-                  </Select>
-                  <span className="meta-divider" />
-                  {sample ? (
-                    <span className="sample-label">Sample build</span>
-                  ) : (
-                    <span>
-                      Synced{" "}
-                      {new Date(data.fetchedAt).toLocaleTimeString([], {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </span>
-                  )}
-                  {view === "planner" && <Themes {...background} />}
-                </div>
-                {view === "planner" ? (
+                  </div>
+                )}
+                <span
+                  className="sync"
+                  data-tone={
+                    sample ? "sample" : stale || data.partial ? "warn" : "good"
+                  }
+                >
+                  {sample
+                    ? "Sample data"
+                    : busy
+                      ? "Refreshing…"
+                      : (stale
+                          ? "Last sync "
+                          : data.partial
+                            ? "Partial sync "
+                            : "Synced ") +
+                        new Date(data.fetchedAt).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                </span>
+                {view === "planner" && <Themes {...background} />}
+              </div>
+              {view === "planner" ? (
+                <div className="build-title">
                   <button
                     className="project-name"
+                    title="Rename build"
                     onClick={() => {
                       edit(draft.name);
                       setPanel("rename");
                     }}
                   >
                     <h1>{draft.name}</h1>
-                    <Pencil size={16} />
+                    <Pencil size={16} aria-hidden="true" />
                   </button>
-                ) : (
-                  <h1>{views.find(([id]) => id === view)?.[1]}</h1>
-                )}
-              </div>
-              {view === "planner" && (
-                <div className="title-actions">
-                  <button
-                    className="subtle square"
-                    title="Undo"
-                    aria-label="Undo"
-                    disabled={!history.length}
-                    onClick={() => {
-                      replace(history[history.length - 1]);
-                      setHistory(history.slice(0, -1));
-                    }}
-                  >
-                    <Undo2 size={17} />
-                  </button>
-                  <button
-                    className="subtle square"
-                    title="Reset build"
-                    aria-label="Reset build"
-                    onClick={() => setPanel("reset")}
-                  >
-                    <RotateCcw size={16} />
-                  </button>
-                  <span className="meta-divider" />
-                  <button
-                    className="outline"
-                    onClick={() => setPanel("compare")}
-                  >
-                    <Eye size={17} />
-                    Compare
-                    {changes.length > 0 ? " (" + changes.length + ")" : ""}
-                  </button>
-                  <button
-                    className="primary"
-                    disabled={!ready || savingDisabled || problem}
-                    onClick={() => {
-                      edit(draft.name);
-                      setPanel("save");
-                    }}
-                  >
-                    <Bookmark size={16} />
-                    Save build
-                  </button>
+                  <span className="draft-state" data-dirty={dirty || undefined}>
+                    {dirty
+                      ? "Unsaved draft"
+                      : openId
+                        ? "Saved"
+                        : "Equipped gear"}
+                  </span>
                 </div>
+              ) : (
+                <h1>{views.find(([id]) => id === view)?.[1]}</h1>
               )}
             </div>
-          )}
+            {view === "planner" && (
+              <div className="title-actions">
+                <button
+                  className="subtle square"
+                  title="Undo"
+                  aria-label="Undo"
+                  disabled={!history.length}
+                  onClick={() => {
+                    replace(history[history.length - 1]);
+                    setHistory(history.slice(0, -1));
+                  }}
+                >
+                  <Undo2 size={18} />
+                </button>
+                <button
+                  className="subtle square"
+                  title="Reset build"
+                  aria-label="Reset build"
+                  onClick={() => setPanel("reset")}
+                >
+                  <RotateCcw size={17} />
+                </button>
+                <button className="ghost" onClick={() => setPanel("compare")}>
+                  <Scale size={16} aria-hidden="true" />
+                  Compare
+                  {changes.length > 0 && (
+                    <span className="count">{changes.length}</span>
+                  )}
+                </button>
+                <button
+                  className="ghost save"
+                  disabled={!ready || savingDisabled || problem}
+                  onClick={() => {
+                    edit(draft.name);
+                    setPanel("save");
+                  }}
+                >
+                  <Bookmark size={16} aria-hidden="true" />
+                  <span>
+                    Save<span className="long"> build</span>
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
           {tagError && (
             <div className="notice">Tags cannot be saved on this device.</div>
           )}
@@ -844,11 +899,14 @@ function Workbench({
             data.partial ||
             data.manifestMissingDefinitionCount > 0 ||
             problem) && (
-            <div className="notice">
-              {warning ||
-                (problem
-                  ? "Incomplete gear or unavailable mods. Select replacement pieces or reset."
-                  : "Partial inventory or stale definitions. Check Bungie before relying on these results.")}
+            <div className="notice" role="status">
+              <CircleAlert size={17} aria-hidden="true" />
+              <span>
+                {warning ||
+                  (problem
+                    ? "Incomplete gear or unavailable mods. Select replacement pieces or reset."
+                    : "Partial inventory or stale definitions. Check Bungie before relying on these results.")}
+              </span>
               {savingDisabled && (
                 <button
                   onClick={() => {
@@ -864,41 +922,58 @@ function Workbench({
           )}
           {view === "planner" && (
             <div className="workspace">
-              <section className="stage" aria-label="Draft loadout">
-                <div className="weapons">
+              <div className="stage">
+                <Stage3D
+                  key={hero}
+                  theme={background.active}
+                  armor={armor}
+                  female={character.genderType === 1}
+                  poster={
+                    sample &&
+                    armor.length === 5 &&
+                    armor.every((i) => i.isEquipped && i.characterId === hero)
+                      ? character.className.toLowerCase()
+                      : undefined
+                  }
+                />
+                <section className="rail weapons" aria-label="Weapons in draft">
                   <Subclass
                     item={subclass}
                     onPick={() => setPanel("subclass")}
                   />
-                  <h2 className="section-rule">Weapons</h2>
+                  <h2>Weapons</h2>
                   {WEAPONS.map(renderSlot)}
-                </div>
-                <div className="armor-list">
-                  <h2 className="section-rule">Armor</h2>
-                  <div className="armors">{SLOTS.map(renderSlot)}</div>
-                </div>
-              </section>
-              <Stage3D
-                key={hero}
-                theme={background.active}
-                armor={armor}
-                female={character.genderType === 1}
-                poster={
-                  sample &&
-                  armor.length === 5 &&
-                  armor.every((i) => i.isEquipped && i.characterId === hero)
-                    ? character.className.toLowerCase()
-                    : undefined
-                }
-              />
-              <aside className="stats-pane">
-                <div className="stat-header">
+                </section>
+                <section className="rail armors" aria-label="Armor in draft">
+                  <h2>Armor</h2>
+                  {SLOTS.map(renderSlot)}
+                </section>
+              </div>
+              <div className="quickbar">
+                <span className="quick-stats" aria-hidden="true">
+                  {order.map((i) => (
+                    <span
+                      key={i}
+                      data-short={points[i] < draft.targets[i] || undefined}
+                    >
+                      <StatIcon index={i} />
+                      <b>{points[i]}</b>
+                    </span>
+                  ))}
+                </span>
+                <button className="primary" onClick={() => run(draft)}>
+                  <Sparkles size={16} aria-hidden="true" />
+                  Optimize
+                </button>
+              </div>
+              <aside className="stats-pane" aria-label="Armor stats">
+                <div className="rule">
                   <h2>Armor stats</h2>
                   <button
                     className="text-link"
                     onClick={() => setPanel("goals")}
                   >
-                    <SlidersHorizontal size={15} />
+                    <SlidersHorizontal size={15} aria-hidden="true" />
                     Edit targets
                   </button>
                 </div>
@@ -908,7 +983,17 @@ function Workbench({
                   targets={draft.targets}
                   edit={() => setPanel("goals")}
                 />
-                <div className="stat-status" aria-live="polite">
+                <div
+                  className="stat-status"
+                  aria-live="polite"
+                  data-tone={
+                    canPreview
+                      ? "preview"
+                      : problem || misses.length || missedSets.length
+                        ? "short"
+                        : undefined
+                  }
+                >
                   {canPreview ? (
                     "Preview · " + preview.name
                   ) : problem ? (
@@ -917,11 +1002,11 @@ function Workbench({
                     [
                       ...misses,
                       ...missedSets.map(([n, c]) => n + " ×" + c + " needed"),
-                    ].join("  ·  ")
+                    ].join(" · ")
                   ) : draft.targets.some(Boolean) ||
                     Object.values(draft.sets).some(Boolean) ? (
                     <>
-                      <Check size={14} /> Targets met
+                      <Check size={14} aria-hidden="true" /> Targets met
                     </>
                   ) : (
                     "Set minimums to guide the search"
@@ -929,40 +1014,41 @@ function Workbench({
                   {points.some((n) => n > 200) && " · Over cap"}
                   {!sample && " · Estimated"}
                 </div>
-                <button
-                  className="sets-button"
-                  onClick={() => setPanel("sets")}
-                >
-                  <span>Set bonuses</span>
-                  <ChevronDown size={16} />
+                <button className="primary optimize" onClick={() => run(draft)}>
+                  <Sparkles size={17} aria-hidden="true" />
+                  Optimize armor
                 </button>
+                <div className="rule">
+                  <h2>Set bonuses</h2>
+                  <button
+                    className="text-link"
+                    onClick={() => setPanel("sets")}
+                  >
+                    Details
+                    <ChevronRight size={15} aria-hidden="true" />
+                  </button>
+                </div>
                 <div className="set-lines">
                   {activeSets.length ? (
                     activeSets.map((s) => (
                       <button key={s.name} onClick={() => setPanel("sets")}>
-                        <span className="set-mark">
-                          <GameImage path={s.perks[0]?.icon} />
-                        </span>
+                        <GameImage path={s.perks[0]?.icon} />
                         <span>
-                          {s.name}
-                          <span className="active-perks">
+                          <strong>{s.name}</strong>
+                          <small>
                             {s.perks
                               .filter((p) => p.requiredCount <= s.count)
                               .map((p) => p.name)
                               .join(" · ")}
-                          </span>
+                          </small>
                         </span>
-                        <small>{s.count} pieces</small>
+                        <b>{s.count} pieces</b>
                       </button>
                     ))
                   ) : (
-                    <span className="muted">No set bonuses active</span>
+                    <span className="quiet">No set bonuses active</span>
                   )}
                 </div>
-                <button className="primary optimize" onClick={() => run(draft)}>
-                  <Sparkles size={17} />
-                  Optimize armor
-                </button>
               </aside>
             </div>
           )}
@@ -1091,10 +1177,11 @@ function Workbench({
               sets: "Set bonuses",
               reset: "Reset build?",
               delete: "Delete saved build?",
+              replace: "Replace your unsaved draft?",
             }[panel]
           }
           close={() => setPanel(null)}
-          wide={panel === "results"}
+          wide={panel === "results" || panel === "compare"}
         >
           {(panel === "save" || panel === "rename") && (
             <form
@@ -1117,7 +1204,7 @@ function Workbench({
                 />
               </label>
               {panel === "save" && (
-                <p className="muted">
+                <p className="quiet">
                   Stored on this device in your {sample ? "sample" : "account"}{" "}
                   library. Your in-game loadouts won’t change.
                 </p>
@@ -1126,7 +1213,7 @@ function Workbench({
                 {panel === "save" && openId && (
                   <button
                     type="button"
-                    className="outline"
+                    className="ghost"
                     onClick={() => save(true)}
                   >
                     <Copy size={16} />
@@ -1143,6 +1230,27 @@ function Workbench({
               </div>
             </form>
           )}
+          {panel === "replace" && incoming && (
+            <>
+              <p>
+                Opening “{incoming.draft.name}” replaces the draft you haven’t
+                saved for{" "}
+                {characters.find((c) => c.id === incoming.character)?.className}
+                .
+              </p>
+              <div className="buttons">
+                <button className="ghost" onClick={() => setPanel(null)}>
+                  Keep my draft
+                </button>
+                <button
+                  className="primary"
+                  onClick={() => load(incoming, true)}
+                >
+                  Open saved build
+                </button>
+              </div>
+            </>
+          )}
           {panel === "delete" && (
             <>
               <p>
@@ -1150,7 +1258,7 @@ function Workbench({
                 from this device? Your in-game loadouts stay unchanged.
               </p>
               <div className="buttons">
-                <button className="outline" onClick={() => setPanel(null)}>
+                <button className="ghost" onClick={() => setPanel(null)}>
                   Cancel
                 </button>
                 <button
@@ -1180,7 +1288,7 @@ function Workbench({
                 pins? Saved builds stay in your library.
               </p>
               <div className="buttons">
-                <button className="outline" onClick={() => setPanel(null)}>
+                <button className="ghost" onClick={() => setPanel(null)}>
                   Cancel
                 </button>
                 <button
@@ -1200,6 +1308,7 @@ function Workbench({
           {panel === "goals" && (
             <Goals
               draft={draft}
+              current={totals(selected, draft, offset)}
               items={pool}
               onSave={(d, search) => {
                 const next = d.allowMods ? d : { ...d, mods: weaponMods };
@@ -1212,6 +1321,10 @@ function Workbench({
           {panel === "results" && request && (
             <Results
               request={request}
+              equipped={original}
+              current={totals(selected, draft, offset)}
+              selected={armor}
+              close={() => setPanel(null)}
               edit={() => setPanel("goals")}
               apply={apply}
             />
@@ -1219,108 +1332,116 @@ function Workbench({
           {panel === "subclass" && (
             <>
               <h3>{subclass?.name ?? "Unknown subclass"}</h3>
-              <p className="muted">
-                The current subclass stays fixed. These adjustments reflect the
-                difference between equipped armor and character totals.
+              <p className="quiet">
+                Your subclass stays as it is in game. These points are the
+                difference between your equipped armor and your character’s
+                totals.
               </p>
-              <div className="summary">
-                {order.map((i) => {
-                  const s = STATS[i];
-                  return (
-                    <span key={s}>
-                      <StatIcon index={i} />
-                      {s}
-                      <b>
-                        {offset[i] > 0 ? "+" : ""}
-                        {offset[i]}
-                      </b>
-                    </span>
-                  );
-                })}
-              </div>
-              {subclass?.sockets
-                .filter((s) => s.isVisible && s.isEnabled)
-                .map((s) => (
-                  <p className="sub-plug" key={s.index}>
-                    <GameImage path={s.icon} />
-                    {s.name}
-                  </p>
+              <div className="offsets">
+                {order.map((i) => (
+                  <span key={i}>
+                    <StatIcon index={i} />
+                    {STATS[i]}
+                    <b>
+                      {offset[i] > 0 ? "+" : ""}
+                      {offset[i]}
+                    </b>
+                  </span>
                 ))}
+              </div>
+              <ul className="sub-plugs" role="list">
+                {subclass?.sockets
+                  .filter((s) => s.isVisible && s.isEnabled)
+                  .map((s) => (
+                    <li key={s.index}>
+                      <GameImage path={s.icon} />
+                      {s.name}
+                    </li>
+                  ))}
+              </ul>
             </>
           )}
           {panel === "compare" && (
-            <>
-              <div className="diff-row">
-                <span>Stat</span>
-                <span>Equipped</span>
-                <span>Draft</span>
-                <span>Change</span>
+            <BuildDiff
+              columns={[
+                ["Equipped", original],
+                ["Draft", totals(selected, draft, offset)],
+              ]}
+              targets={draft.targets}
+            >
+              <div className="rule">
+                <h3>Changes to make in game</h3>
+                <span>{changes.length || "None"}</span>
               </div>
-              {order.map((i) => {
-                const s = STATS[i];
-                return (
-                  <div key={s} className="diff-row">
-                    <span>
-                      <StatIcon index={i} />
-                      {s}
-                    </span>
-                    <span>{original[i]}</span>
-                    <b>{points[i]}</b>
-                    <span
-                      className={
-                        points[i] >= original[i] ? "positive" : "negative"
-                      }
-                    >
-                      {points[i] > original[i] ? "+" : ""}
-                      {points[i] - original[i]}
-                    </span>
-                  </div>
-                );
-              })}
-              <h4>Changes to make</h4>
               {!changes.length ? (
-                <p className="muted">Your draft matches your equipped gear.</p>
+                <p className="quiet">Your draft matches your equipped gear.</p>
               ) : (
-                changes.map((i) => (
-                  <div className="plug-line" key={i.id}>
-                    <b>
-                      {i.slotName} · {i.name}
-                    </b>
-                    <small>
-                      {i.location}
-                      {draft.mods[i.id]?.map((m) => " · " + modLabel(i, m))}
-                    </small>
-                  </div>
-                ))
+                <ul className="piece-list" role="list">
+                  {changes.map((i) => {
+                    const was = equipped.find((e) => e.slotName === i.slotName);
+                    return (
+                      <li key={i.id}>
+                        <Icon item={i} small />
+                        <div>
+                          <small>{i.slotName}</small>
+                          <strong>{i.name}</strong>
+                          <small>
+                            {was && was.id !== i.id
+                              ? "Replaces " + was.name + " · "
+                              : "Equipped · "}
+                            {identify(i)}
+                          </small>
+                          {draft.mods[i.id]?.map((m) => (
+                            <small className="ice" key={m.index}>
+                              Insert {modLabel(i, m)}
+                            </small>
+                          ))}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
-              <p className="muted">Draft only. No gear has moved.</p>
-            </>
+              <p className="quiet">Draft only. No gear has moved.</p>
+            </BuildDiff>
           )}
 
           {panel === "sets" && (
             <>
+              {!sets.length && (
+                <p className="quiet">No armor sets in this draft.</p>
+              )}
               {sets.map((s) => (
-                <div key={s.name}>
-                  <h3>
-                    {s.name} · {s.count} pieces
-                  </h3>
-                  {s.perks.map((p) => (
-                    <div key={p.requiredCount} className="plug-line">
-                      <b
-                        className={
-                          s.count >= p.requiredCount ? "positive" : "muted"
-                        }
+                <section key={s.name}>
+                  <div className="rule">
+                    <h3>{s.name}</h3>
+                    <span>{s.count} pieces</span>
+                  </div>
+                  {s.perks.map((p) => {
+                    const on = s.count >= p.requiredCount;
+                    return (
+                      <div
+                        key={p.requiredCount}
+                        className="set-effect"
+                        data-on={on || undefined}
                       >
-                        <GameImage className="bonus-icon" path={p.icon} />
-                        {p.requiredCount} pieces · {p.name}
-                      </b>
-                      <p>{p.description}</p>
-                    </div>
-                  ))}
-                </div>
+                        <GameImage path={p.icon} />
+                        <p>
+                          <strong>
+                            {p.requiredCount} pieces · {p.name}
+                            {on
+                              ? " · Active"
+                              : " · " + (p.requiredCount - s.count) + " more"}
+                          </strong>
+                          {p.description}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </section>
               ))}
               <div className="buttons">
-                <button className="outline" onClick={() => setPanel("goals")}>
+                <button className="ghost" onClick={() => setPanel("goals")}>
                   Require a set
                 </button>
               </div>

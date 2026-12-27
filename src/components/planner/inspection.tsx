@@ -2,16 +2,19 @@ import { useState } from "react";
 import {
   ArrowLeft,
   ArrowLeftRight,
+  Ban,
   Check,
+  ImageOff,
   Link2,
   Pin,
   RotateCcw,
+  Sparkles,
   Tags,
   Undo2,
   X,
 } from "lucide-react";
 import { ITEM_TAGS, type ItemTag } from "@/lib/destiny/tags";
-import { game, itemStates } from "@/lib/planner/gear";
+import { game } from "@/lib/planner/gear";
 import {
   bonuses,
   selectedOption,
@@ -20,9 +23,9 @@ import {
   type Item,
   type Mod,
 } from "@/lib/planner/model";
-import { GameImage, Icon, Select, useDialog } from "./parts";
+import { GameImage, Icon, Select, statesBeyond, useDialog } from "./parts";
 import { Comparison, ItemStats } from "./item-stats";
-import { SocketBoard } from "./socket-board";
+import { useSocketBoard } from "./socket-board";
 import type { Summary } from "@/lib/planner/catalog";
 
 type Props = {
@@ -53,7 +56,7 @@ type Props = {
 function Art({ item }: { item: Item }) {
   const missing = (
     <div className="no-art">
-      <GameImage path={item.icon} />
+      <GameImage path={item.icon} fallback={<ImageOff size={28} />} />
       <span>Large image unavailable</span>
     </div>
   );
@@ -117,13 +120,13 @@ function Details({
     <section className="item-reading">
       {armor && energy && free != null && (
         <div className="energy">
-          <div className="line-title">
+          <div className="rule">
             <h3>Armor energy</h3>
             <span>
-              {energy.capacity - free} / {energy.capacity} used · {free} free
+              {energy.capacity - free} of {energy.capacity} used · {free} free
             </span>
           </div>
-          <div>
+          <div aria-hidden="true">
             {Array.from({ length: energy.capacity }, (_, i) => (
               <i key={i} className={i < energy.capacity - free ? "paid" : ""} />
             ))}
@@ -133,53 +136,65 @@ function Details({
       <ItemStats item={item} mods={mods} totals={totalsAfter} />
       {set && (
         <section>
-          <div className="line-title">
+          <div className="rule">
             <h3>{set.name}</h3>
             <span>
               {count(current)} → {count(replacement)} pieces
             </span>
           </div>
-          {set.perks.map((p) => (
-            <div className="set-effect" key={p.requiredCount}>
-              <GameImage path={p.icon} />
-              <p>
-                <strong>
-                  {p.requiredCount} · {p.name}{" "}
-                  {count(replacement) >= p.requiredCount ? " · Active" : ""}
-                </strong>
-                <br />
-                {p.description}
-              </p>
-            </div>
-          ))}
+          {set.perks.map((p) => {
+            const on = count(replacement) >= p.requiredCount;
+            return (
+              <div
+                className="set-effect"
+                key={p.requiredCount}
+                data-on={on || undefined}
+              >
+                <GameImage path={p.icon} />
+                <p>
+                  <strong>
+                    {p.requiredCount} pieces · {p.name}
+                    {on ? " · Active" : ""}
+                  </strong>
+                  {p.description}
+                </p>
+              </div>
+            );
+          })}
         </section>
       )}
       {data?.archetype && (
-        <p>
-          {data.archetype.name} · {data.archetype.description}
-        </p>
+        <section>
+          <div className="rule">
+            <h3>Archetype</h3>
+            <span>{data.archetype.name}</span>
+          </div>
+          <p className="quiet">{data.archetype.description}</p>
+        </section>
       )}
       {!inCatalog && (
-        <details className="appearance-data" open={armor}>
-          <summary>Appearance &amp; source</summary>
-          {cosmetic.map((c, i) => (
-            <span key={i}>
-              <GameImage path={c?.icon} />
-              {i ? "Shader" : "Ornament"} · {c?.name ?? "Unavailable"}
-            </span>
-          ))}
-          {item.masterwork && (
-            <span>
-              <GameImage path={item.masterwork.icon} />
-              {item.masterwork.name}
-            </span>
-          )}
-          <small>
+        <details className="fold">
+          <summary>Appearance and source</summary>
+          <ul className="looks" role="list">
+            {cosmetic.map((c, i) => (
+              <li key={i}>
+                <GameImage path={c?.icon} />
+                {i ? "Shader" : "Ornament"} · {c?.name ?? "Unavailable"}
+              </li>
+            ))}
+            {item.masterwork && (
+              <li>
+                <GameImage path={item.masterwork.icon} />
+                {item.masterwork.name}
+              </li>
+            )}
+          </ul>
+          <p className="quiet">
             {data?.source ?? "Drop source unavailable"} ·{" "}
             {item.baseArt === item.art || item.id.startsWith("sample-")
               ? "Base artwork"
               : "Definition artwork"}
-          </small>
+          </p>
         </details>
       )}
     </section>
@@ -232,6 +247,7 @@ export function Inspector({
     catalog?.onRoll(next);
     notify("");
   }
+  const { board, effect } = useSocketBoard({ item, mods, change });
   const copies = all.filter((i) => i.itemHash === item.itemHash);
   const matching = copies.filter((i) =>
     mods.every((m) =>
@@ -316,7 +332,7 @@ export function Inspector({
           )}
           {comparing && (
             <>
-              <button className="outline" onClick={() => invert(!flip)}>
+              <button className="ghost" onClick={() => invert(!flip)}>
                 Swap A/B
               </button>
               <button
@@ -342,90 +358,101 @@ export function Inspector({
           ) : (
             <div className="inspect-layout">
               <Art item={item} />
-              <div className="item-identity">
-                <div className="identity-stripe">
-                  <Icon item={item} />
-                  <div>
-                    <div className="item-kind">
-                      {[item.rarity, name, item.inspector?.ammoType]
-                        .filter(Boolean)
-                        .join("　/　")}
-                    </div>
-                    <h1>{item.name}</h1>
+              <header className="item-identity">
+                <Icon item={item} />
+                <div>
+                  <p className="item-kind">
+                    {[item.rarity, name, item.inspector?.ammoType]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                  <h1>{item.name}</h1>
+                  <div className="state-line">
+                    {item.damageType.name && (
+                      <span>
+                        <GameImage
+                          path={
+                            item.damageType.icon ??
+                            game.damage[item.damageType.name]?.icon
+                          }
+                        />
+                        {item.damageType.name}
+                      </span>
+                    )}
+                    {item.power != null && <b>{item.power} Power</b>}
+                    {catalog ? (
+                      <span>#{item.itemHash}</span>
+                    ) : (
+                      <>
+                        <span>{identify(item)}</span>
+                        {statesBeyond(item, identify(item)) && (
+                          <span className="states">
+                            {statesBeyond(item, identify(item))}
+                          </span>
+                        )}
+                      </>
+                    )}
+                    {inDraft && (
+                      <span className="in-draft">
+                        <Check size={14} aria-hidden="true" /> In draft
+                      </span>
+                    )}
                   </div>
+                  {item.flavor && <p className="flavor">{item.flavor}</p>}
                 </div>
-                <div className="state-line">
-                  {item.damageType.name && (
-                    <span>
-                      <GameImage
-                        path={
-                          item.damageType.icon ??
-                          game.damage[item.damageType.name]?.icon
-                        }
-                      />
-                      {item.damageType.name}
-                    </span>
-                  )}
-                  {item.power != null && <strong>{item.power} Power</strong>}
-                  {catalog ? (
-                    <span>#{item.itemHash}</span>
-                  ) : (
-                    <>
-                      <span>{identify(item)}</span>
-                      <span>{itemStates(item)}</span>
-                    </>
-                  )}
-                  {inDraft && (
-                    <span className="in-draft">
-                      <Check size={14} /> In draft
-                    </span>
-                  )}
-                </div>
-                {item.flavor && <p className="flavor">{item.flavor}</p>}
-              </div>
+              </header>
               <div className="socket-area">
-                <SocketBoard item={item} mods={mods} change={change} />
+                {board}
                 {catalog && (
                   <p className="quiet">
-                    Manifest pool · class, version and drop restrictions may
-                    apply. Enhanced variants require separate verification.{" "}
+                    Choices come from the public manifest. They do not prove
+                    that a roll can drop: class, version and activity rules may
+                    apply. Enhanced variants need separate verification.{" "}
                     {game.version}
                   </p>
                 )}
-                {used?.length ? <p>Saved in {used.join(", ")}</p> : null}
+                {used?.length ? (
+                  <p className="quiet">Saved in {used.join(", ")}</p>
+                ) : null}
               </div>
-              <Details
-                item={item}
-                all={all}
-                draft={draft}
-                mods={mods}
-                offset={offset}
-              />
+              <div className="inspect-side">
+                {effect}
+                <Details
+                  item={item}
+                  all={all}
+                  draft={draft}
+                  mods={mods}
+                  offset={offset}
+                />
+              </div>
             </div>
           )}
         </div>
         <div className="inspect-foot">
           {showTags && (
-            <div className="tag-tray" aria-label="Local tags">
+            <div className="tag-tray" role="group" aria-label="Local tags">
               {ITEM_TAGS.map((tag) => (
                 <button
-                  className="outline"
+                  className="chip"
                   key={tag}
-                  aria-pressed={tags?.includes(tag)}
+                  aria-pressed={!!tags?.includes(tag)}
                   disabled={!toggle}
                   onClick={() => toggle?.(tag)}
                 >
                   {tag}
                 </button>
               ))}
-              {!toggle && <span>Tag storage unavailable</span>}
+              <span className="quiet">
+                {toggle
+                  ? "Stored on this device only."
+                  : "Tag storage unavailable"}
+              </span>
             </div>
           )}
-          {message && <span role="status">{message}</span>}
-          {catalog ? (
-            <>
+          <div className="foot-tools">
+            {catalog ? (
               <button
-                className="outline"
+                className="ghost"
                 onClick={async () => {
                   try {
                     await navigator.clipboard.writeText(location.href);
@@ -437,90 +464,95 @@ export function Inspector({
               >
                 <Link2 size={16} /> Share roll
               </button>
-              {matching.length > 0 ? (
-                <button
-                  className="outline"
-                  onClick={() => catalog.owned(matching[0])}
-                >
-                  Inspect match ({matching.length})
-                </button>
-              ) : (
-                <span>No matching copies</span>
-              )}
-            </>
-          ) : (
-            <>
+            ) : (
               <button
-                className="outline"
+                className="ghost"
                 aria-expanded={showTags}
                 onClick={() => tagPanel(!showTags)}
               >
-                <Tags size={17} /> Tags{tags?.length ? " · " + tags.length : ""}
+                <Tags size={16} /> Tags{tags?.length ? " · " + tags.length : ""}
               </button>
-              {!weapon && (
-                <>
-                  <button
-                    className="outline"
-                    disabled={!!issue && !pinned}
-                    onClick={pin}
-                  >
-                    <Pin size={15} />
-                    {pinned ? "Unpin" : "Pin"}
-                  </button>
-                  <button className="outline" onClick={exclude}>
-                    {draft.excluded.includes(item.id) ? "Include" : "Exclude"}
-                  </button>
-                </>
-              )}
-            </>
-          )}
-          <span className="spacer" />
-          {mods.length > 0 || undo.length > 0 ? (
-            <>
-              <button
-                className="square subtle"
-                disabled={!undo.length}
-                title="Undo choice"
-                aria-label="Undo choice"
-                onClick={() => change(undo[undo.length - 1], true)}
-              >
-                <Undo2 size={17} />
-              </button>
-              <button
-                className="outline"
-                disabled={!mods.length}
-                onClick={() => change([])}
-              >
-                <RotateCcw size={15} /> Reset roll
-              </button>
-            </>
-          ) : null}
-          {catalog ? (
-            <span className="quiet">Estimated · static effects only</span>
-          ) : (
-            <>
-              {!weapon && !issue && (
-                <button className="outline" onClick={tryPiece}>
-                  Try this piece
+            )}
+            {!catalog && !weapon && (
+              <>
+                <button
+                  className="ghost"
+                  disabled={!!issue && !pinned}
+                  aria-pressed={pinned}
+                  onClick={pin}
+                >
+                  <Pin size={16} />
+                  {pinned ? "Unpin" : "Pin"}
                 </button>
-              )}
-              {issue ? (
-                <span>{issue}</span>
-              ) : inDraft && !changed ? (
-                <button className="primary" onClick={close}>
-                  Done
+                <button
+                  className="ghost"
+                  aria-pressed={draft.excluded.includes(item.id)}
+                  title="Leave this piece out of optimizer results"
+                  onClick={exclude}
+                >
+                  <Ban size={16} />
+                  {draft.excluded.includes(item.id) ? "Include" : "Exclude"}
                 </button>
-              ) : (
+              </>
+            )}
+            <button
+              className="ghost"
+              disabled={!undo.length}
+              aria-label="Undo choice"
+              onClick={() => change(undo[undo.length - 1], true)}
+            >
+              <Undo2 size={16} /> Undo
+            </button>
+            <button
+              className="ghost"
+              disabled={!mods.length}
+              aria-label="Reset roll"
+              onClick={() => change([])}
+            >
+              <RotateCcw size={16} /> Reset
+            </button>
+            {!catalog && !weapon && !issue && (
+              <button
+                className="ghost"
+                title="Optimize with and without this piece"
+                aria-label="Try this piece"
+                onClick={tryPiece}
+              >
+                <Sparkles size={16} /> Try
+              </button>
+            )}
+          </div>
+          <div className="foot-main">
+            <span className="foot-note" role="status">
+              {message}
+            </span>
+            {catalog ? (
+              matching.length > 0 ? (
                 <button
                   className="primary"
-                  disabled={!selectedOption(item, mods)}
-                  onClick={() => swap?.(mods)}
+                  onClick={() => catalog.owned(matching[0])}
                 >
-                  {inDraft ? "Apply preview" : "Use in draft"}
+                  Inspect your copy ({matching.length})
                 </button>
-              )}
-            </>
-          )}
+              ) : (
+                <span>You have no matching copy</span>
+              )
+            ) : issue ? (
+              <span>{issue}</span>
+            ) : inDraft && !changed ? (
+              <button className="primary" onClick={close}>
+                Done
+              </button>
+            ) : (
+              <button
+                className="primary"
+                disabled={!selectedOption(item, mods)}
+                onClick={() => swap?.(mods)}
+              >
+                {inDraft ? "Apply preview" : "Use in draft"}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </dialog>

@@ -1,0 +1,546 @@
+/* Inventory, planner tray, Vault Clean and Armory. */
+.planner .arsenal {
+  scroll-margin-top: 8px;
+}
+.planner .arsenal[data-tray] {
+  margin-top: 22px;
+}
+.planner .browser-tools {
+  position: relative;
+  z-index: 4;
+  background: var(--bg);
+}
+@media (min-width: 1001px) and (min-height: 700px) {
+  .planner .arsenal:not([data-tray], .catalog) .browser-tools {
+    position: sticky;
+    top: 0;
+  }
+}
+.planner .search-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 0;
+}
+.planner .search-row .finder {
+  flex: 1 1 200px;
+}
+.planner .slot-list {
+  display: flex;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--line-strong);
+}
+.planner .slot-list button {
+  position: relative;
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  color: var(--soft);
+  font-weight: 520;
+}
+.planner .slot-list small {
+  margin-left: 3px;
+  color: #9ba7b7;
+  font-size: 12px;
+}
+.planner .slot-list button:hover {
+  color: var(--paper);
+}
+.planner .slot-list button[aria-pressed="true"] {
+  color: var(--gold);
+}
+.planner .slot-list button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 8px 0;
+  height: 2px;
+  background: var(--gold);
+}
+.planner .slot-list button:focus-visible {
+  outline-offset: -3px;
+}
+.planner .filter-panel {
+  display: grid;
+  gap: 14px 28px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  max-height: 46dvh;
+  margin-bottom: 8px;
+  padding: 16px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  scrollbar-width: thin;
+}
+.planner .filter-panel > div {
+  display: flex;
+  align-content: flex-start;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.planner .filter-panel h3 {
+  flex-basis: 100%;
+  font-size: 15px;
+}
+.planner .chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--soft);
+  font-size: 13px;
+}
+.planner .slot-section {
+  padding-top: 16px;
+}
+.planner .gear-matrix {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 16px 10px;
+}
+.planner .gear-cell {
+  position: relative;
+  min-width: 0;
+}
+.planner .open-gear {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 6px 2px;
+  text-align: center;
+}
+.planner .open-gear .tile-icon {
+  width: 72px;
+}
+.planner .gear-cell .open-gear:hover {
+  background: #ffffff0d;
+}
+.planner .cell-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.3;
+}
+.planner .cell-info em {
+  color: var(--ice);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 600;
+}
+.planner .cell-info strong {
+  font-size: 13.5px;
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+.planner .cell-info small {
+  color: var(--soft);
+  font-size: 12.5px;
+}
+.planner .cell-info small svg {
+  display: inline;
+  margin-left: 4px;
+  color: var(--gold);
+  vertical-align: -1px;
+}
+.planner .cell-info .ice,
+.planner .cell-info small.ice {
+  color: var(--ice);
+}
+.planner .cell-info small.hit {
+  color: var(--gold);
+}
+/* A draft item gets corner brackets, so it never looks like a masterwork rim. */
+.planner .gear-cell[data-draft] .open-gear {
+  background:
+    linear-gradient(var(--ice), var(--ice)) 0 0/14px 2px,
+    linear-gradient(var(--ice), var(--ice)) 0 0/2px 14px,
+    linear-gradient(var(--ice), var(--ice)) 100% 0/14px 2px,
+    linear-gradient(var(--ice), var(--ice)) 100% 0/2px 14px,
+    #8fe4ef14;
+  background-repeat: no-repeat;
+}
+.planner .gear-cell[data-paired] .open-gear {
+  background: #f4cb8224;
+  box-shadow: inset 0 0 0 2px var(--gold);
+}
+.planner .gear-cell[data-excluded] .tile-icon {
+  filter: grayscale(1) brightness(0.7);
+}
+.planner .tile-tip {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  z-index: 6;
+  display: grid;
+  gap: 5px;
+  width: 240px;
+  padding: 11px 13px;
+  transform: translateX(-50%);
+  border: 1px solid var(--line-strong);
+  border-top: 2px solid var(--gold);
+  background: var(--raised);
+  box-shadow: 0 10px 30px #000b;
+  color: var(--soft);
+  font-size: 13px;
+  pointer-events: none;
+}
+.planner .tile-tip strong {
+  color: var(--paper);
+  font-size: 14.5px;
+}
+.planner .pick-copy {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--gold);
+  background: #0a0f17f2;
+  color: var(--gold);
+  font: 600 22px/1 var(--display);
+}
+.planner .pick-copy:disabled {
+  border-color: var(--line);
+  color: #8793a5;
+}
+.planner .pick-copy[aria-pressed="true"] {
+  background: var(--gold);
+  color: var(--gold-ink);
+}
+.planner .pair-rail {
+  position: sticky;
+  bottom: calc(var(--tabs) + 12px);
+  z-index: 5;
+  order: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 60px;
+  margin: 16px auto 0;
+  padding: 8px 16px;
+  border: 1px solid var(--gold);
+  background: var(--raised);
+  box-shadow: 0 10px 40px #000c;
+}
+.planner .arsenal[data-picking] {
+  display: flex;
+  flex-direction: column;
+}
+.planner .pair-rail .chip b {
+  color: var(--gold);
+  font: 600 17px/1 var(--display);
+}
+.planner .pair-rail .clip {
+  max-width: min(230px, 46vw);
+}
+.planner .more-gear {
+  display: flex;
+  margin: 24px auto 0;
+}
+.planner .blank {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 52px 18px;
+  text-align: center;
+}
+.planner .blank p {
+  color: var(--soft);
+}
+.planner .blank > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+.planner .blank .ghost {
+  margin-top: 8px;
+}
+
+/* Rows */
+.planner .arsenal[data-list] .gear-matrix {
+  display: block;
+}
+.planner .arsenal[data-list] .gear-cell {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+.planner .arsenal[data-list] .open-gear {
+  flex: 1;
+  flex-direction: row;
+  gap: 16px;
+  min-width: 0;
+  padding: 9px 8px;
+  text-align: left;
+}
+.planner .arsenal[data-list] .tile-icon {
+  width: 52px;
+}
+.planner .arsenal[data-list] .cell-info {
+  flex: 1 1 38%;
+}
+.planner .arsenal[data-list] .cell-info strong {
+  font-size: 15px;
+}
+.planner .arsenal[data-list] .pick-copy {
+  position: static;
+  flex: none;
+}
+.planner .cell-more {
+  display: grid;
+  flex: 1 1 50%;
+  color: var(--soft);
+  font-size: 13px;
+}
+.planner .cell-more .states {
+  color: var(--paper);
+}
+
+/* Vault Clean. Shields mark hard protection; plain text is only advice. */
+.planner .review > p {
+  color: var(--soft);
+}
+.planner .review-groups {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin: 14px 0 8px;
+}
+.planner .review-groups button {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-content: start;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--tone);
+  background: var(--surface);
+  text-align: left;
+}
+.planner [data-group] {
+  --tone: var(--soft);
+}
+.planner [data-group="Review"] {
+  --tone: var(--bad);
+}
+.planner [data-group="Verify"] {
+  --tone: var(--gold);
+}
+.planner [data-group="Protected"] {
+  --tone: var(--good);
+}
+.planner .review-groups button:hover {
+  background: var(--raised);
+}
+.planner .review-groups button[aria-pressed="true"] {
+  border-color: var(--gold);
+  background: #f4cb821f;
+}
+.planner .review-groups b {
+  color: var(--tone);
+  font: 600 28px/1 var(--display);
+}
+.planner .review-groups strong {
+  font-size: 15px;
+  font-weight: 580;
+}
+.planner .review-groups small {
+  grid-column: 1/-1;
+  color: var(--soft);
+  font-size: 13px;
+}
+.planner .reasons {
+  display: flex;
+  flex: 1 1 56%;
+  flex-wrap: wrap;
+  gap: 5px 7px;
+  font-size: 13px;
+}
+.planner .reasons span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-left: 2px solid var(--tone);
+  background: #ffffff0f;
+}
+.planner .reasons svg {
+  flex: none;
+  color: var(--tone);
+}
+.planner .copy-group {
+  margin: 10px 0;
+  border-left: 2px solid var(--gold);
+  background: #ffffff08;
+}
+.planner .copy-group > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.planner .copy-group > div:first-child svg {
+  display: inline;
+  vertical-align: -2px;
+}
+
+/* Armory */
+.planner .catalog .browser-tools {
+  margin-bottom: 14px;
+}
+.planner .catalog-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr));
+  gap: 8px;
+}
+.planner .catalog-grid > button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  text-align: left;
+}
+.planner .catalog-grid > button:hover {
+  border-color: var(--gold);
+  background: var(--raised);
+}
+.planner .catalog-grid strong {
+  font-size: 15px;
+}
+.planner .catalog-grid small img {
+  display: inline;
+  width: 14px;
+  height: 14px;
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+.planner .pages {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin-top: 24px;
+  color: var(--soft);
+}
+.planner .searching {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  padding: 44px 0;
+  color: var(--soft);
+}
+.planner .searching p {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+@media (max-width: 720px) {
+  .planner .search-row {
+    display: grid;
+    grid-template-columns: repeat(12, 1fr);
+    gap: 6px;
+  }
+  .planner .search-row > * {
+    grid-column: span 6;
+    padding-inline: 10px;
+  }
+  .planner .search-row > .planner-select {
+    padding: 0;
+  }
+  .planner .search-row > .finder {
+    grid-column: 1/-1;
+  }
+  .planner .search-row > .square {
+    grid-column: span 2;
+    width: 100%;
+    padding: 0;
+  }
+  .planner .search-row > .square + .ghost {
+    grid-column: span 10;
+  }
+  .planner .search-row > .planner-select + .planner-select,
+  .planner .search-row > .planner-select + .planner-select ~ .square + .ghost {
+    grid-column: span 5;
+  }
+  .planner .search-row > .planner-select + .ghost:not(.square) {
+    grid-column: 1/-1;
+  }
+  .planner .catalog .search-row > .planner-select {
+    grid-column: 1/-1;
+  }
+  .planner .slot-list {
+    margin-inline: calc(-1 * clamp(14px, 3.2vw, 52px));
+    padding-inline: 6px;
+  }
+  .planner .filter-panel {
+    max-height: none;
+    padding: 12px;
+  }
+  .planner .gear-matrix {
+    grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
+    gap: 10px 4px;
+  }
+  .planner .open-gear .tile-icon {
+    width: 64px;
+  }
+  .planner .tile-tip {
+    display: none;
+  }
+  .planner .arsenal[data-list] .open-gear {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding-inline: 4px;
+  }
+  .planner .arsenal[data-list] .cell-info {
+    flex: 1 1 calc(100% - 70px);
+  }
+  .planner :is(.cell-more, .reasons) {
+    flex: 1 1 100%;
+  }
+  .planner .review-groups {
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .planner .review-groups button {
+    padding: 9px 11px;
+  }
+  .planner .review-groups small {
+    font-size: 12.5px;
+  }
+  .planner .pair-rail {
+    width: 100%;
+    padding: 8px 10px;
+  }
+  .planner .pair-rail .chip {
+    flex: 1 1 40%;
+    justify-content: center;
+    min-width: 0;
+  }
+  .planner .pair-rail .clip {
+    min-width: 0;
+  }
+  .planner .pair-rail .primary {
+    flex: 1 1 100%;
+  }
+}

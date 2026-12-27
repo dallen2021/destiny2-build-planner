@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Search } from "lucide-react";
+import { Crosshair, Search } from "lucide-react";
 import type { catalogSearch, catalogDetail } from "@/lib/planner/catalog";
 import type { Item, Draft } from "@/lib/planner/model";
 import { game } from "@/lib/planner/gear";
@@ -94,53 +94,79 @@ export function Armory({
       visit(new URLSearchParams());
     }
   }
+  function turn(next: number) {
+    page(next);
+    window.scrollTo(0, 0);
+  }
+  const asked = perks
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
   return (
-    <section className="inventory arsenal full catalog">
-      <div className="search-row">
-        <label className="finder">
-          <Search size={16} />
-          <input
-            aria-label="Search Armory"
-            type="search"
-            placeholder="Name, weapon type, hash…"
-            value={q}
-            maxLength={100}
-            onChange={(e) => {
-              query(e.target.value);
+    <section className="arsenal catalog" aria-label="Armory">
+      <div className="browser-tools">
+        <div className="search-row">
+          <label className="finder">
+            <Search size={16} aria-hidden="true" />
+            <input
+              aria-label="Search Armory"
+              type="search"
+              placeholder="Name, type or hash"
+              value={q}
+              maxLength={100}
+              onChange={(e) => {
+                query(e.target.value);
+                page(0);
+              }}
+            />
+          </label>
+          <label className="finder">
+            <Crosshair size={16} aria-hidden="true" />
+            <input
+              aria-label="Find roll"
+              aria-describedby="roll-help"
+              type="search"
+              value={perks}
+              maxLength={160}
+              placeholder="Perks, e.g. Explosive Payload, Firefly"
+              onChange={(e) => {
+                filter(e.target.value);
+                page(0);
+              }}
+            />
+          </label>
+          <Select
+            label="Item type"
+            value={kind}
+            onChange={(v) => {
+              choose(v);
               page(0);
             }}
-          />
-        </label>
-        <label className="finder">
-          <input
-            aria-label="Find roll"
-            type="search"
-            value={perks}
-            maxLength={160}
-            placeholder="Find roll · e.g. Explosive Payload, Firefly"
-            onChange={(e) => {
-              filter(e.target.value);
-              page(0);
-            }}
-          />
-        </label>
-        <Select
-          label="Item type"
-          value={kind}
-          onChange={(v) => {
-            choose(v);
-            page(0);
-          }}
-        >
-          <option value="">All gear</option>
-          <option value="weapon">Weapons</option>
-          <option value="armor">Armor</option>
-        </Select>
+          >
+            <option value="">All gear</option>
+            <option value="weapon">Weapons</option>
+            <option value="armor">Armor</option>
+          </Select>
+        </div>
+        {asked.length > 1 && (
+          <div className="chips">
+            <span>Must roll together:</span>
+            {asked.slice(0, 4).map((p, i) => (
+              <span className="chip" key={i}>
+                {p}
+              </span>
+            ))}
+            {asked.length > 4 && (
+              <span className="negative">Only the first four are used.</span>
+            )}
+          </div>
+        )}
+        <p className="quiet" id="roll-help">
+          Every public weapon and armor definition. Separate up to four perks
+          with commas. A match means the perks fit in different sockets, not
+          that the roll can drop.
+        </p>
       </div>
-      <p className="quiet">
-        Public definitions · Find up to four perks separated by commas. Matches
-        use distinct sockets in the manifest pool. Drop eligibility can vary.
-      </p>
       {hash && !data && (
         <div role="status" className="notice">
           {entry.answer?.error ? "Definition unavailable" : "Loading item…"}
@@ -180,25 +206,32 @@ export function Armory({
         />
       )}
       {search.answer?.error ? (
-        <div className="blank">
-          Couldn’t load Armory.{" "}
-          <button className="outline" onClick={search.retry}>
+        <div className="blank" role="alert">
+          <h3>Couldn’t load the Armory</h3>
+          <p>Check your connection and try again.</p>
+          <button className="ghost" onClick={search.retry}>
             Retry
           </button>
         </div>
       ) : !list ? (
-        <p role="status">Searching definitions…</p>
+        <p className="searching" role="status">
+          Searching definitions…
+        </p>
       ) : (
         <>
-          <div className="line-title">
-            <h3>{list.count.toLocaleString("en")} definitions</h3>
-            <small>{list.version}</small>
+          <div className="rule">
+            <h2 role="status">
+              {list.count.toLocaleString("en")}{" "}
+              {list.count === 1 ? "definition" : "definitions"}
+            </h2>
+            <span>Manifest {list.version.split("-")[0]}</span>
           </div>
           {!list.count && (
             <div className="blank">
-              No matching definitions.{" "}
+              <h3>No matching definitions</h3>
+              <p>Check the spelling, or search with fewer perks.</p>
               <button
-                className="text-link"
+                className="ghost"
                 onClick={() => {
                   query("");
                   filter("");
@@ -206,7 +239,7 @@ export function Armory({
                   page(0);
                 }}
               >
-                Clear filters
+                Clear all
               </button>
             </div>
           )}
@@ -215,17 +248,32 @@ export function Armory({
               const count = items.filter((a) => a.itemHash === i.hash).length;
               return (
                 <button key={i.hash} onClick={() => open(i.hash)}>
-                  <GameImage path={i.icon} />
-                  <span>
-                    <small>
-                      {i.type} · {i.damage ?? i.slot}
-                    </small>
-                    <strong className={i.rarity === "Exotic" ? "gold" : ""}>
+                  <span
+                    className="tile-icon"
+                    data-rarity={i.rarity.toLowerCase()}
+                  >
+                    <GameImage path={i.icon} className="tile-face" />
+                  </span>
+                  <span className="cell-info">
+                    <strong data-exotic={i.rarity === "Exotic" || undefined}>
                       {i.name}
                     </strong>
                     <small>
+                      {i.damage && (
+                        <GameImage path={game.damage[i.damage]?.icon} />
+                      )}
+                      {[i.type, i.damage ?? i.slot]
+                        .filter((t, n, all) => t && all.indexOf(t) === n)
+                        .join(" · ")}
+                    </small>
+                    <small>
                       #{i.hash}
-                      {count ? " · " + count + " copies" : ""}
+                      {count > 0 && (
+                        <span className="ice">
+                          {" "}
+                          · {count} {count === 1 ? "copy" : "copies"} owned
+                        </span>
+                      )}
                     </small>
                   </span>
                 </button>
@@ -233,23 +281,26 @@ export function Armory({
             })}
           </div>
           {list.count > 40 && (
-            <div className="buttons">
+            <nav className="pages" aria-label="Results pages">
               <button
-                className="outline"
+                className="ghost"
                 disabled={!offset}
-                onClick={() => page(offset - 40)}
+                onClick={() => turn(offset - 40)}
               >
                 Previous
               </button>
-              {offset + 1}–{offset + list.results.length}
+              <span>
+                {offset + 1}–{offset + list.results.length} of{" "}
+                {list.count.toLocaleString("en")}
+              </span>
               <button
-                className="outline"
+                className="ghost"
                 disabled={list.count <= offset + 40}
-                onClick={() => page(offset + 40)}
+                onClick={() => turn(offset + 40)}
               >
                 Next
               </button>
-            </div>
+            </nav>
           )}
         </>
       )}

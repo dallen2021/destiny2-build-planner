@@ -1,4 +1,5 @@
 import { useState, type KeyboardEvent } from "react";
+import { Check, ChevronDown, Search } from "lucide-react";
 import type {
   NormalizedPlug as Plug,
   NormalizedSocket as Socket,
@@ -12,7 +13,29 @@ import {
 } from "@/lib/planner/gear";
 import { selectedOption, type Item, type Mod } from "@/lib/planner/model";
 import { GameImage, StatIcon } from "./parts";
-import { Check, ChevronDown } from "lucide-react";
+
+// Several sockets share the "Mod" role. An empty one names its real purpose.
+export function socketTitle(s: Socket) {
+  const role = labelSocket(s);
+  if (role !== "Mod") return role;
+  if (s.category?.includes("catalyst")) return "Catalyst";
+  return s.name.match(/^Empty (?!Mod )(.+) Socket$/)?.[1] ?? role;
+}
+function group(s: Socket) {
+  const title = socketTitle(s);
+  if (title === "Intrinsic") return "Intrinsic";
+  if (/^(Shader|Ornament)$/.test(title)) return "Appearance";
+  if (/Tracker|Memento/.test(title)) return "Trackers & mementos";
+  if (/Mod|mod|Masterwork|Catalyst|Tuning|Boost/.test(title))
+    return "Mods & upgrades";
+  return "Perks";
+}
+const groups = [
+  "Perks",
+  "Mods & upgrades",
+  "Trackers & mementos",
+  "Appearance",
+];
 
 function reason(item: Item, s: Socket, p: Plug, next: Mod[]) {
   if (!s.isEnabled || !p.isEnabled) return "Inactive socket or perk";
@@ -26,6 +49,20 @@ function reason(item: Item, s: Socket, p: Plug, next: Mod[]) {
       : "No verified stat change available";
   return "";
 }
+function impacts(item: Item, p: Plug) {
+  return Object.entries(p.investments ?? {})
+    .filter(
+      ([h]) => game.stats[+h] && item.stats.some((stat) => stat.hash === +h),
+    )
+    .map(([h, n]) => ({ hash: +h, n, name: game.stats[+h].name }));
+}
+const title = (p: Plug) => (p.enhanced ? "Enhanced " : "") + p.name;
+const options = (s: Socket): Plug[] => [
+  s,
+  ...s.reusablePlugs.filter((a) => a.plugHash !== s.plugHash && a.isVisible),
+];
+
+// Arrow keys move within a set of choices. Tab goes on to the next control.
 function move(e: KeyboardEvent<HTMLElement>) {
   const dx = (
     { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 } as Record<
@@ -33,17 +70,34 @@ function move(e: KeyboardEvent<HTMLElement>) {
       number
     >
   )[e.key];
-  if (!dx) return;
+  if (!dx || !(e.target instanceof HTMLButtonElement)) return;
   const choices = Array.from(
     e.currentTarget.querySelectorAll<HTMLButtonElement>("button"),
   );
-  const index = choices.indexOf(e.target as HTMLButtonElement);
+  const index = choices.indexOf(e.target);
   if (index < 0) return;
   e.preventDefault();
   choices[(index + dx + choices.length) % choices.length].focus();
 }
-type Highlight = { s: Socket; p: Plug };
-export function SocketBoard({
+function Face({ plug, round }: { plug: Plug; round?: boolean }) {
+  return (
+    <span className="plug-face" data-round={round || undefined}>
+      <GameImage
+        path={plug.icon}
+        fallback={
+          <span aria-hidden="true">
+            {plug.plugHash ? plug.name.slice(0, 2) : "+"}
+          </span>
+        }
+      />
+    </span>
+  );
+}
+
+type Highlight = { index: number; hash: number };
+// The sockets and the effect panel share a selection but sit in different parts
+// of the page. The panel keeps its size, so choices never move under the pointer.
+export function useSocketBoard({
   item,
   mods,
   change,
@@ -56,203 +110,303 @@ export function SocketBoard({
   const sockets = item.sockets.filter((s) => s.isVisible);
   const [selection, pin] = useState<Highlight>();
   const [hover, peek] = useState<Highlight>();
+  const [filter, narrow] = useState("");
   const [expanded, open] = useState<number | undefined>(
-    item.kind === "armor"
-      ? sockets.find((s) => s.reusablePlugs.length)?.index
-      : undefined,
+    sockets.find((s) => s.reusablePlugs.length && group(s) !== "Appearance")
+      ?.index,
   );
-  const main =
-    sockets.find((s) => labelSocket(s) === "Intrinsic") ?? sockets[0];
-  if (!main) return <p className="quiet">No visible sockets reported.</p>;
-  const { s, p } = hover ?? selection ?? { s: main, p: choice(main, mods) };
+  const intrinsic = sockets.filter((s) => group(s) === "Intrinsic");
+  const main = intrinsic[0] ?? sockets[0];
+  if (!main)
+    return {
+      board: <p className="quiet">No visible sockets reported.</p>,
+      effect: null,
+    };
+
+  function resolve(h?: Highlight) {
+    const s = sockets.find((s) => s.index === h?.index);
+    const p = s && options(s).find((p) => p.plugHash === h?.hash);
+    return s && p ? { s, p } : undefined;
+  }
+  const { s, p } = resolve(hover) ??
+    resolve(selection) ?? { s: main, p: choice(main, mods) };
   const active = choice(s, mods);
   const next = replaceChoice(mods, s, p);
   const why = reason(item, s, p, next);
-  function options(slot: Socket) {
-    return [
-      slot,
-      ...slot.reusablePlugs.filter(
-        (a) => a.plugHash !== slot.plugHash && a.isVisible,
-      ),
-    ];
+  const isActive = active.plugHash === p.plugHash;
+  const original = catalog ? "Default" : "Installed";
+
+  function watch(slot: Socket, plug: Plug) {
+    const target = { index: slot.index, hash: plug.plugHash };
+    return {
+      onPointerEnter: (e: React.PointerEvent) => {
+        if (e.pointerType === "mouse") peek(target);
+      },
+      onPointerLeave: () => peek(undefined),
+      onFocus: () => peek(target),
+      onBlur: () => peek(undefined),
+      target,
+    };
   }
-  function tile(slot: Socket, plug: Plug, withName = false) {
-    const picked = choice(slot, mods).plugHash === plug.plugHash;
-    const blocked = reason(item, slot, plug, replaceChoice(mods, slot, plug));
-    const title = (plug.enhanced ? "Enhanced " : "") + plug.name;
-    const selected =
-      selection?.s === slot && selection.p.plugHash === plug.plugHash;
-    const name = [
-      plug.plugHash
-        ? title
-        : "Choose " + labelSocket(slot) + " · Socket " + slot.index,
-      slot === plug && plug.plugHash && !catalog ? "Installed" : "",
-      picked && plug !== slot ? "Preview" : "",
-      plug.cost != null ? plug.cost + " energy" : "",
-      blocked,
-    ]
-      .filter(Boolean)
-      .join(" · ");
+  function socketCell(slot: Socket) {
+    const plug = choice(slot, mods);
+    const role = socketTitle(slot);
+    const many = options(slot).length > 1;
+    const isOpen = many && expanded === slot.index;
+    const { target, ...events } = watch(slot, plug);
     return (
       <button
-        key={plug.plugHash}
-        className={
-          "plug" +
-          (picked && plug.plugHash ? " picked" : "") +
-          (selected ? " studying" : "") +
-          (blocked ? " blocked" : "") +
-          (withName ? " named" : "")
-        }
-        aria-label={name}
-        aria-pressed={picked}
-        title={name}
-        onPointerEnter={(e) => {
-          if (e.pointerType === "mouse") peek({ s: slot, p: plug });
-        }}
-        onPointerLeave={() => peek(undefined)}
-        onFocus={() => peek({ s: slot, p: plug })}
-        onBlur={() => peek(undefined)}
+        key={slot.index}
+        className="socket-cell"
+        data-open={isOpen || undefined}
+        data-preview={plug !== slot || undefined}
+        aria-expanded={many ? isOpen : undefined}
+        aria-label={[
+          role,
+          plug.plugHash ? title(plug) : "Empty",
+          plug !== slot ? "Preview" : "",
+          !slot.isEnabled ? "Inactive" : "",
+          many ? options(slot).length + " choices" : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        {...events}
         onClick={() => {
-          pin({ s: slot, p: plug });
+          pin(target);
           peek(undefined);
-          if (!withName) open(expanded === slot.index ? undefined : slot.index);
+          narrow("");
+          if (many) open(isOpen ? undefined : slot.index);
         }}
       >
-        <span className="plug-face">
-          <GameImage
-            path={plug.icon}
-            fallback={
-              <span>{plug.plugHash ? plug.name.slice(0, 2) : "+"}</span>
-            }
-          />
-          {picked && plug.plugHash !== 0 && (
-            <Check className="plug-check" size={13} strokeWidth={3} />
-          )}
+        <Face plug={plug} round />
+        <span className="socket-text">
+          <small>{role}</small>
+          <strong>
+            {plug.plugHash ? title(plug) : many ? "Choose" : "Empty"}
+          </strong>
         </span>
-        {withName && (
-          <span>
-            {title}
-            {plug.cost != null && <small> · {plug.cost} energy</small>}
-          </span>
-        )}
+        {many && <ChevronDown size={15} aria-hidden="true" />}
       </button>
     );
   }
-  const current = sockets.find((s) => s.index === expanded);
-  const intrinsic = sockets.filter((s) => labelSocket(s) === "Intrinsic");
-  const extras = sockets.filter((s) => !intrinsic.includes(s));
-  const changeLabel =
-    active.plugHash === p.plugHash
-      ? p === s
-        ? catalog
-          ? "Definition"
-          : "Installed"
-        : "In preview"
-      : p === s
-        ? "Restore"
-        : "Preview";
-  const impacts = Object.entries(p.investments ?? {}).filter(
-    ([h]) => game.stats[+h] && item.stats.some((stat) => stat.hash === +h),
-  );
-  return (
-    <section className="socket-flow">
-      {intrinsic.map((slot) => (
-        <div className="intrinsic" key={slot.index}>
-          {tile(slot, choice(slot, mods))}
-          <span>
-            <small>Intrinsic</small>
-            <strong>{choice(slot, mods).name}</strong>
+  function alternatives(slot: Socket) {
+    const all = options(slot);
+    const picked = choice(slot, mods).plugHash;
+    const text = filter.trim().toLowerCase();
+    const shown = all.filter(
+      (p) =>
+        !text ||
+        (title(p) + " " + (p.description ?? "")).toLowerCase().includes(text),
+    );
+    const stop =
+      shown.find(
+        (p) => selection?.index === slot.index && p.plugHash === selection.hash,
+      ) ??
+      shown.find((p) => p.plugHash === picked) ??
+      shown[0];
+    return (
+      <div className="alternatives">
+        <div className="alternatives-head">
+          <h4>{socketTitle(slot)} choices</h4>
+          <span role="status">
+            {text ? shown.length + " of " : ""}
+            {all.length}
           </span>
+          {all.length > 14 && (
+            <label className="finder">
+              <Search size={15} aria-hidden="true" />
+              <input
+                type="search"
+                aria-label={"Filter " + socketTitle(slot) + " choices"}
+                placeholder="Filter choices"
+                value={filter}
+                onChange={(e) => narrow(e.target.value)}
+              />
+            </label>
+          )}
         </div>
-      ))}
-      {extras.length > 0 && (
-        <>
-          <div className="line-title">
-            <h3>{item.kind === "armor" ? "Mods & sockets" : "Weapon perks"}</h3>
-            <span>
-              {catalog ? "Theorycraft" : mods.length ? "Preview" : "Installed"}
-            </span>
-          </div>
-          <div className="socket-strip" onKeyDown={move}>
-            {extras.map((slot) => (
-              <div
-                key={slot.index}
-                className={
-                  "socket-unit" + (expanded === slot.index ? " expanded" : "")
-                }
+        <div className="plug-list" onKeyDown={move}>
+          {shown.map((plug) => {
+            const { target, ...events } = watch(slot, plug);
+            const blocked = reason(
+              item,
+              slot,
+              plug,
+              replaceChoice(mods, slot, plug),
+            );
+            const isPicked = plug.plugHash === picked;
+            const studied =
+              selection?.index === slot.index &&
+              selection.hash === plug.plugHash;
+            const tag =
+              plug === slot && plug.plugHash
+                ? original
+                : isPicked && plug !== slot
+                  ? "Preview"
+                  : "";
+            const effect = impacts(item, plug)
+              .slice(0, 3)
+              .map((i) => i.name + " " + formatDelta(i.n))
+              .join(", ");
+            return (
+              <button
+                key={plug.plugHash}
+                className="plug"
+                tabIndex={plug === stop ? 0 : -1}
+                data-picked={isPicked || undefined}
+                data-preview={(isPicked && plug !== slot) || undefined}
+                data-studied={studied || undefined}
+                data-blocked={!!blocked || undefined}
+                aria-pressed={isPicked}
+                aria-label={[
+                  plug.plugHash ? title(plug) : "No selection",
+                  plug.cost != null ? plug.cost + " energy" : "",
+                  effect,
+                  tag,
+                  blocked,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+                {...events}
+                onClick={() => {
+                  pin(target);
+                  peek(undefined);
+                }}
               >
-                {tile(slot, choice(slot, mods))}
-                <small>{labelSocket(slot)}</small>
-                {slot.reusablePlugs.length > 0 && <ChevronDown size={14} />}
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-      <div className="effect" aria-live="polite">
-        <div className="effect-title">
-          <GameImage path={p.icon} />
-          <strong>
-            {p.enhanced ? "Enhanced " : ""}
-            {p.name}
-          </strong>
-          {p.cost != null && <small>{p.cost} energy</small>}
+                <Face plug={plug} />
+                <span className="plug-text">
+                  <strong>
+                    {plug.plugHash ? title(plug) : "No selection"}
+                  </strong>
+                  <small>
+                    {[
+                      plug.cost != null ? plug.cost + " energy" : "",
+                      blocked ? "Unavailable" : effect,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                </span>
+                {tag && (
+                  <span className="plug-tag">
+                    {isPicked && <Check size={12} strokeWidth={3} />}
+                    {tag}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
+        {!shown.length && <p className="quiet">No choices match.</p>}
+      </div>
+    );
+  }
+
+  const board = (
+    <section className="sockets" aria-label="Perks and mods">
+      {intrinsic.map((slot) => {
+        const plug = choice(slot, mods);
+        const { target, ...events } = watch(slot, plug);
+        return (
+          <button
+            key={slot.index}
+            className="intrinsic"
+            {...events}
+            onClick={() => {
+              pin(target);
+              peek(undefined);
+            }}
+          >
+            <Face plug={plug} />
+            <span className="socket-text">
+              <small>Intrinsic</small>
+              <strong>{plug.name}</strong>
+            </span>
+          </button>
+        );
+      })}
+      {groups.map((name) => {
+        const list = sockets.filter((s) => group(s) === name);
+        const current = list.find((s) => s.index === expanded);
+        return (
+          list.length > 0 && (
+            <div className="socket-group" key={name}>
+              <div className="rule">
+                <h3>{name}</h3>
+                <span>
+                  {list.some((s) => choice(s, mods) !== s)
+                    ? "Preview"
+                    : original}
+                </span>
+              </div>
+              <div className="socket-cells">{list.map(socketCell)}</div>
+              {current && options(current).length > 1 && alternatives(current)}
+            </div>
+          )
+        );
+      })}
+    </section>
+  );
+
+  const effects = impacts(item, p);
+  const effect = (
+    <section className="effect" aria-label="Selected perk or mod">
+      <div className="effect-title">
+        <GameImage path={p.icon} />
+        <div>
+          <small>
+            {socketTitle(s)}
+            {p.cost != null ? " · " + p.cost + " energy" : ""}
+          </small>
+          <strong>{p.plugHash ? title(p) : "No selection"}</strong>
+        </div>
+      </div>
+      <div className="effect-body">
         <p>
           {p.description ||
             (!p.plugHash
-              ? "Choose an option below to explore this socket."
-              : impacts.length
+              ? "Choose an option to see what it does."
+              : effects.length
                 ? ""
                 : "No additional effect reported.")}
         </p>
-        {impacts.length > 0 && (
-          <div className="impacts">
-            {impacts.map(([h, n]) => (
-              <span key={h}>
-                <StatIcon hash={+h} />
-                {game.stats[+h].name} {formatDelta(n)}
-              </span>
+        {effects.length > 0 && (
+          <ul className="impacts" role="list">
+            {effects.map(({ hash, n, name }) => (
+              <li key={hash}>
+                <StatIcon hash={hash} />
+                {name} <b>{formatDelta(n)}</b>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
-        <div className="effect-action">
-          {why ? (
-            <span>{why}</span>
-          ) : active.plugHash === p.plugHash ? (
-            <small>{changeLabel}</small>
-          ) : (
-            <button
-              className="outline"
-              onClick={() => {
-                change(next);
-                pin({ s, p });
-                peek(undefined);
-              }}
-            >
-              {changeLabel} {p.name}
-            </button>
-          )}
-          {s !== p && s.plugHash !== 0 && (
-            <small>
-              {catalog ? "Default" : "Installed"} · {s.name}
-            </small>
-          )}
-        </div>
       </div>
-      {current && options(current).length > 1 ? (
-        <div className="alternatives" onKeyDown={move}>
-          <div className="line-title">
-            <h3>{labelSocket(current)}</h3>
-            <span>{options(current).length} choices</span>
-          </div>
-          {options(current).map((p) => tile(current, p, true))}
-        </div>
-      ) : (
-        extras.some((s) => s.reusablePlugs.length > 0) && (
-          <p className="quiet">Select a socket to see its alternatives.</p>
-        )
-      )}
+      <div className="effect-action" aria-live="polite">
+        {why ? (
+          <span className="effect-why">{why}</span>
+        ) : isActive ? (
+          <span className="effect-state">
+            <Check size={14} aria-hidden="true" />
+            {p === s ? original : "In preview"}
+          </span>
+        ) : (
+          <button
+            className="primary"
+            aria-label={(p === s ? "Restore " : "Preview ") + title(p)}
+            onClick={() => {
+              change(next);
+              pin({ index: s.index, hash: p.plugHash });
+              peek(undefined);
+            }}
+          >
+            {p === s ? "Restore" : "Preview"}
+          </button>
+        )}
+        {!isActive && active.plugHash !== 0 && (
+          <small>Replaces {title(active)}</small>
+        )}
+      </div>
     </section>
   );
+  return { board, effect };
 }

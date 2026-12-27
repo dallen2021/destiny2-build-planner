@@ -5,6 +5,7 @@ import {
   Bookmark,
   CircleQuestionMark,
   Download,
+  Eye,
   Search,
   Trash2,
   TriangleAlert,
@@ -14,10 +15,16 @@ import type { CharacterSummary } from "@/lib/destiny/inventory";
 import {
   SLOTS,
   WEAPONS,
+  adjustment,
+  bonuses,
+  modLabel,
+  totals,
   type Item,
   type LibraryEntry,
 } from "@/lib/planner/model";
-import { ClassIcon, Icon } from "./parts";
+import { restore } from "@/lib/planner/library";
+import { ClassIcon, Icon, Modal } from "./parts";
+import { BuildDiff } from "./optimize";
 import styles from "./saved-builds.module.css";
 
 type Gear = { slot: string; name: string; item?: Item; missing: boolean };
@@ -79,7 +86,7 @@ function GearTile({ gear }: { gear: Gear }) {
   return (
     <li className={styles.tile} title={label}>
       {item ? (
-        <Icon key={item.id} item={item} />
+        <Icon key={item.id} item={item} small />
       ) : (
         <span className={missing ? styles.missing : styles.empty}>
           {missing && <CircleQuestionMark aria-hidden="true" />}
@@ -90,12 +97,153 @@ function GearTile({ gear }: { gear: Gear }) {
   );
 }
 
+function Preview({
+  entry,
+  gear,
+  items,
+  character,
+  onOpen,
+  close,
+}: {
+  entry: LibraryEntry;
+  gear: Gear[];
+  items: Item[];
+  character?: CharacterSummary;
+  onOpen: () => void;
+  close: () => void;
+}) {
+  // The same restore the planner runs, so this shows what opening will do.
+  const { draft, missing } = restore(entry, items);
+  const equipped = items.filter(
+    (i) => i.isEquipped && !!character && i.characterId === character.id,
+  );
+  const pieces = items.filter((i) => draft.selected[i.slotName] === i.id);
+  const offset = character && adjustment(character, equipped);
+  const now = offset && totals(equipped, { ...draft, mods: {} }, offset);
+  const then = offset && totals(pieces, draft, offset);
+  const swaps = pieces.filter((i) => !equipped.includes(i));
+  const away = swaps.filter((i) => i.characterId !== character?.id);
+  const sets = bonuses(pieces).flatMap((s) =>
+    s.perks
+      .filter((p) => p.requiredCount <= s.count)
+      .map((p) => s.name + " ×" + p.requiredCount + " · " + p.name),
+  );
+  return (
+    <Modal title={entry.draft.name} close={close} wide>
+      <p className="quiet">
+        {[character?.className ?? "Guardian not found", entry.subclass]
+          .filter(Boolean)
+          .join(" · ")}{" "}
+        · {savedDate(entry.saved)}
+      </p>
+      <p className={missing.length || !character ? "negative" : "positive"}>
+        {!character
+          ? "This Guardian isn’t on the connected account."
+          : missing.length
+            ? "Not ready. Gear or mods missing: " + missing.join(", ")
+            : swaps.length
+              ? "Ready. " +
+                swaps.length +
+                (swaps.length === 1 ? " item" : " items") +
+                " to equip, " +
+                away.length +
+                " to retrieve first."
+              : "Ready. You already have this gear equipped."}
+      </p>
+      {now && then && (
+        <BuildDiff
+          columns={[
+            ["Equipped", now],
+            [missing.length ? "Build (partial)" : "Build", then],
+          ]}
+          targets={draft.targets}
+        />
+      )}
+      {sets.length > 0 && <p className="quiet">{sets.join(", ")}</p>}
+      <div className="rule">
+        <h3>Gear</h3>
+        <span>Exact saved copies</span>
+      </div>
+      <ul className="piece-list" role="list">
+        {gear.map(({ slot, name, item, missing }) => {
+          const owner = items.find(
+            (i) => i.isEquipped && i.characterId === item?.characterId,
+          );
+          return (
+            <li
+              key={slot}
+              data-same={(item && !swaps.includes(item)) || undefined}
+            >
+              {item ? (
+                <Icon item={item} small />
+              ) : (
+                <span className="tile-empty small" aria-hidden="true">
+                  {missing ? "?" : ""}
+                </span>
+              )}
+              <div>
+                <small>{slot}</small>
+                <strong>{name}</strong>
+                <small
+                  className={
+                    missing || (item && draft.selected[slot] !== item.id)
+                      ? "negative"
+                      : "states"
+                  }
+                >
+                  {missing
+                    ? "Not found. You choose a replacement after opening."
+                    : item && draft.selected[slot] !== item.id
+                      ? "Saved mods aren’t available on this copy"
+                      : !item
+                        ? "Nothing saved for this slot"
+                        : equipped.includes(item)
+                          ? "Equipped"
+                          : [
+                              owner && item.characterId !== character?.id
+                                ? "On another Guardian"
+                                : "",
+                              item.location,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                </small>
+                {item &&
+                  entry.draft.mods[item.id]?.length > 0 &&
+                  (draft.mods[item.id] ?? []).map((m) => (
+                    <small className="ice" key={m.index}>
+                      Insert {modLabel(item, m)}
+                    </small>
+                  ))}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="buttons sticky">
+        <button type="button" className="ghost" onClick={close}>
+          Close
+        </button>
+        <button
+          type="button"
+          className="primary"
+          disabled={!character}
+          onClick={onOpen}
+        >
+          Open in planner
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 function BuildCard({
   entry,
   gear,
   character,
   active,
   readOnly,
+  onPreview,
   onOpen,
   onDelete,
   onExport,
@@ -105,6 +253,7 @@ function BuildCard({
   character?: CharacterSummary;
   active: boolean;
   readOnly: boolean;
+  onPreview: () => void;
   onOpen: () => void;
   onDelete: () => void;
   onExport: () => void;
@@ -177,6 +326,15 @@ function BuildCard({
         </button>
         <button
           type="button"
+          className={styles.preview}
+          aria-label={"Preview " + name}
+          onClick={onPreview}
+        >
+          <Eye size={16} aria-hidden="true" />
+          Preview
+        </button>
+        <button
+          type="button"
           className={styles.tool}
           aria-label={"Export " + name}
           title="Export build"
@@ -213,6 +371,7 @@ export function SavedBuilds({
   onPlanner,
 }: SavedBuildsProps) {
   const [query, setQuery] = useState("");
+  const [previewId, setPreview] = useState("");
   const root = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -239,6 +398,7 @@ export function SavedBuilds({
     });
   }, [entries, items, characters]);
   const terms = searchable(query).split(/\s+/).filter(Boolean);
+  const preview = builds.find((b) => b.entry.id === previewId);
   const shown = builds.filter((b) => terms.every((t) => b.text.includes(t)));
 
   // The confirmation dialog belongs to the parent. When it closes, focus can
@@ -264,12 +424,9 @@ export function SavedBuilds({
       <div className={styles.top}>
         <div>
           <h2 ref={heading} tabIndex={-1}>
-            Saved builds
+            {sample ? "Sample library" : "Account library"}
           </h2>
-          <p>
-            {sample ? "Sample library" : "Account library"} · Saved on this
-            device
-          </p>
+          <p>Saved on this device only. Your in-game loadouts don’t change.</p>
         </div>
         {entries.length > 0 && (
           <div className={styles.find}>
@@ -309,6 +466,7 @@ export function SavedBuilds({
               character={character}
               active={entry.id === activeId}
               readOnly={readOnly}
+              onPreview={() => setPreview(entry.id)}
               onOpen={() => onOpen(entry)}
               onDelete={() => {
                 deleting.current = { id: entry.id, index };
@@ -349,6 +507,19 @@ export function SavedBuilds({
             Back to planner
           </button>
         </div>
+      )}
+      {preview && (
+        <Preview
+          entry={preview.entry}
+          gear={preview.gear}
+          items={items}
+          character={preview.character}
+          onOpen={() => {
+            setPreview("");
+            onOpen(preview.entry);
+          }}
+          close={() => setPreview("")}
+        />
       )}
     </section>
   );

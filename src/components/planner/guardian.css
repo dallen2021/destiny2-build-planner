@@ -1,0 +1,755 @@
+/* The build screen: sky, Guardian, gear rails and totals. */
+.planner .observatory {
+  position: relative;
+  isolation: isolate;
+  padding: 20px 0 26px;
+}
+.planner .workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(310px, 25vw, 384px);
+  gap: clamp(20px, 2.4vw, 44px);
+  align-items: stretch;
+  margin-top: 14px;
+}
+.planner .stage {
+  display: grid;
+  grid-template-columns: minmax(196px, 236px) minmax(240px, 1fr) minmax(
+      196px,
+      236px
+    );
+  gap: 0 12px;
+  min-height: clamp(500px, calc(100dvh - 330px), 700px);
+}
+.planner .rail {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  min-width: 0;
+  grid-row: 1;
+}
+.planner .rail.weapons {
+  grid-column: 1;
+}
+.planner .rail.armors {
+  grid-column: 3;
+}
+.planner .rail h2 {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line-strong);
+}
+.planner .weapons h2 {
+  margin-top: 8px;
+}
+.planner .slot {
+  display: flex;
+  align-items: stretch;
+  border-left: 2px solid transparent;
+  background: #0a0f17b8;
+}
+.planner .slot:hover {
+  background: #131b28e6;
+}
+.planner .slot[data-active] {
+  border-left-color: var(--gold);
+  background: linear-gradient(90deg, #f4cb8230, #0a0f17c4 70%);
+}
+.planner :is(.slot-open, .subclass-slot) {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 7px 0 7px 9px;
+  text-align: left;
+}
+.planner .slot .tile-icon,
+.planner .slot .tile-empty {
+  width: 56px;
+}
+.planner .slot-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.planner .slot-text small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--soft);
+  font-size: 12.5px;
+}
+.planner .slot-text small img {
+  width: 15px;
+  height: 15px;
+}
+.planner .slot-text small svg {
+  color: var(--gold);
+}
+.planner .slot-text strong {
+  font-size: 14.5px;
+  font-weight: 560;
+  line-height: 1.22;
+  overflow-wrap: anywhere;
+}
+.planner .slot-text em {
+  color: var(--ice);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 560;
+  line-height: 1.2;
+}
+.planner .slot-browse {
+  display: grid;
+  place-content: center;
+  flex: none;
+  width: 40px;
+  color: var(--soft);
+}
+.planner .slot-browse:is(:hover, [aria-pressed="true"]) {
+  color: var(--gold);
+}
+.planner .subclass-slot {
+  flex: none;
+  padding-left: 11px;
+}
+.planner .subclass-slot:hover strong {
+  color: var(--gold-bright);
+}
+.planner .subclass-face {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 56px;
+  aspect-ratio: 1;
+}
+.planner .subclass-face img {
+  width: 100%;
+  filter: drop-shadow(0 0 10px #0009);
+}
+
+/* The camera and boot shadow share one coordinate space. */
+.planner .showcase {
+  position: relative;
+  grid-row: 1;
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.planner .guardian {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: -46px -70px 0;
+}
+.planner .guardian-poster {
+  position: absolute;
+  inset: 0;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: auto 100%;
+  pointer-events: none;
+}
+.guardian:has(.gear-view[data-state="ready"]) .guardian-poster {
+  display: none;
+}
+.planner .gear-view {
+  position: absolute !important;
+  inset: 0;
+}
+.planner .gear-view canvas {
+  max-width: none;
+  cursor: grab;
+}
+.planner .gear-view canvas:active {
+  cursor: grabbing;
+}
+.planner .gear-view canvas:focus-visible {
+  outline-offset: -4px;
+}
+.gear-view[data-state="error"] .model-mount,
+.guardian-poster:has(+ .gear-view[data-state="loading"])
+  + .gear-view
+  .model-mount {
+  visibility: hidden;
+}
+.planner .model-status {
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 11px;
+  transform: translateX(-50%);
+  background: #080d16d9;
+  color: var(--soft);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.planner .model-status button {
+  color: var(--gold);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.planner .ground-shadow {
+  position: absolute;
+  right: 12%;
+  bottom: 44px;
+  left: 12%;
+  height: 46px;
+  background: radial-gradient(closest-side, #000d, transparent);
+  pointer-events: none;
+}
+.planner .await-armor {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #f8e4c57a;
+  pointer-events: none;
+}
+.planner .await-armor svg {
+  width: 90px;
+  height: auto;
+}
+.guardian:has(.gear-view:not([data-state="error"])) .await-armor {
+  display: none;
+}
+.planner .stage-tools {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-top: 10px;
+}
+.planner .stage-tools .planner-select {
+  flex: 1 1 130px;
+  max-width: 172px;
+  background: #0b1018d9;
+}
+.planner .camera-tools {
+  display: flex;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: #0b1018d9;
+}
+.planner .tool-icon {
+  display: grid;
+  place-items: center;
+  width: var(--control);
+  height: calc(var(--control) - 2px);
+  color: var(--soft);
+}
+.planner .tool-icon:hover {
+  color: var(--gold);
+}
+.showcase:has([data-unavailable="true"])
+  :is(.planner-select, .tool-icon:not(.motion-switch)) {
+  display: none;
+}
+
+/* Totals */
+.planner .stats-pane {
+  align-self: center;
+  padding: 14px 20px 18px;
+  border: 1px solid var(--line);
+  border-top: 2px solid var(--gold);
+  background: #0c121ce8;
+}
+.planner .stat-lines {
+  display: grid;
+}
+.planner .stat-row {
+  display: grid;
+  grid-template-columns: 20px 4.75em minmax(0, 1fr) 2.7em 2.45em;
+  align-items: center;
+  gap: 10px;
+  min-height: 39px;
+  text-align: left;
+}
+.planner .stat-row:hover :is(.stat-name, strong) {
+  color: var(--gold-bright);
+}
+.planner .stat-row strong {
+  font: 600 23px/1 var(--display);
+  text-align: right;
+}
+.planner .stat-row small {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.planner .stat-row[data-short] strong {
+  color: var(--bad);
+}
+.planner .meter {
+  position: relative;
+  height: 7px;
+  background: #ffffff24;
+}
+.planner .meter > span {
+  display: block;
+  height: 100%;
+  background: #e8edf5;
+}
+.planner .meter[data-over] > span {
+  background: linear-gradient(90deg, #e8edf5 calc(100% - 3px), var(--good) 0);
+}
+/* 100 is where the second benefit starts. */
+.planner .meter::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 50%;
+  width: 2px;
+  background: #0c121c;
+}
+.planner .meter b {
+  position: absolute;
+  z-index: 1;
+  top: -5px;
+  bottom: -5px;
+  width: 3px;
+  margin-left: -1px;
+  background: var(--gold);
+  box-shadow: 0 0 0 1px #0c121c;
+}
+.planner .stat-status {
+  min-height: 20px;
+  margin: 6px 0 14px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.planner .stat-status svg {
+  display: inline;
+  vertical-align: -2px;
+}
+.planner .stat-status:has(svg) {
+  color: var(--good);
+}
+.planner .stat-status[data-tone="short"] {
+  color: var(--bad);
+}
+.planner .stat-status[data-tone="preview"] {
+  color: var(--ice);
+}
+.planner .optimize {
+  width: 100%;
+  min-height: 46px;
+  margin-bottom: 14px;
+  font-size: 15px;
+}
+.planner .set-lines {
+  display: grid;
+  gap: 4px;
+}
+.planner .set-lines button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  text-align: left;
+}
+.planner .set-lines img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+.planner .set-lines span {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.planner .set-lines strong {
+  font-weight: 560;
+}
+.planner .set-lines small {
+  color: var(--soft);
+  font-size: 12.5px;
+}
+.planner .set-lines b {
+  color: var(--soft);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.planner .set-lines button:hover strong {
+  color: var(--gold-bright);
+}
+.planner .quickbar {
+  display: none;
+}
+
+/* Sky */
+.planner .horizon {
+  position: absolute;
+  inset: 0 auto 0 50%;
+  z-index: -2;
+  width: 100vw;
+  overflow: hidden;
+  transform: translateX(-50%);
+  border-bottom: 1px solid var(--line);
+  pointer-events: none;
+}
+.planner :is(.horizon-sky, .theme-picker button span) {
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+  image-rendering: pixelated;
+}
+.planner .horizon-sky {
+  position: absolute;
+  left: 50%;
+  height: 100%;
+  min-width: 100%;
+  aspect-ratio: 512/224;
+  transform: translateX(-50%);
+}
+/* Slow, stationary pinpoints on the same pixel grid as the sky. */
+.planner .horizon-sky i {
+  position: absolute;
+  top: 17%;
+  left: 39%;
+  width: calc(100% / 512);
+  height: calc(100% / 224);
+  background: #dcf0ff;
+  animation: star-light 7s steps(8) infinite alternate;
+}
+.planner .horizon-sky i:nth-child(2) {
+  top: 23%;
+  left: 65%;
+  animation-delay: -5s;
+}
+.planner .horizon-sky i:nth-child(3) {
+  top: 31%;
+  left: 35%;
+  animation-delay: -3s;
+}
+.planner .horizon-sky i:nth-child(4) {
+  top: 12%;
+  left: 59%;
+  animation-delay: -9s;
+}
+@keyframes star-light {
+  from {
+    opacity: 0.07;
+  }
+  to {
+    opacity: 0.8;
+  }
+}
+.planner .horizon::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(#070b11b3, transparent 34%),
+    linear-gradient(0deg, var(--bg), transparent 26%),
+    linear-gradient(90deg, #070b11d9, #070b1166 24% 62%, #070b11d9 84%);
+}
+
+/* Theme picker */
+.planner .theme-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: calc(var(--control) - 6px);
+  color: var(--soft);
+  font-size: 13px;
+}
+.planner .theme-toggle:is(:hover, [aria-expanded="true"]) {
+  color: var(--gold);
+}
+.planner .theme-toggle span {
+  width: 30px;
+  height: 19px;
+  border: 1px solid var(--line-strong);
+}
+.planner .theme-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 6;
+  display: grid;
+  gap: 16px;
+  width: min(350px, calc(100vw - 28px));
+  max-height: calc(100dvh - 170px);
+  padding: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: 0 16px 50px #000c;
+}
+.planner .theme-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.planner .theme-heading {
+  grid-column: 1/-1;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  font: 600 16px/1.2 var(--display);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+.planner .theme-panel button {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 13px;
+}
+.planner .theme-panel button span {
+  flex-basis: 100%;
+  aspect-ratio: 512/224;
+  outline: 1px solid var(--line-strong);
+}
+.planner
+  .theme-panel
+  button:is(:hover, :focus-visible, [aria-pressed="true"])
+  span {
+  outline: 2px solid var(--gold);
+}
+.planner .theme-panel button[aria-pressed="true"] {
+  color: var(--gold);
+}
+.planner .theme-panel button svg {
+  margin-left: auto;
+}
+.planner .theme-panel > button {
+  flex-wrap: nowrap;
+  gap: 12px;
+}
+.planner .theme-panel > button span {
+  flex: 0 0 38%;
+  aspect-ratio: 2;
+  image-rendering: auto;
+}
+.planner .theme-panel > button small {
+  color: var(--soft);
+}
+
+@media (max-width: 1240px) {
+  .planner .stage {
+    grid-template-columns: 200px minmax(170px, 1fr) 200px;
+    gap: 0 6px;
+  }
+  .planner .workspace {
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 18px;
+  }
+  .planner .slot :is(.tile-icon, .tile-empty) {
+    width: 50px;
+  }
+  .planner .slot-browse {
+    width: 34px;
+  }
+  .planner .stage-tools .planner-select {
+    flex-basis: 100%;
+  }
+  .planner .stat-row {
+    grid-template-columns: 20px 4.5em minmax(0, 1fr) 2.6em 2em;
+    gap: 8px;
+  }
+}
+/* Tablet: totals move below a full-width stage. */
+@media (max-width: 1100px) {
+  .planner .workspace {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .planner .stage {
+    grid-template-columns: 220px minmax(200px, 1fr) 220px;
+    min-height: 560px;
+  }
+  .planner .stage-tools .planner-select {
+    flex-basis: 130px;
+  }
+  .planner .stats-pane {
+    align-self: stretch;
+  }
+  .planner .stat-lines {
+    grid-template-columns: 1fr 1fr;
+    column-gap: 34px;
+  }
+  .planner .set-lines {
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  }
+  .planner .optimize {
+    display: none;
+  }
+  /* Stays at the bottom of the screen until the full totals scroll into view. */
+  .planner .quickbar {
+    position: sticky;
+    bottom: calc(var(--tabs) + 8px);
+    z-index: 4;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+    margin-bottom: -16px;
+    padding: 7px 8px 7px 20px;
+    border: 1px solid var(--line-strong);
+    background: var(--raised);
+  }
+  .planner .quick-stats {
+    display: flex;
+    flex: 1;
+    justify-content: space-between;
+    max-width: 480px;
+  }
+  .planner .quick-stats > span {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .planner .quick-stats b {
+    font: 600 19px/1 var(--display);
+  }
+  .planner .quick-stats [data-short] b {
+    color: var(--bad);
+  }
+}
+/* Phone: the Guardian stands beside a readable gear list. */
+@media (max-width: 720px) {
+  .planner .observatory {
+    padding-top: 12px;
+  }
+  .planner .stage {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-height: 0;
+    padding: 0 0 54px 36%;
+  }
+  .planner .showcase {
+    position: static;
+  }
+  .planner .guardian {
+    position: absolute;
+    inset: 0 auto 54px -14px;
+    width: calc(38% + 34px);
+    margin: 0;
+  }
+  .planner .ground-shadow {
+    right: auto;
+    bottom: 48px;
+    left: 0;
+    width: 36%;
+    height: 34px;
+  }
+  .planner .model-status {
+    flex-direction: column;
+    gap: 0;
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+  .planner .await-armor svg {
+    width: 60px;
+  }
+  .planner .stage-tools {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    padding: 0;
+  }
+  .planner .stage-tools .planner-select {
+    flex: 1;
+    max-width: none;
+  }
+  .planner .stage-tools select {
+    padding: 0 22px 0 10px;
+    font-size: 13px;
+  }
+  .planner .stage-tools .planner-select svg:first-child {
+    display: none;
+  }
+  .planner .stage-tools .planner-select svg + select {
+    padding-left: 10px;
+  }
+  .planner .stage-tools .planner-select svg:last-child {
+    right: 6px;
+  }
+  .planner .rail {
+    gap: 4px;
+  }
+  .planner .rail h2 {
+    display: none;
+  }
+  .planner :is(.slot-open, .subclass-slot) {
+    gap: 9px;
+    padding: 4px 0 4px 5px;
+  }
+  .planner .subclass-slot {
+    background: #0a0f17b8;
+    padding-left: 7px;
+  }
+  .planner :is(.slot .tile-icon, .slot .tile-empty, .subclass-face) {
+    width: 46px;
+  }
+  .planner .slot-text {
+    gap: 0;
+  }
+  .planner .slot-text strong {
+    font-size: 13.5px;
+  }
+  .planner .slot-text small {
+    font-size: 12px;
+  }
+  .planner .slot-browse {
+    width: 44px;
+  }
+  .planner .stats-pane {
+    padding: 12px 14px 14px;
+  }
+  .planner .stat-lines {
+    grid-template-columns: 1fr;
+  }
+  .planner .quickbar {
+    margin-inline: -6px;
+    padding: 5px 5px 5px 8px;
+  }
+  .planner .quick-stats > span {
+    flex-direction: column;
+    gap: 1px;
+  }
+  .planner .quick-stats b {
+    font-size: 17px;
+  }
+  .planner .quick-stats .stat-glyph {
+    width: 16px;
+    height: 16px;
+  }
+  .planner .quickbar .primary {
+    padding: 0 12px;
+  }
+  .planner .horizon {
+    top: -130px;
+    left: 0;
+    width: calc(100vw + 210px);
+    margin-left: -224px;
+    transform: none;
+  }
+}
+@media (max-width: 350px) {
+  .planner .quickbar .primary svg {
+    display: none;
+  }
+}
+/* Landscape phones: a pinned bar would hide most of the stage. */
+@media (max-width: 1100px) and (max-height: 520px) {
+  .planner .quickbar {
+    position: static;
+  }
+}

@@ -5,7 +5,6 @@ import { Horizon, useSkyMotion, type Theme } from "./horizon";
 import {
   Pause,
   Play,
-  Focus,
   Palette,
   Rotate3D,
   PersonStanding,
@@ -95,66 +94,59 @@ export function Stage3D({
             zoom={zoom}
           />
         </div>
-        <div className="camera-tools">
-          <button
-            className="tool-icon motion-switch"
-            onClick={toggleMotion}
-            aria-label={moving ? "Pause background" : "Animate background"}
-            title={moving ? "Pause background" : "Animate background"}
-          >
-            {moving ? <Pause size={15} /> : <Play size={15} />}
-          </button>
-          <button
-            className="tool-icon"
-            aria-label={zoom ? "Zoom out" : "Zoom in"}
-            title={zoom ? "Zoom out" : "Zoom in"}
-            onClick={() => setZoom(!zoom)}
-          >
-            {zoom ? <ZoomOut size={17} /> : <ZoomIn size={17} />}
-          </button>
-          <button
-            className="tool-icon"
-            aria-label="Reset camera"
-            title="Reset camera"
-            onClick={() => {
-              setReset((n) => n + 1);
-              setZoom(false);
-            }}
-          >
-            <Focus size={17} />
-          </button>
-        </div>
-        <div className="appearance">
+        <div className="stage-tools">
           <Select
             label="Guardian pose"
             value={pose}
             onChange={(v) => setPose(v as Pose)}
             icon={<PersonStanding size={18} />}
           >
-            <option value="relaxed">Relaxed</option>
-            <option value="ready">Ready</option>
-            <option value="original">Original</option>
+            <option value="relaxed">Relaxed pose</option>
+            <option value="ready">Ready pose</option>
+            <option value="original">Original pose</option>
           </Select>
-          <span
-            className="drag-tip"
-            title="Drag to rotate or use the left and right arrow keys"
-          >
-            <Rotate3D size={18} />
-            <small>Drag to rotate</small>
-          </span>
           <Select
             label="Preview shader"
             value={shader}
             onChange={setShader}
             icon={<Palette size={15} />}
           >
-            <option value="">Equipped</option>
+            <option value="">Equipped shader</option>
             {shaders.map(([hash, name]) => (
               <option key={hash} value={hash}>
                 {name}
               </option>
             ))}
           </Select>
+          <span className="camera-tools">
+            <button
+              className="tool-icon"
+              aria-label={zoom ? "Zoom out" : "Zoom in"}
+              title={zoom ? "Zoom out" : "Zoom in"}
+              onClick={() => setZoom(!zoom)}
+            >
+              {zoom ? <ZoomOut size={17} /> : <ZoomIn size={17} />}
+            </button>
+            <button
+              className="tool-icon"
+              aria-label="Reset camera"
+              title="Reset camera. Drag the Guardian or use the arrow keys to rotate."
+              onClick={() => {
+                setReset((n) => n + 1);
+                setZoom(false);
+              }}
+            >
+              <Rotate3D size={17} />
+            </button>
+            <button
+              className="tool-icon motion-switch"
+              onClick={toggleMotion}
+              aria-label={moving ? "Pause background" : "Animate background"}
+              title={moving ? "Pause background" : "Animate background"}
+            >
+              {moving ? <Pause size={15} /> : <Play size={15} />}
+            </button>
+          </span>
         </div>
       </section>
     </>

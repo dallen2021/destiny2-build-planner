@@ -1,0 +1,418 @@
+/* Header, navigation, page title, notices and footer. */
+body:has(.planner) main {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+.planner .planner-wrap {
+  width: min(100% - 2 * clamp(14px, 3.2vw, 52px), 1640px);
+  margin-inline: auto;
+}
+.planner .skip {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 30;
+  padding: 10px 16px;
+  background: var(--gold);
+  color: var(--gold-ink);
+  font-weight: 640;
+}
+.planner .skip:not(:focus) {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.planner .planner-top {
+  position: relative;
+  z-index: 5;
+  border-bottom: 1px solid var(--line);
+  background: #070b11;
+}
+.planner .top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  height: 62px;
+}
+.planner .wordmark {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  color: var(--gold);
+  font: 600 22px/1 var(--display);
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.planner .wordmark b {
+  color: var(--paper);
+  font-weight: 500;
+}
+.planner .planner-top nav {
+  display: flex;
+  align-self: stretch;
+  gap: clamp(2px, 0.8vw, 14px);
+}
+.planner .planner-top nav button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  color: var(--soft);
+  font-weight: 520;
+}
+.planner .planner-top nav button:hover {
+  color: var(--paper);
+}
+.planner .planner-top nav button[aria-current] {
+  color: var(--gold);
+}
+.planner .planner-top nav button[aria-current]::after {
+  content: "";
+  position: absolute;
+  inset: auto 14px -1px;
+  height: 2px;
+  background: var(--gold);
+}
+.planner .planner-top nav .short {
+  display: none;
+}
+.planner .account-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.planner .player {
+  max-width: 170px;
+  overflow: hidden;
+  color: var(--soft);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.planner .connect {
+  border-color: #f4cb8280;
+  color: var(--gold-bright);
+}
+.planner .planner-body {
+  padding-bottom: 8px;
+}
+
+.planner .title-row {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px 24px;
+}
+.planner .title-block {
+  min-width: 0;
+}
+.planner .desk {
+  padding: 24px 0 18px;
+}
+.planner .desk .title-block {
+  display: flex;
+  flex: 1;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+}
+.planner .meta {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.planner .observatory .meta {
+  margin-bottom: 12px;
+}
+.planner .guardians {
+  display: flex;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: #0b1018d9;
+}
+.planner .guardians button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: calc(var(--control) - 6px);
+  padding: 0 13px;
+  color: var(--soft);
+  font-size: 13.5px;
+  font-weight: 560;
+}
+.planner .guardians button + button {
+  border-left: 1px solid var(--line);
+}
+.planner .guardians svg {
+  width: 17px;
+  height: 18px;
+}
+.planner .guardians button:hover {
+  color: var(--paper);
+}
+.planner .guardians button[aria-pressed="true"] {
+  background: #f4cb8226;
+  color: var(--gold-bright);
+}
+.planner .sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--soft);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.planner .sync::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  background: var(--soft);
+}
+.planner .sync[data-tone="good"]::before {
+  background: var(--good);
+}
+.planner .sync[data-tone="warn"] {
+  color: var(--bad);
+}
+.planner .sync[data-tone="warn"]::before {
+  background: var(--bad);
+}
+.planner .build-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.planner .project-name {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 44px;
+  text-align: left;
+}
+.planner .project-name svg {
+  flex: none;
+  color: var(--soft);
+}
+.planner .project-name:hover svg {
+  color: var(--gold);
+}
+.planner .draft-state {
+  padding: 2px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: #0b1018b3;
+  color: var(--soft);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.planner .draft-state[data-dirty] {
+  border-color: #8fe4ef80;
+  color: var(--ice);
+}
+.planner .title-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.planner .notice {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 8px 16px;
+  border-left: 3px solid var(--bad);
+  background: #33221b;
+  color: #ffe3d2;
+}
+.planner .notice > svg {
+  flex: none;
+}
+.planner .notice > span {
+  max-width: 78ch;
+}
+.planner .planner-body .notice {
+  justify-content: flex-start;
+  margin-top: 14px;
+}
+.planner .notice :is(a, button:not(.ghost)) {
+  min-height: 32px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  display: inline-flex;
+  align-items: center;
+}
+.planner .choose-profile .clip {
+  max-width: min(260px, 50vw);
+}
+.planner .loading-plan {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 60dvh;
+  color: var(--soft);
+}
+.planner .spinning {
+  animation: planner-spin 1.4s linear infinite;
+}
+@keyframes planner-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.planner .toast {
+  position: fixed;
+  bottom: calc(var(--tabs) + 20px);
+  left: 50%;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100vw - 28px);
+  padding: 11px 18px;
+  transform: translateX(-50%);
+  border: 1px solid var(--good);
+  border-radius: 2px;
+  background: var(--raised);
+  box-shadow: 0 10px 40px #000b;
+}
+.planner .toast svg {
+  flex: none;
+  color: var(--good);
+}
+.planner footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 20px;
+  margin-top: 40px;
+  padding: 16px 0 24px;
+  border-top: 1px solid var(--line);
+  color: #9ba7b7;
+  font-size: 12.5px;
+}
+
+@media (max-width: 1000px) {
+  .planner .top-row {
+    height: 54px;
+  }
+  .planner .planner-top nav {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 10;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 0;
+    height: var(--tabs);
+    padding-bottom: env(safe-area-inset-bottom);
+    border-top: 1px solid var(--line-strong);
+    background: #070b11;
+  }
+  .planner .planner-top nav button {
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    min-width: 0;
+    padding: 0;
+    font-size: 12px;
+  }
+  .planner .planner-top nav button[aria-current]::after {
+    inset: -1px 22% auto;
+  }
+  .planner .planner-top nav .long {
+    display: none;
+  }
+  .planner .planner-top nav .short {
+    display: inline;
+  }
+}
+@media (max-width: 720px) {
+  .planner .wordmark {
+    gap: 7px;
+    font-size: 18px;
+  }
+  .planner .wordmark img {
+    width: 28px;
+    height: 28px;
+  }
+  .planner .account-tools .long {
+    display: none;
+  }
+  .planner .account-tools .ghost {
+    padding: 0 12px;
+  }
+  .planner .player {
+    max-width: 22vw;
+  }
+  .planner .title-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .planner .title-actions {
+    flex-wrap: wrap;
+  }
+  .planner .title-actions > .ghost {
+    flex: 1;
+  }
+  .planner .title-actions .long {
+    display: none;
+  }
+  .planner .desk {
+    padding: 16px 0 12px;
+  }
+  .planner .desk .title-block {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .planner .observatory .meta {
+    margin-bottom: 6px;
+  }
+  .planner .meta {
+    gap: 8px 12px;
+  }
+}
+@media (max-width: 430px) {
+  .planner .guardians button {
+    padding: 0 11px;
+  }
+  .planner .guardians button:not([aria-pressed="true"]) span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (max-width: 430px) {
+  .planner .theme-toggle span {
+    display: none;
+  }
+}
+@media (max-width: 350px) {
+  .planner .title-actions > .ghost {
+    padding: 0 8px;
+  }
+}

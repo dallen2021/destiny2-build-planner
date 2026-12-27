@@ -1,12 +1,14 @@
 /* eslint-disable @next/next/no-img-element -- Bungie PNG layers are already sized and served from their CDN. */
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
+  ArrowLeftRight,
   Check,
   ChevronDown,
+  ChevronsUp,
+  Hammer,
   LockKeyhole,
   Pin,
   X,
-  ArrowLeftRight,
 } from "lucide-react";
 import { STATS, type Item } from "@/lib/planner/model";
 import {
@@ -42,45 +44,72 @@ export function GameImage({
     <>{fallback}</>
   );
 }
-export function Icon({ item }: { item: Item }) {
+// Every state has a glyph or text as well as a color. Small tiles keep only the
+// rim, so the caller must name the item and its state nearby.
+// The place label often says "Vault" already, so don't repeat the location.
+export function statesBeyond(item: Item, place: string) {
+  const said = place.split(" · ")[0].toLowerCase();
+  return itemStates(item)
+    .split(" · ")
+    .filter((state) => state.toLowerCase() !== said)
+    .join(" · ");
+}
+export function Icon({ item, small }: { item: Item; small?: boolean }) {
   const layers = item.iconLayers;
+  const { masterworked, locked, crafted, enhanced } = item.state;
   return (
     <span
-      className={
-        "item-icon " +
-        item.rarity?.toLowerCase() +
-        (item.state.masterworked ? " mw" : "")
-      }
+      className={"tile-icon" + (small ? " small" : "")}
+      data-rarity={item.rarity?.toLowerCase()}
+      data-masterwork={masterworked || undefined}
       title={itemStates(item)}
     >
       <GameImage
         path={item.icon}
-        className="item-face"
-        fallback={<small>{item.name}</small>}
+        className="tile-face"
+        fallback={<small aria-hidden="true">{item.name}</small>}
       />
-      <GameImage path={layers?.overlay} className="overlay-icon" />
+      <GameImage path={layers?.overlay} className="tile-layer" />
       <GameImage
         path={
           layers?.ornamentWatermark ??
           layers?.watermark ??
           layers?.featuredWatermark
         }
-        className="watermark"
+        className="tile-layer"
       />
-      {item.state.masterworked && (
-        <span className="mw-flag" aria-label="Masterwork">
-          MW
-        </span>
-      )}
-      {item.state.locked && (
-        <span className="lock-flag" aria-label="Locked">
-          <LockKeyhole size={12} />
-        </span>
-      )}
-      {item.isEquipped && (
-        <span className="equipped-flag" aria-label="Equipped">
-          <Check size={12} strokeWidth={3} />
-        </span>
+      {!small && (
+        <>
+          {locked && (
+            <span className="tile-lock" role="img" aria-label="Locked">
+              <LockKeyhole size={11} />
+            </span>
+          )}
+          {(item.isEquipped || crafted || enhanced) && (
+            <span className="tile-marks">
+              {item.isEquipped && (
+                <span className="on" role="img" aria-label="Equipped">
+                  <Check size={11} strokeWidth={3.5} />
+                </span>
+              )}
+              {crafted && (
+                <span role="img" aria-label="Crafted">
+                  <Hammer size={11} />
+                </span>
+              )}
+              {enhanced && (
+                <span role="img" aria-label="Enhanced">
+                  <ChevronsUp size={11} />
+                </span>
+              )}
+            </span>
+          )}
+          {masterworked && (
+            <span className="tile-mw" role="img" aria-label="Masterwork">
+              MW
+            </span>
+          )}
+        </>
       )}
     </span>
   );
@@ -147,7 +176,7 @@ export function Modal({
             <X size={20} />
           </button>
         </div>
-        {children}
+        <div className="modal-body">{children}</div>
       </section>
     </dialog>
   );
@@ -178,6 +207,8 @@ export function StatBar({
         const name = STATS[i];
         const n = stats[i];
         const diff = n - base[i];
+        const target = targets[i];
+        const short = target > n;
         return (
           <button
             key={name}
@@ -187,28 +218,28 @@ export function StatBar({
               " " +
               n +
               " of 200, target " +
-              targets[i] +
+              target +
+              (diff ? ", " + (diff > 0 ? "+" : "") + diff : "") +
               ". Edit targets"
             }
-            title={statHelp[i] + " Target " + targets[i]}
+            title={
+              statHelp[i] + (target ? " Target " + target + "." : " No target.")
+            }
             className="stat-row"
+            data-short={short || undefined}
           >
             <StatIcon index={i} />
-            <span>{name}</span>
-            <span className={"meter" + (n > 100 ? " over" : "")}>
+            <span className="stat-name">{name}</span>
+            <span className="meter" data-over={n > 100 || undefined}>
               <span
                 style={{ width: Math.max(0, Math.min(100, n / 2)) + "%" }}
               />
-              <i />
-              {targets[i] > 0 && <b style={{ left: targets[i] / 2 + "%" }} />}
+              {target > 0 && <b style={{ left: target / 2 + "%" }} />}
             </span>
             <strong>{n}</strong>
-            {diff !== 0 && (
-              <small className={diff > 0 ? "positive" : "negative"}>
-                {diff > 0 ? "+" : ""}
-                {diff}
-              </small>
-            )}
+            <small className={diff > 0 ? "positive" : "negative"}>
+              {diff ? (diff > 0 ? "+" : "−") + Math.abs(diff) : ""}
+            </small>
           </button>
         );
       })}
@@ -223,6 +254,7 @@ export function GearSlot({
   onPick,
   onInspect,
   pinned,
+  changed,
 }: {
   item?: Item;
   slot: string;
@@ -230,36 +262,35 @@ export function GearSlot({
   onPick: () => void;
   onInspect: () => void;
   pinned: boolean;
+  changed: boolean;
 }) {
   const label = slot.replace(" Weapons", "");
   return (
-    <div className={"slot-group" + (active ? " active" : "")}>
+    <div className="slot" data-active={active || undefined}>
       <button
-        className="slot-item"
+        className="slot-open"
         onClick={item ? onInspect : onPick}
         aria-label={
           slot +
           " · " +
           (item?.name ?? "Choose gear") +
           (item ? " · " + itemStates(item) : "") +
-          (pinned ? " · Pinned" : "")
+          (pinned ? " · Pinned" : "") +
+          (changed ? " · Changed in draft" : "")
         }
         title={item ? "Inspect " + item.name : "Select " + slot}
       >
-        {item ? <Icon item={item} /> : <span className="empty-gear">+</span>}
-        {pinned && (
-          <span className="pin-mark">
-            <Pin size={12} />
-          </span>
-        )}
-        <span className="gear-label">
+        {item ? <Icon item={item} /> : <span className="tile-empty">+</span>}
+        <span className="slot-text">
           <small>
             <GameImage path={item?.damageType.icon} />
             {label}
+            {pinned && <Pin size={12} aria-hidden="true" />}
           </small>
-          <strong className={item?.rarity === "Exotic" ? "gold" : ""}>
+          <strong data-exotic={item?.rarity === "Exotic" || undefined}>
             {item?.name ?? "Choose gear"}
           </strong>
+          {changed && <em>Draft</em>}
         </span>
       </button>
       <button
@@ -303,12 +334,14 @@ export function Subclass({
 }) {
   return (
     <button
-      className="discipline"
+      className="subclass-slot"
       onClick={onPick}
       aria-label={"Subclass · " + (item?.name ?? "Unavailable")}
     >
-      <GameImage path={item?.icon} />
-      <span className="gear-label">
+      <span className="subclass-face">
+        <GameImage path={item?.icon} />
+      </span>
+      <span className="slot-text">
         <small>Subclass</small>
         <strong>{item?.name ?? "Unavailable"}</strong>
       </span>
@@ -341,7 +374,4 @@ export function Select({
       <ChevronDown size={15} />
     </label>
   );
-}
-export function Tick({ show }: { show: boolean }) {
-  return show ? <Check size={14} /> : null;
 }

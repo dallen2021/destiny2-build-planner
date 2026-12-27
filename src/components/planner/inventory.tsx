@@ -1,9 +1,18 @@
-import { useState, useMemo, type KeyboardEvent } from "react";
+import {
+  useState,
+  useMemo,
+  useRef,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import {
   ArrowLeftRight,
+  Copy,
   LayoutGrid,
   List,
+  Pin,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   X,
 } from "lucide-react";
@@ -16,8 +25,8 @@ import {
   type Draft,
   type Item,
 } from "@/lib/planner/model";
-import { itemStates, selectedRoll } from "@/lib/planner/gear";
-import { GameImage, Icon, Select } from "./parts";
+import { game, selectedRoll } from "@/lib/planner/gear";
+import { GameImage, Icon, Select, statesBeyond } from "./parts";
 
 export const slots = [...WEAPONS, ...SLOTS];
 export const defaults = {
@@ -31,6 +40,70 @@ export const defaults = {
   pair: [] as string[],
 };
 export type Browse = typeof defaults;
+
+const reviewGroups = [
+  ["Review", "Worth a look. Nothing protects these."],
+  ["Verify", "Data is incomplete. Check in game first."],
+  ["Keep", "The signals favor keeping these."],
+  ["Protected", "Equipped, locked, saved, tagged or otherwise in use."],
+] as const;
+const elements = ["Kinetic", "Arc", "Solar", "Void", "Stasis", "Strand"];
+// Choices within a group widen the search. "Status" and "Tags" each narrow it.
+const facetGroups: [string, string[], "any" | "all"][] = [
+  [
+    "Status",
+    [
+      "Draft",
+      "Used",
+      "Pinned",
+      "Excluded",
+      "Duplicates",
+      "Masterwork",
+      "Locked",
+    ],
+    "all",
+  ],
+  ["Location", ["equipped", "carried", "vault"], "any"],
+  ["Rarity", ["Exotic", "Legendary"], "any"],
+  ["Element", elements, "any"],
+  ["Tags", [...ITEM_TAGS], "all"],
+];
+const setPrefix = "Set: ";
+const facetLabel = (f: string) =>
+  f === "Used"
+    ? "In a saved build"
+    : f === "Draft"
+      ? "In draft"
+      : f[0].toUpperCase() + f.slice(1);
+export function meets(filters: string[], facets: Set<string>) {
+  const wide = new Map<string, boolean>();
+  for (const f of filters) {
+    const has = facets.has(f);
+    const group = reviewGroups.some(([g]) => g === f)
+      ? "Review"
+      : f.startsWith(setPrefix)
+        ? "Set"
+        : facetGroups.find(
+            ([, list, mode]) => mode === "any" && list.includes(f),
+          )?.[0];
+    if (group) wide.set(group, has || !!wide.get(group));
+    else if (!has) return false;
+  }
+  return Array.from(wide.values()).every(Boolean);
+}
+// Phones type curly apostrophes; item names use straight ones.
+const plain = (text: string) => text.toLowerCase().replace(/[‘’]/g, "'");
+export function perkMatch(item: Item, query: string, installedOnly: boolean) {
+  if (query.length < 3 || plain(item.name).includes(query)) return;
+  for (const s of item.sockets)
+    if (plain(s.name).includes(query)) return { name: s.name, installed: true };
+  if (!installedOnly)
+    for (const s of item.sockets)
+      for (const p of s.reusablePlugs)
+        if (plain(p.name).includes(query))
+          return { name: p.name, installed: false };
+}
+
 export function Inventory({
   items,
   selected,
@@ -72,6 +145,9 @@ export function Inventory({
   const list = vault || browse.list;
   const [pairing, start] = useState(false);
   const [tip, showTip] = useState("");
+  const [filtering, showFilters] = useState(false);
+  const [cursor, moveCursor] = useState("");
+  const root = useRef<HTMLElement>(null);
   const reports = useMemo(
     () =>
       vault
@@ -86,12 +162,17 @@ export function Inventory({
     return counts;
   }, [items]);
   const ids = new Set(selected.map((i) => i.id));
-  const filtered = items.filter((i) => {
-    if (slot && i.slotName !== slot) return false;
+  const sets = useMemo(
+    () => Array.from(new Set(items.map(setName).filter(Boolean))).sort(),
+    [items],
+  );
+  const needle = plain(query.trim());
+  const found = items.filter((i) => {
     const facets = [
       i.rarity,
       i.location,
       reports.get(i.id)?.group,
+      setName(i) && setPrefix + setName(i),
       ...(tags[i.id] ?? []),
       used.has(i.id) && "Used",
       draft.pins.includes(i.id) && "Pinned",
@@ -101,31 +182,27 @@ export function Inventory({
       ids.has(i.id) && "Draft",
       (copies.get(i.itemHash)?.length ?? 0) > 1 && "Duplicates",
       i.damageType.name,
-    ];
-    if (!filters.every((f) => facets.includes(f))) return false;
-    if (!query.trim()) return true;
-    const text = [
-      i.name,
-      i.slotName,
-      i.family,
-      i.className,
-      i.itemHash,
-      setName(i),
-      identify(i),
-      ...facets,
-      ...i.sockets.flatMap((s) => [
-        s.name,
-        ...(!active ? s.reusablePlugs.map((p) => p.name) : []),
-      ]),
-    ]
-      .join(" ")
-      .toLowerCase();
-    return query
-      .toLowerCase()
-      .trim()
-      .split(/\s+/)
-      .every((q) => text.includes(q));
+    ].filter((f): f is string => !!f);
+    if (!meets(filters, new Set(facets))) return false;
+    if (!needle) return true;
+    const text = plain(
+      [
+        i.name,
+        i.slotName,
+        i.family,
+        i.className,
+        i.itemHash,
+        identify(i),
+        ...facets,
+        ...i.sockets.flatMap((s) => [
+          s.name,
+          ...(!active ? s.reusablePlugs.map((p) => p.name) : []),
+        ]),
+      ].join(" "),
+    );
+    return needle.split(/\s+/).every((q) => text.includes(q));
   });
+  const filtered = found.filter((i) => !slot || i.slotName === slot);
   filtered.sort((a, b) =>
     sort === "name"
       ? a.name.localeCompare(b.name)
@@ -135,9 +212,13 @@ export function Inventory({
           ? (b.gearTier ?? 0) - (a.gearTier ?? 0)
           : sort === "power"
             ? (b.power ?? 0) - (a.power ?? 0)
-            : Number(ids.has(b.id)) - Number(ids.has(a.id)) ||
-              Number(b.rarity === "Exotic") - Number(a.rarity === "Exotic") ||
-              (b.gearTier ?? 0) - (a.gearTier ?? 0),
+            : vault
+              ? (copies.get(b.itemHash)?.length ?? 0) -
+                  (copies.get(a.itemHash)?.length ?? 0) ||
+                a.name.localeCompare(b.name)
+              : Number(ids.has(b.id)) - Number(ids.has(a.id)) ||
+                Number(b.rarity === "Exotic") - Number(a.rarity === "Exotic") ||
+                (b.gearTier ?? 0) - (a.gearTier ?? 0),
   );
   const limit = fullscreen ? browse.limit : browse.limit - 68;
   const shown = filtered.slice(0, limit);
@@ -152,7 +233,7 @@ export function Inventory({
             ? i.slotName
             : "All gear";
   const headings = Array.from(new Set(shown.map(section))).sort((a, b) => {
-    const order = vault ? ["Review", "Verify", "Keep", "Protected"] : slots;
+    const order: string[] = vault ? reviewGroups.map(([g]) => g) : slots;
     return order.indexOf(a) - order.indexOf(b);
   });
   const chosen = pair
@@ -170,41 +251,70 @@ export function Inventory({
     update({ query: "", filters: [], active: false });
     choose("");
   }
+  // The results are one Tab stop. Arrow keys follow what is on screen, so they
+  // cross sections and work the same in the grid and the list.
   function move(e: KeyboardEvent<HTMLElement>) {
     if (e.key === "Escape") {
       peek();
       showTip("");
       return;
     }
-    if (!e.key.startsWith("Arrow")) return;
     const tiles = Array.from(
-      e.currentTarget.querySelectorAll<HTMLButtonElement>(".open-gear"),
+      root.current?.querySelectorAll<HTMLButtonElement>(".open-gear") ?? [],
     );
     const index = tiles.indexOf(e.target as HTMLButtonElement);
     if (index < 0) return;
-    const cols = tiles.findIndex((el) => el.offsetTop !== tiles[0].offsetTop);
-    const shift =
-      e.key === "ArrowDown" || e.key === "ArrowUp" ? Math.max(1, cols) : 1;
+    let next: HTMLButtonElement | undefined;
+    if (e.key === "ArrowLeft") next = tiles[index - 1];
+    else if (e.key === "ArrowRight") next = tiles[index + 1];
+    else if (e.key === "Home") next = tiles[0];
+    else if (e.key === "End") next = tiles[tiles.length - 1];
+    else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      const down = e.key === "ArrowDown";
+      const from = tiles[index].getBoundingClientRect();
+      const x = from.left + from.width / 2;
+      let best = Infinity;
+      for (const tile of tiles) {
+        const box = tile.getBoundingClientRect();
+        const dy = down ? box.top - from.top : from.top - box.top;
+        if (dy < 8) continue;
+        const score = dy * 4 + Math.abs(box.left + box.width / 2 - x);
+        if (score < best) {
+          best = score;
+          next = tile;
+        }
+      }
+    } else return;
     e.preventDefault();
-    tiles[
-      index + (e.key === "ArrowLeft" || e.key === "ArrowUp" ? -shift : shift)
-    ]?.focus();
+    next?.focus();
   }
+  const stop = shown.some((i) => i.id === cursor)
+    ? cursor
+    : shown.find((i) => section(i) === headings[0])?.id;
   const picking = pairing || chosen.length > 0;
   function tile(i: Item) {
     const report = reports.get(i.id);
-    const dupes = copies.get(i.itemHash) ?? [];
     const pos = pair.indexOf(i.id);
-    const app = [
+    const pinned = draft.pins.includes(i.id);
+    const marks = [
       ids.has(i.id) && "In draft",
-      draft.pins.includes(i.id) && "Pinned",
+      pinned && "Pinned",
       draft.excluded.includes(i.id) && "Excluded",
       used.has(i.id) && "Saved",
-      ...(tags[i.id] ?? []),
+      ...(tags[i.id] ?? []).map(facetLabel),
+    ].filter((m): m is string => !!m);
+    const hit = needle ? perkMatch(i, needle, active) : undefined;
+    const hitText =
+      hit && hit.name + (hit.installed ? " · Installed" : " · Can select");
+    const label = [
+      i.name,
+      identify(i),
+      statesBeyond(i, identify(i)),
+      ...marks,
+      hitText,
+      report?.group,
+      ...(report?.reasons ?? []),
     ]
-      .filter(Boolean)
-      .join(" · ");
-    const label = [i.name, identify(i), itemStates(i), app, report?.group]
       .filter(Boolean)
       .join(" · ");
     const roll = selectedRoll(i).slice(-3);
@@ -215,15 +325,15 @@ export function Inventory({
     return (
       <article
         key={i.id}
-        className={
-          "gear-cell" +
-          (ids.has(i.id) ? " drafted" : "") +
-          (pos >= 0 ? " paired-gear" : "")
-        }
+        className="gear-cell"
+        data-draft={ids.has(i.id) || undefined}
+        data-paired={pos >= 0 || undefined}
+        data-excluded={draft.excluded.includes(i.id) || undefined}
       >
         <button
           className="open-gear"
           aria-label={label}
+          tabIndex={stop === i.id ? 0 : -1}
           onClick={() => {
             showTip("");
             inspect(i);
@@ -238,9 +348,10 @@ export function Inventory({
             peek();
             showTip("");
           }}
-          onFocus={() => {
+          onFocus={(e) => {
+            moveCursor(i.id);
             peek(i);
-            showTip(i.id);
+            if (e.target.matches(":focus-visible")) showTip(i.id);
           }}
           onBlur={() => {
             peek();
@@ -249,34 +360,47 @@ export function Inventory({
         >
           <Icon item={i} />
           <span className="cell-info">
-            <strong>{i.name}</strong>
+            {!list && ids.has(i.id) && <em>In draft</em>}
+            <strong data-exotic={i.rarity === "Exotic" || undefined}>
+              {i.name}
+            </strong>
             <small>
               {identify(i)}
-              {i.kind === "armor" ? " · " + i.statTotal + " total" : ""}
+              {i.kind === "armor" ? " · " + i.statTotal : ""}
+              {!list && pinned && <Pin size={11} aria-hidden="true" />}
             </small>
-            {list && (
-              <small>
-                {itemStates(i)}
-                {app ? " · " + app : ""}
-              </small>
+            {hitText && <small className="hit">{hitText}</small>}
+            {list && marks.length > 0 && (
+              <small className="ice">{marks.join(" · ")}</small>
             )}
           </span>
-          {list && (
-            <span className="cell-sockets">
-              {roll.map((p) => (
-                <GameImage key={p.index} path={p.icon} alt={p.name} />
-              ))}
+          {list && !vault && (
+            <span className="cell-more">
+              <span className="states">{statesBeyond(i, identify(i))}</span>
+              <span>{roll.map((p) => p.name).join(" · ") || setName(i)}</span>
             </span>
           )}
           {report && (
-            <span className="reasons">{report.reasons.join(" · ")}</span>
+            <span className="reasons" data-group={report.group}>
+              {report.reasons.map((r) => (
+                <span key={r}>
+                  {report.group === "Protected" && (
+                    <ShieldCheck size={13} aria-hidden="true" />
+                  )}
+                  {r}
+                </span>
+              ))}
+            </span>
           )}
         </button>
         {tip === i.id && !list && (
           <span className="tile-tip" role="tooltip">
             <strong>{i.name}</strong>
-            {identify(i)} · {itemStates(i)}
-            {app ? " · " + app : ""}
+            <span className="states">
+              {[identify(i), statesBeyond(i, identify(i)), ...marks]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
             <span>{roll.map((p) => p.name).join(" · ") || setName(i)}</span>
           </span>
         )}
@@ -296,120 +420,137 @@ export function Inventory({
             {pos < 0 ? "+" : pos ? "B" : "A"}
           </button>
         )}
-        {vault && !picking && dupes.length > 1 && (
-          <button
-            className="outline"
-            onClick={() => inspect(i, dupes.find((d) => d !== i)?.id)}
-          >
-            Compare copies
-          </button>
-        )}
       </article>
     );
   }
+  // Vault Clean keeps copies of one item together, with a single way to compare them.
+  function clusters(list: Item[]): ReactNode[] {
+    const groups = new Map<number, Item[]>();
+    for (const i of list)
+      groups.set(i.itemHash, [...(groups.get(i.itemHash) ?? []), i]);
+    return Array.from(groups, ([hash, group]) => {
+      const all = copies.get(hash) ?? group;
+      const cells = group.map(tile);
+      if (all.length < 2) return cells;
+      return (
+        <div className="copy-group" key={hash}>
+          <div>
+            <span>
+              <Copy size={13} aria-hidden="true" /> {all.length} copies of{" "}
+              {group[0].name}
+              {group.length < all.length &&
+                " · " + (all.length - group.length) + " in other groups"}
+            </span>
+            <button
+              className="text-link"
+              aria-label={"Compare copies of " + group[0].name}
+              onClick={() =>
+                inspect(group[0], all.find((d) => d !== group[0])?.id)
+              }
+            >
+              <ArrowLeftRight size={14} aria-hidden="true" />
+              Compare
+            </button>
+          </div>
+          {cells}
+        </div>
+      );
+    });
+  }
+  const counts = new Map<string, number>();
+  for (const i of found)
+    counts.set(i.slotName, (counts.get(i.slotName) ?? 0) + 1);
+  const chips = (list: readonly string[]) =>
+    list.map((f) => (
+      <button
+        key={f}
+        className="chip"
+        aria-pressed={filters.includes(f)}
+        onClick={() => filter(f)}
+      >
+        {elements.includes(f) && <GameImage path={game.damage[f]?.icon} />}
+        {facetLabel(f.replace(setPrefix, ""))}
+      </button>
+    ));
   return (
     <section
-      className={
-        "inventory arsenal" +
-        (fullscreen ? " full" : " tray") +
-        (list ? " as-list" : "") +
-        (picking ? " picking" : "")
-      }
+      ref={root}
+      className="arsenal"
+      data-tray={!fullscreen || undefined}
+      data-list={list || undefined}
+      data-picking={picking || undefined}
       aria-label={vault ? "Vault Clean" : "Available gear"}
     >
       {vault && (
-        <div className="vault-summary" role="status">
-          <p>Advisory only · Nothing will be dismantled or moved.</p>
-          {incomplete && (
-            <p>
-              Some protections are unavailable. Review suggestions are paused.
-            </p>
-          )}
-          {["Review", "Verify", "Keep", "Protected"].map((g) => (
-            <button
-              key={g}
-              onClick={() => filter(g)}
-              aria-pressed={filters.includes(g)}
-            >
-              {g}{" "}
-              <strong>
-                {
-                  Array.from(reports.values()).filter((r) => r.group === g)
-                    .length
-                }
-              </strong>
-            </button>
-          ))}
+        <div className="review">
+          <p>
+            Advice only. This app can’t dismantle, move or lock anything.
+            {incomplete &&
+              " Some protections couldn’t be checked, so suggestions are paused."}
+          </p>
+          <div className="review-groups" role="group" aria-label="Review group">
+            {reviewGroups.map(([g, hint]) => (
+              <button
+                key={g}
+                data-group={g}
+                onClick={() => filter(g)}
+                aria-pressed={filters.includes(g)}
+              >
+                <b>
+                  {
+                    Array.from(reports.values()).filter((r) => r.group === g)
+                      .length
+                  }
+                </b>
+                <strong>{g}</strong>
+                <small>{hint}</small>
+              </button>
+            ))}
+          </div>
         </div>
       )}
       <div className="browser-tools">
         <div className="search-row">
-          <h2>
-            {fullscreen ? "Gear" : slot || "All gear"}{" "}
-            <span aria-live="polite">{filtered.length}</span>
-          </h2>
           <label className="finder">
-            <Search size={17} />
+            <Search size={17} aria-hidden="true" />
             <input
               aria-label="Search gear and perks"
-              placeholder="Search gear, perks, sets…"
+              placeholder="Search gear, perks, sets"
               type="search"
               value={query}
               onChange={(e) => update({ query: e.target.value })}
             />
           </label>
-          <Select
-            label="Filter gear"
-            value=""
-            onChange={filter}
-            icon={<SlidersHorizontal size={15} />}
+          <button
+            className="ghost"
+            aria-expanded={filtering}
+            onClick={() => showFilters(!filtering)}
           >
-            <option value="">Filter</option>
-            {[
-              ...(vault ? ["Review", "Verify", "Keep", "Protected"] : []),
-              "vault",
-              "equipped",
-              "carried",
-              "Draft",
-              "Duplicates",
-              "Masterwork",
-              "Locked",
-              "Pinned",
-              "Excluded",
-              "Exotic",
-              "Legendary",
-              "Used",
-              "Arc",
-              "Solar",
-              "Void",
-              "Stasis",
-              "Strand",
-              "Kinetic",
-              ...ITEM_TAGS,
-            ].map((f) => (
-              <option key={f} value={f}>
-                {ITEM_TAGS.some((t) => t === f) ? "Tag · " : ""}
-                {f === "Used"
-                  ? "Used in a build"
-                  : f[0].toUpperCase() + f.slice(1)}
-              </option>
-            ))}
-          </Select>
+            <SlidersHorizontal size={16} aria-hidden="true" />
+            Filters
+            {filters.length > 0 && (
+              <span className="count">{filters.length}</span>
+            )}
+          </button>
           <Select
             label="Sort gear"
             value={sort}
             onChange={(sort) => update({ sort })}
           >
-            {["Recommended", "Name", "Stat total", "Tier", "Power"].map(
-              (s, i) => (
-                <option
-                  key={s}
-                  value={["default", "name", "total", "tier", "power"][i]}
-                >
-                  {s}
-                </option>
-              ),
-            )}
+            {[
+              vault ? "Copies first" : "Recommended",
+              "Name",
+              "Stat total",
+              "Tier",
+              "Power",
+            ].map((s, i) => (
+              <option
+                key={s}
+                value={["default", "name", "total", "tier", "power"][i]}
+              >
+                {s}
+              </option>
+            ))}
           </Select>
           {fullscreen && !vault && (
             <Select
@@ -424,120 +565,164 @@ export function Inventory({
           )}
           {!vault && (
             <button
-              className="square subtle"
+              className="square ghost"
               onClick={() => update({ list: !list })}
               aria-label={list ? "Grid view" : "List view"}
+              title={list ? "Grid view" : "List view"}
             >
-              {list ? <LayoutGrid size={18} /> : <List size={18} />}
+              {list ? <LayoutGrid size={17} /> : <List size={17} />}
             </button>
           )}
           <button
-            className="outline"
+            className="ghost"
             aria-pressed={picking}
             onClick={() => {
               start(!picking);
               update({ pair: [] });
             }}
           >
-            <ArrowLeftRight size={16} />
-            {picking ? "Cancel" : "Compare gear"}
+            <ArrowLeftRight size={16} aria-hidden="true" />
+            {picking ? "Stop comparing" : "Compare"}
           </button>
         </div>
-        <div className="slot-list">
+        {filtering && (
+          <div className="filter-panel">
+            {facetGroups.map(([name, list]) => (
+              <div key={name} role="group" aria-label={name}>
+                <h3>{name}</h3>
+                {chips(list)}
+              </div>
+            ))}
+            {sets.length > 0 && (
+              <div role="group" aria-label="Armor set">
+                <h3>Armor set</h3>
+                {chips(sets.map((s) => setPrefix + s))}
+              </div>
+            )}
+          </div>
+        )}
+        <div className="slot-list" role="group" aria-label="Slot">
           <button aria-pressed={!slot} onClick={() => choose("")}>
-            All
+            All <small>{found.length}</small>
           </button>
-          {slots.map((s) => {
-            const example =
-              selected.find((i) => i.slotName === s) ??
-              items.find((i) => i.slotName === s);
-            return (
-              <button
-                key={s}
-                aria-pressed={slot === s}
-                onClick={() => choose(slot === s ? "" : s)}
-              >
-                <GameImage path={example?.icon} />
-                {s.replace(" Weapons", "")}
-              </button>
-            );
-          })}
+          {slots.map((s) => (
+            <button
+              key={s}
+              aria-pressed={slot === s}
+              onClick={() => choose(slot === s ? "" : s)}
+            >
+              {s.replace(" Weapons", "")} <small>{counts.get(s) ?? 0}</small>
+            </button>
+          ))}
         </div>
         {(query || filters.length > 0 || active) && (
           <div className="chips">
-            <label>
+            <span aria-live="polite">
+              {filtered.length} {filtered.length === 1 ? "result" : "results"}
+            </span>
+            {filters.map((f) => (
+              <button
+                key={f}
+                className="chip"
+                aria-pressed
+                aria-label={"Remove filter " + facetLabel(f)}
+                onClick={() => filter(f)}
+              >
+                {facetLabel(f)}
+                <X size={13} aria-hidden="true" />
+              </button>
+            ))}
+            <label className="toggle">
               <input
                 type="checkbox"
                 checked={active}
                 onChange={() => update({ active: !active })}
-              />{" "}
+              />
               Installed perks only
             </label>
-            {filters.map((f) => (
-              <button key={f} onClick={() => filter(f)}>
-                {f}
-                <X size={14} />
-              </button>
-            ))}
             <button className="text-link" onClick={clear}>
-              Clear filters
+              Clear all
             </button>
           </div>
         )}
       </div>
       {picking && (
-        <div className="pair-rail">
+        <div className="pair-rail" role="status">
           {chosen.length
             ? chosen.map((i, k) => (
                 <button
                   key={i.id}
+                  className="chip"
+                  aria-label={"Remove " + i.name + " from comparison"}
                   onClick={() =>
                     update({ pair: pair.filter((id) => id !== i.id) })
                   }
                 >
-                  {k ? "B" : "A"} · {i.name} · {identify(i)} <X size={14} />
+                  <b>{k ? "B" : "A"}</b>
+                  <span className="clip">
+                    {i.name} · {identify(i)}
+                  </span>
+                  <X size={13} aria-hidden="true" />
                 </button>
               ))
-            : "Choose two items in the same slot using +."}
+            : "Pick two items from the same slot."}
+          {chosen.length === 1 && (
+            <span>Now pick another from {chosen[0].slotName}.</span>
+          )}
           {chosen.length === 2 && (
             <button
               className="primary"
               onClick={() => inspect(chosen[0], chosen[1].id)}
             >
-              Compare A/B
+              Compare A and B
             </button>
           )}
         </div>
       )}
       {!shown.length && (
         <div className="blank">
-          No gear matches your search.{" "}
-          <button className="text-link" onClick={clear}>
-            Clear filters
-          </button>
-          <button className="outline" onClick={() => find(query)}>
-            Search Armory
-          </button>
+          <h3>No gear matches</h3>
+          <p>
+            {query
+              ? "Nothing you own matches these words and filters."
+              : "Nothing you own matches these filters."}
+          </p>
+          <div>
+            <button className="ghost" onClick={clear}>
+              Clear all
+            </button>
+            {query && (
+              <button className="ghost" onClick={() => find(query)}>
+                Search Armory
+              </button>
+            )}
+          </div>
         </div>
       )}
-      {headings.map((h) => (
-        <section key={h} className="slot-section">
-          {h && (
-            <h3>
-              {h} <small>{shown.filter((i) => section(i) === h).length}</small>
-            </h3>
-          )}
-          <div className="gear-matrix" onKeyDown={move}>
-            {shown.filter((i) => section(i) === h).map(tile)}
-          </div>
-        </section>
-      ))}
+      <div className="slot-sections" onKeyDown={move}>
+        {headings.map((h) => {
+          const list = shown.filter((i) => section(i) === h);
+          return (
+            <section key={h} className="slot-section">
+              {h && (
+                <div className="rule">
+                  <h2>{h}</h2>
+                  <span>{filtered.filter((i) => section(i) === h).length}</span>
+                </div>
+              )}
+              <div className="gear-matrix">
+                {vault ? clusters(list) : list.map(tile)}
+              </div>
+            </section>
+          );
+        })}
+      </div>
       {shown.length < filtered.length && (
         <button
-          className="outline more-gear"
+          className="ghost more-gear"
           onClick={() => update({ limit: browse.limit + 60 })}
         >
-          Show more · {shown.length} / {filtered.length}
+          Show more · {shown.length} of {filtered.length}
         </button>
       )}
     </section>

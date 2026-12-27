@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   armorHashes,
   order,
@@ -5,8 +6,6 @@ import {
   projectWeapon,
   formatDelta,
   choice,
-  labelSocket,
-  itemStates,
 } from "@/lib/planner/gear";
 import {
   selectedOption,
@@ -15,8 +14,9 @@ import {
   type Mod,
   type Draft,
 } from "@/lib/planner/model";
-import { Icon, StatIcon, GameImage } from "./parts";
-import type { NormalizedStat } from "@/lib/destiny/inventory";
+import { Icon, StatIcon, GameImage, statesBeyond } from "./parts";
+import { socketTitle } from "./socket-board";
+import type { NormalizedPlug, NormalizedStat } from "@/lib/destiny/inventory";
 
 type Row = NormalizedStat & { unsupported?: boolean };
 export function rows(item: Item, mods: Mod[]): Row[] {
@@ -75,7 +75,7 @@ export function ItemStats({
     );
   return (
     <section className="detail-stats">
-      <div className="line-title">
+      <div className="rule">
         <h3>{armor ? "Armor stats" : "Weapon stats"}</h3>
         {armor && totals ? (
           <span>Piece / Draft</span>
@@ -115,17 +115,40 @@ export function ItemStats({
         );
       })}
       {armor && (
-        <div className="line-title">
+        <div className="measure-total">
           <span>Total</span>
           <b>{after.reduce((a, s) => a + s.value, 0)}</b>
         </div>
       )}
       {after.some((s) => s.unsupported) && (
-        <small>
+        <p className="quiet">
           — Value unavailable for this roll. Nonlinear or capped stat.
-        </small>
+        </p>
       )}
     </section>
+  );
+}
+
+// Pair sockets by purpose, then by position within it. Two traits stay two rows.
+function roll(item: Item, mods: Mod[]) {
+  const seen = new Map<string, number>();
+  return new Map(
+    item.sockets
+      .filter((s) => s.isVisible)
+      .map((s) => {
+        const title = socketTitle(s);
+        const n = (seen.get(title) ?? 0) + 1;
+        seen.set(title, n);
+        return [title + (n > 1 ? " " + n : ""), choice(s, mods)] as const;
+      }),
+  );
+}
+function Plug({ plug }: { plug?: NormalizedPlug }) {
+  return (
+    <div className="pair-plug" title={plug?.description ?? ""}>
+      <GameImage path={plug?.icon} />
+      <span>{plug ? (plug.enhanced ? "Enhanced " : "") + plug.name : "—"}</span>
+    </div>
   );
 }
 export function Comparison({
@@ -143,45 +166,81 @@ export function Comparison({
   identify: (i: Item) => string;
   flip: boolean;
 }) {
+  const [changedOnly, showChanged] = useState(false);
   const left = flip ? b : a,
     right = flip ? a : b;
-  const roll = (i: Item) => (i === a ? mods : (draft.mods[b.id] ?? []));
-  const one = rows(left, roll(left)),
-    two = rows(right, roll(right));
+  const modsFor = (i: Item) => (i === a ? mods : (draft.mods[b.id] ?? []));
+  const one = rows(left, modsFor(left)),
+    two = rows(right, modsFor(right));
   const hashes = Array.from(new Set([...one, ...two].map((s) => s.hash)));
+  const stats = hashes.map((hash) => {
+    const x = one.find((s) => s.hash === hash),
+      y = two.find((s) => s.hash === hash);
+    const known = x && y && !x.unsupported && !y.unsupported;
+    return { hash, x, y, delta: known ? y.value - x.value : undefined };
+  });
+  const p = roll(left, modsFor(left)),
+    q = roll(right, modsFor(right));
+  const sockets = Array.from(new Set([...p.keys(), ...q.keys()])).map(
+    (role) => ({
+      role,
+      x: p.get(role),
+      y: q.get(role),
+      same: p.get(role)?.plugHash === q.get(role)?.plugHash,
+    }),
+  );
+  const statRows = stats.filter((s) => !changedOnly || s.delta !== 0);
+  const socketRows = sockets.filter((s) => !changedOnly || !s.same);
   return (
     <div className="comparison">
       <div className="pair-head">
         {[left, right].map((item, i) => (
-          <section key={item.id}>
+          <section key={item.id} data-side={i ? "B" : "A"}>
+            <span className="pair-letter">{i ? "B" : "A"}</span>
             <Icon item={item} />
             <div>
-              <small>
-                {i ? "B" : "A"}　{identify(item)}
-              </small>
+              <small>{identify(item)}</small>
               <h2>{item.name}</h2>
               <p>
-                {itemStates(item)}
-                {roll(item).length ? " · Preview" : ""}
+                {[
+                  statesBeyond(item, identify(item)),
+                  modsFor(item).length > 0 && "Preview",
+                  draft.selected[item.slotName] === item.id && "In draft",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </p>
             </div>
           </section>
         ))}
       </div>
-      <div className="line-title">
-        <h3>Stat comparison</h3>
-        <span>B − A · raw difference</span>
+      <div className="rule">
+        <h3>Stats</h3>
+        <label className="toggle">
+          <input
+            type="checkbox"
+            checked={changedOnly}
+            onChange={() => showChanged(!changedOnly)}
+          />
+          Differences only
+        </label>
       </div>
-      {hashes.map((hash) => {
-        const x = one.find((s) => s.hash === hash),
-          y = two.find((s) => s.hash === hash),
-          s = (x ?? y)!;
-        const delta =
-          x && y && !x.unsupported && !y.unsupported
-            ? y.value - x.value
-            : undefined;
+      <div className="compare-stat compare-key" aria-hidden="true">
+        <b>A</b>
+        <span />
+        <span />
+        <span />
+        <b>B</b>
+        <small>B − A</small>
+      </div>
+      {statRows.map(({ hash, x, y, delta }) => {
+        const s = (x ?? y)!;
         return (
-          <div key={hash} className="compare-stat">
+          <div
+            key={hash}
+            className="compare-stat"
+            data-better={delta ? (delta > 0 ? "B" : "A") : undefined}
+          >
             <b>{x && !x.unsupported ? x.value : "—"}</b>
             {x ? <Bar stat={x} /> : <span />}
             <span>
@@ -194,26 +253,29 @@ export function Comparison({
           </div>
         );
       })}
-      <div className="pair-perks">
-        {[left, right].map((i) => (
-          <section key={i.id}>
-            {i.sockets
-              .filter((s) => s.isVisible)
-              .map((s) => {
-                const p = choice(s, roll(i));
-                return (
-                  <div key={s.index} title={p.description ?? ""}>
-                    <GameImage path={p.icon} />
-                    <div>
-                      <small>{labelSocket(s)}</small>
-                      {p.name}
-                    </div>
-                  </div>
-                );
-              })}
-          </section>
-        ))}
+      {!statRows.length && <p className="quiet">These stats are the same.</p>}
+      <p className="quiet">
+        Raw difference. A higher number is not always better for your build.
+      </p>
+      <div className="rule">
+        <h3>Perks and mods</h3>
+        <span>
+          {sockets.filter((s) => !s.same).length} of {sockets.length} differ
+        </span>
       </div>
+      {socketRows.map((s) => (
+        <div key={s.role} className="pair-row" data-same={s.same || undefined}>
+          <Plug plug={s.x} />
+          <small>
+            {s.role}
+            {s.same ? " · Same" : ""}
+          </small>
+          <Plug plug={s.y} />
+        </div>
+      ))}
+      {!socketRows.length && (
+        <p className="quiet">These perks and mods are the same.</p>
+      )}
     </div>
   );
 }
