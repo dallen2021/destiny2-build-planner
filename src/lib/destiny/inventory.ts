@@ -1,3 +1,5 @@
+import { characterIds, enabledData } from "./profile-coverage";
+
 export type DestinyClassType = 0 | 1 | 2 | 3;
 
 export type DestinyInventoryItem = {
@@ -437,20 +439,28 @@ export type NormalizedDestinyInventory = {
 
 // Loadouts are private. Only return the instance IDs needed for advisory
 // protection. If a character's loadouts cannot be read, withhold suggestions.
-export function protectedLoadoutItems(profile:DestinyProfileResponse){
- const characters=Object.keys(profile.characters?.data??{});
- const loadouts=profile.characterLoadouts?.data;
- if(!loadouts||!characters.length||characters.some(id=>!Array.isArray(loadouts[id]?.loadouts)))return null;
- const ids=new Set<string>();
- for(const character of Object.values(loadouts)){
-  for(const entry of character.loadouts??[]){
-   for(const i of entry.items??[]){
-    const id=i.itemInstanceId;
-    if(id&&id!=="0")ids.add(id);
-   }
+export function protectedLoadoutItems(profile: DestinyProfileResponse) {
+  const characters = characterIds(profile);
+  const data = enabledData(profile.characterLoadouts);
+  if (!characters || !data || Object.keys(data).length !== characters.length)
+    return null;
+
+  const ids = new Set<string>();
+  for (const character of characters) {
+    const loadouts = data[character]?.loadouts;
+    if (!Array.isArray(loadouts)) return null;
+    for (const entry of loadouts) {
+      if (!Array.isArray(entry?.items)) return null;
+      for (const item of entry.items) {
+        // A nonzero 64-bit ID must survive JSON parsing without rounding.
+        const id: unknown = item?.itemInstanceId;
+        if (id === "0" || id === 0) continue;
+        if (typeof id !== "string" || !/^[1-9]\d*$/.test(id)) return null;
+        ids.add(id);
+      }
+    }
   }
- }
- return Array.from(ids);
+  return Array.from(ids);
 }
 
 export type DestinyInventoryApiPayload = NormalizedDestinyInventory & {
@@ -1288,7 +1298,7 @@ function normalizeItem({
     baseArt:definition.screenshot,
     family:definition.itemTypeDisplayName,
     flavor:definition.flavorText,
-    missingState:item.state==null||undefined,
+    missingState: !Number.isSafeInteger(item.state) || undefined,
     renderHash: item.overrideStyleItemHash || item.itemHash,
     appliedDyes: isEquipped && characterId && kind==="armor" ?
       profile.characterRenderData?.data?.[characterId]?.peerView?.equipment

@@ -1,3 +1,4 @@
+import { ARMOR_3_STAT_NAME_BY_HASH } from "./inventory";
 import type { NormalizedDestinyItem } from "./inventory";
 import {
   ARMOR_STAT_TOTAL_RULES,
@@ -186,19 +187,101 @@ export function evaluateVaultItems(
   );
 }
 
-export function reviewVault(items:NormalizedDestinyItem[],tags:ItemTagMap,protectedBy:Map<string,string[]>,incomplete:boolean){
- const signals=evaluateVaultItems(items,tags);
- return new Map(items.map((item,i)=>{
-   const reasons=[...(protectedBy.get(item.id)??[])];
-   if(item.isEquipped||item.location==="equipped")reasons.push("Equipped");
-   if(item.state.locked)reasons.push("Locked");
-   if(item.tier==="Exotic"||item.rarity==="Exotic")reasons.push("Exotic");
-   for(const tag of tags[item.id]??[])if(PROTECTIVE_TAGS.includes(tag))reasons.push("Tag · "+tag);
-   if(item.state.crafted)reasons.push("Crafted");
-   if(item.state.masterworked)reasons.push("Masterwork");
-   const unknown=incomplete||item.missingState||!item.itemInstanceId||!item.name||item.location==="postmaster";
-   const signal=signals[i];
-   const group=reasons.length?"Protected":unknown?"Verify":signal.action==="save"?"Keep":"Review";
-   return [item.id,{group,reasons:reasons.length?Array.from(new Set(reasons)):unknown?["Incomplete data · verify in game"]:signal.reasons}] as const;
- }));
+const armorStats = new Set(Object.keys(ARMOR_3_STAT_NAME_BY_HASH).map(Number));
+
+function canAssess(item: NormalizedDestinyItem) {
+  if (
+    item.missingState ||
+    typeof item.itemInstanceId !== "string" ||
+    !item.itemInstanceId.trim() ||
+    item.itemInstanceId === "0" ||
+    item.itemInstanceId !== item.id ||
+    !item.name?.trim() ||
+    item.name === `Unknown item ${item.itemHash}` ||
+    !(item.tier || item.rarity) ||
+    item.location === "postmaster"
+  )
+    return false;
+
+  if (item.kind === "weapon")
+    return item.stats.some((s) => Number.isFinite(s.value));
+  if (item.kind !== "armor") return false;
+  // A zero is valid. Missing or repeated stat rows make the sum unreliable.
+  const stats = item.stats.filter((s) => armorStats.has(s.hash));
+  return (
+    stats.length === armorStats.size &&
+    new Set(stats.map((s) => s.hash)).size === armorStats.size &&
+    stats.every((s) => Number.isFinite(s.value))
+  );
+}
+
+export function reviewVault(
+  items: NormalizedDestinyItem[],
+  tags: ItemTagMap,
+  protectedBy: Map<string, string[]>,
+  incomplete: boolean,
+) {
+  const copies = new Map<
+    string,
+    {
+      item: NormalizedDestinyItem;
+      reasons: Set<string>;
+      reliable: boolean;
+    }
+  >();
+  for (const item of items) {
+    // A repeated instance is ambiguous. Retain positive protections from
+    // every sighting, regardless of which inventory supplied it first.
+    const prior = copies.get(item.id);
+    const reasons = prior?.reasons ?? new Set(protectedBy.get(item.id));
+    if (item.isEquipped || item.location === "equipped")
+      reasons.add("Equipped");
+    if (item.state.locked) reasons.add("Locked");
+    if (item.tier === "Exotic" || item.rarity === "Exotic")
+      reasons.add("Exotic");
+    for (const tag of tags[item.id] ?? [])
+      if (PROTECTIVE_TAGS.includes(tag)) reasons.add("Tag · " + tag);
+    if (item.state.crafted) reasons.add("Crafted");
+    if (item.state.masterworked) reasons.add("Masterwork");
+    copies.set(item.id, {
+      item,
+      reasons,
+      reliable: !prior && !incomplete && canAssess(item),
+    });
+  }
+
+  // Uncertain copies cannot justify downgrading a different instance.
+  const bestDuplicateScores = getDuplicateBestScores(
+    Array.from(copies.values())
+      .filter((copy) => copy.reliable)
+      .map((copy) => copy.item),
+  );
+  const report = new Map<
+    string,
+    {
+      readonly group: "Protected" | "Verify" | "Keep" | "Review";
+      readonly reasons: string[];
+    }
+  >();
+  for (const [id, { item, reasons, reliable }] of copies) {
+    if (reasons.size) {
+      report.set(id, { group: "Protected", reasons: Array.from(reasons) });
+    } else if (!reliable) {
+      report.set(id, {
+        group: "Verify",
+        reasons: ["Incomplete data · verify in game"],
+      });
+    } else {
+      const signal = evaluateVaultItem({
+        item,
+        tags: tags[id] ?? [],
+        bestDuplicateScores,
+      });
+      report.set(id, {
+        group: signal.action === "save" ? "Keep" : "Review",
+        reasons: signal.reasons,
+      });
+    }
+  }
+  return report;
 }
