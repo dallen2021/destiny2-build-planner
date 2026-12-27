@@ -1042,6 +1042,11 @@ describe("a saved build while Bungie is still syncing", () => {
     await press(/^Legs · /);
     expect(text("dialog")).toContain("Partial totals.");
     await press("Done");
+    // The inspector closes via history.back(). A user cannot reach the
+    // underlying navigation until the dialog is gone, but jsdom can.
+    for (let i = 0; i < 50 && document.querySelector("dialog"); i++)
+      await wait();
+    expect(document.querySelector("dialog")).toBeNull();
     await press(/^Saved builds/);
     expect(text("[data-build]")).toContain(
       "Needs attention: Techsec Vest (in the postmaster)",
