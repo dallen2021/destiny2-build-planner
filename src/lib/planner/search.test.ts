@@ -213,6 +213,154 @@ describe("Whole armor sets", () => {
     r.draft.ranking = "edits";
     expect(solve(r).matches[0].edits).toBe(0);
   });
+  it.each(["stat", "edits", "energy"] as const)(
+    "ranks distinct copies like exhaustive search with competing mods and two set requirements (%s)",
+    (ranking) => {
+      // Four choices per slot: unchanged, +5 Health, +5 Grenade, or a
+      // different copy in the vault. Only the vault helmet has unknown energy.
+      const set = (name: string) => ({
+        name,
+        equippedCount: 0,
+        requiredForFull: 4,
+        perks: [],
+      });
+      const items = SLOTS.flatMap((_, i) => {
+        const current = piece(i, 20, 28, pieces[i].id);
+        const socket = current.sockets[0];
+        current.sockets = [
+          {
+            ...socket,
+            reusablePlugs: socket.reusablePlugs.filter(
+              (p) => p.changes?.Health === 5 || p.changes?.Grenade === 5,
+            ),
+          },
+        ];
+        current.inspector = {
+          energy: { capacity: 10, used: 8 },
+          setBonus: set("A"),
+        };
+        const spare = piece(i, 30, 22, "vault-" + i);
+        spare.sockets = [];
+        spare.isEquipped = false;
+        spare.location = "vault";
+        spare.inspector = {
+          energy: i ? { capacity: 10, used: 6 } : undefined,
+          setBonus: set("B"),
+        };
+        return [current, spare];
+      });
+      const r = req(items);
+      r.offset = [0, -5, 0, 5, 0, 0];
+      r.draft = { ...r.draft, ranking, allowMods: true, sets: { A: 2, B: 2 } };
+
+      for (const [h, g] of [
+        [125, 125],
+        [140, 142],
+      ]) {
+        r.draft.targets = [0, h, 0, g, 0, 0];
+        const expected = [];
+        for (let n = 0; n < 4 ** SLOTS.length; n++) {
+          const picks = SLOTS.map((_, i) => Math.floor(n / 4 ** i) % 4);
+          const count = (k: number) => picks.filter((p) => p === k).length;
+          const moves = count(3);
+          if (moves < 2 || moves > 3) continue;
+          const health = 95 + moves * 10 + count(1) * 5;
+          const grenade = 145 - moves * 6 + count(2) * 5;
+          const missing = Math.max(0, h - health) + Math.max(0, g - grenade);
+          const edits = moves + count(1) + count(2);
+          const energy =
+            picks[0] === 3 ? null : 10 + moves * 2 - count(1) - count(2);
+          const ids = picks.map((p, i) =>
+            p === 3 ? "vault-" + i : pieces[i].id,
+          );
+          expected.push({ ids, missing, grenade, edits, moves, energy });
+        }
+        expected.sort(
+          (a, b) =>
+            a.missing - b.missing ||
+            (ranking === "edits"
+              ? a.edits - b.edits
+              : ranking === "energy"
+                ? (b.energy ?? -1) - (a.energy ?? -1)
+                : 0) ||
+            b.grenade - a.grenade ||
+            a.edits - b.edits ||
+            a.moves - b.moves ||
+            (b.energy ?? 0) - (a.energy ?? 0) ||
+            a.ids.join().localeCompare(b.ids.join()),
+        );
+        const unique = new Map<string, (typeof expected)[number]>();
+        for (const m of expected) {
+          const key = m.ids.join();
+          if (!unique.has(key)) unique.set(key, m);
+        }
+        const result = solve(r);
+        expect(result.complete).toBe(true);
+        expect(
+          result.matches.map(
+            ({ ids, missing, stats, edits, moves, energy }) => ({
+              ids,
+              missing,
+              grenade: stats[3],
+              edits,
+              moves,
+              energy,
+            }),
+          ),
+        ).toEqual(Array.from(unique.values()).slice(0, 3));
+      }
+    },
+  );
+
+  it.each(["edits", "energy"] as const)(
+    "finishes a full sample mod search ranked by %s without enumerating millions of paths",
+    (ranking) => {
+      const r = req(pool);
+      r.offset = adjustment(hunter, equipped);
+      r.draft = { ...draft, ranking, allowMods: true };
+      const result = solve(r);
+      expect(result.complete).toBe(true);
+      expect(result.visited).toBeLessThan(100_000);
+      expect(
+        result.matches.map((m) => [m.missing, m.stats[3], m.edits, m.energy]),
+      ).toEqual(
+        ranking === "edits"
+          ? [
+              [0, 110, 0, 9],
+              [0, 137, 1, 11],
+              [0, 122, 1, 9],
+            ]
+          : [
+              [0, 142, 4, 15],
+              [0, 142, 5, 15],
+              [0, 140, 5, 15],
+            ],
+      );
+      for (const m of result.matches) {
+        const gear = pool.filter((i) => m.ids.includes(i.id));
+        expect(totals(gear, { ...r.draft, mods: m.mods }, r.offset)).toEqual(
+          m.stats,
+        );
+      }
+    },
+  );
+
+  it("prunes mod combinations even when all five items are pinned", () => {
+    const items = pieces.map((i) => ({
+      ...i,
+      inspector: { energy: { capacity: 10, used: 7 } },
+    }));
+    const r = req(items);
+    r.draft.pins = items.map((i) => i.id);
+    r.draft.allowMods = true;
+    const result = solve(r);
+    expect(result.complete).toBe(true);
+    expect(result.matches).toHaveLength(1);
+    expect(result.matches[0].stats[3]).toBe(
+      items.reduce((sum, i) => sum + values(i)[3] + 10, 0),
+    );
+    expect(result.visited).toBeLessThan(1_000);
+  });
   it("labels budget-limited results", () => {
     const r = req(pool);
     r.draft.allowMods = true;
