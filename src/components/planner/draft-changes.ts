@@ -1,4 +1,6 @@
+import type { RestorationIssue } from "@/lib/planner/library";
 import type { Match } from "@/lib/planner/search";
+import type { Reconciled } from "./build-check";
 import { sameDraft } from "@/lib/planner/library";
 import {
   applyItem,
@@ -10,31 +12,24 @@ import {
   type Mod,
 } from "@/lib/planner/model";
 
-export type Missing = { slot: string; id: string; name?: string };
-
-// Slots whose exact copy is not in the current inventory. A partial sync from
-// Bungie looks the same as dismantled gear, so the draft keeps the reference.
-// Saving would lose the name and hash that let a saved build find it again.
-export function unresolved(
-  draft: Draft,
+// What the planner shows: the whole plan, but only the mods left to insert. Edits
+// start from the plan, never from this. The library answers for the gear it
+// verified. Gear with a problem can still be opened to fix its mods.
+export function outstanding(
+  { plan, active, gear }: Reconciled,
   items: Item[],
-  library: LibraryEntry[] = [],
-): Missing[] {
-  return Object.entries(draft.selected).flatMap(([slot, id]) =>
-    items.some((i) => i.id === id && i.slotName === slot)
-      ? []
-      : [
-          {
-            slot,
-            id,
-            name: library.find((e) => e.names[id])?.names[id],
-          },
-        ],
-  );
+): Draft {
+  const mods: Draft["mods"] = {};
+  for (const [id, planned] of Object.entries(plan.mods)) {
+    const item = items.find((i) => i.id === id);
+    const left = gear.some((i) => i.id === id)
+      ? (active.mods[id] ?? [])
+      : planned.filter((m) => !item || !installed(item, m));
+    if (left.length) mods[id] = left;
+  }
+  return { ...plan, mods };
 }
 
-// A planned mod stops being a change once it is inserted in game. The model has
-// no option for "already installed", so it would call the whole piece invalid.
 // A hidden, disabled or empty socket (hash 0) proves nothing.
 const installed = (item: Item | undefined, mod: Mod) =>
   !!item?.sockets.some(
@@ -45,41 +40,6 @@ const installed = (item: Item | undefined, mod: Mod) =>
       s.index === mod.index &&
       s.plugHash === mod.hash,
   );
-export function settle(draft: Draft, items: Item[]): Draft {
-  let changed = false;
-  const mods = Object.fromEntries(
-    Object.entries(draft.mods).flatMap(([id, list]) => {
-      const item = items.find((i) => i.id === id);
-      const left = list.filter((m) => !installed(item, m));
-      if (left.length !== list.length) changed = true;
-      return left.length || left.length === list.length ? [[id, left]] : [];
-    }),
-  );
-  return changed ? { ...draft, mods } : draft;
-}
-// The planner keeps the whole plan and settles it on each sync, so a mod that is
-// taken out in game counts as a change again. A newer choice for the same socket
-// wins over the plan.
-export function unsettle(settled: Draft, plan: Draft, items: Item[]): Draft {
-  const mods = { ...settled.mods };
-  for (const id of Object.values(settled.selected)) {
-    const item = items.find((i) => i.id === id);
-    const planned = plan.mods[id] ?? [];
-    const now = settled.mods[id] ?? [];
-    const kept = planned.filter(
-      (m) => installed(item, m) && !now.some((n) => n.index === m.index),
-    );
-    if (!kept.length) continue;
-    // Same order as the plan, so the two still compare as equal.
-    const place = (m: Mod) => {
-      const at = planned.findIndex((p) => p.index === m.index);
-      return at < 0 ? planned.length : at;
-    };
-    mods[id] = [...now, ...kept].sort((a, b) => place(a) - place(b));
-  }
-  return { ...settled, mods };
-}
-
 // Item detail records only the sockets the user touched, with the exact plug they
 // chose, installed ones included. A sync can change the item and the plan while
 // it is open, and every untouched socket has to follow that.
@@ -137,13 +97,12 @@ export const applyPicks = (
 export function place(
   plan: Draft,
   item: Item,
-  items: Item[],
   picks: Mod[] = [],
   saved?: Draft,
 ): Draft {
   const planned = saved?.mods[item.id] ?? [];
   const slot = item.slotName;
-  const next = choose(plan, item, items);
+  const next = choose(plan, item);
   const mods = applyPicks(
     plan.selected[slot] !== item.id && saved?.selected[slot] === item.id
       ? planned.filter((m) => installed(item, m))
@@ -181,43 +140,29 @@ function samePlan(a: Draft, b: Draft) {
 // A saved build is compared by its whole plan. Hiding mods that are already in
 // game would call a draft saved that the library does not have. Without one,
 // only what differs from the equipped gear counts.
-export const unsaved = (
-  plan: Draft,
+export function unsaved(
+  result: Reconciled,
   saved: Draft | undefined,
   equipped: Draft,
   items: Item[],
-) =>
-  saved
-    ? !samePlan(plan, saved)
-    : !samePlan(
-        settle(
-          defaultName(plan.name, items)
-            ? { ...plan, name: equipped.name }
-            : plan,
-          items,
-        ),
-        settle(equipped, items),
-      );
+) {
+  if (saved) return !samePlan(result.plan, saved);
+  const shown = outstanding(result, items);
+  return !samePlan(
+    defaultName(shown.name, items) ? { ...shown, name: equipped.name } : shown,
+    equipped,
+  );
+}
 // A new draft is named after the subclass, which can change in game.
 const defaultName = (name: string, items: Item[]) =>
   items.some((i) => i.bucketHash === 3284755031 && name === i.name + " build");
 
-// Armor or weapons that could never be equipped together. This can happen when
-// a missing Exotic returns after another one took its place.
-export function exoticClash(selected: Item[]) {
-  for (const kind of ["armor", "weapon"]) {
-    const exotics = selected.filter(
-      (i) => i.kind === kind && i.rarity === "Exotic",
-    );
-    if (exotics.length > 1) return { kind, names: exotics.map((i) => i.name) };
-  }
-}
-
-// Put one item in the draft. A pin on a missing copy leaves with that copy.
-export function choose(draft: Draft, item: Item, items: Item[]): Draft {
+// Put one item in the draft. The planner refuses to replace a pinned piece it can
+// show, so a pin that is left here belongs to one that could not be verified.
+export function choose(draft: Draft, item: Item): Draft {
   const old = draft.selected[item.slotName];
   const next = applyItem(draft, item);
-  return items.some((i) => i.id === old)
+  return old === item.id
     ? next
     : { ...next, pins: next.pins.filter((id) => id !== old) };
 }
@@ -279,29 +224,45 @@ export function brokenPins(draft: Draft, match: Match, armor: Item[]) {
   );
 }
 
-// Pass the whole plan, not the settled draft. Weapon mods that are already in
-// game are hidden from the settled one and would be lost.
-export function applyMatch(draft: Draft, match: Match, armor: Item[]): Draft {
+// Pass the whole plan. Weapon mods that are already in game are not in what the
+// planner shows and would be lost.
+export function applyMatch(plan: Draft, match: Match, armor: Item[]): Draft {
   const picked = match.ids.map((id) => armor.find((i) => i.id === id));
   if (!picked.every((i) => !!i)) throw Error("A piece left the inventory");
-  const broken = new Set(brokenPins(draft, match, armor).map((i) => i.id));
+  const broken = new Set(brokenPins(plan, match, armor).map((i) => i.id));
+  // A pin on armor that could not be checked leaves with that armor.
+  for (const { slotName } of picked) {
+    const was = plan.selected[slotName];
+    if (was && !match.ids.includes(was)) broken.add(was);
+  }
   return {
-    ...draft,
-    pins: draft.pins.filter((id) => !broken.has(id)),
+    ...plan,
+    pins: plan.pins.filter((id) => !broken.has(id)),
     mods: {
-      ...weaponMods(draft),
+      ...weaponMods(plan),
       ...Object.fromEntries(
         picked
-          .map((i) => [i.id, resultMods(draft, match, i)] as const)
+          .map((i) => [i.id, resultMods(plan, match, i)] as const)
           .filter(([, mods]) => mods.length),
       ),
     },
     selected: {
-      ...draft.selected,
+      ...plan.selected,
       ...Object.fromEntries(picked.map((i) => [i.slotName, i.id])),
     },
   };
 }
+// Armor in the draft that could not be checked and that a result would replace.
+export const replacedIssues = (
+  issues: RestorationIssue[],
+  match: Match,
+  armor: Item[],
+) =>
+  issues.filter(
+    ({ slot, id }) =>
+      !match.ids.includes(id) &&
+      armor.some((i) => i.slotName === slot && match.ids.includes(i.id)),
+  );
 
 function modsIn(draft: Draft, slots: string[]) {
   return Object.fromEntries(
@@ -315,7 +276,7 @@ export const weaponMods = (draft: Draft) => modsIn(draft, WEAPONS);
 export const armorMods = (draft: Draft) => modsIn(draft, SLOTS);
 
 // An id is stored only where a step changed which saved build is open.
-export type Step = { draft: Draft; id?: string };
+export type Step = { draft: Draft; id?: string; source?: LibraryEntry };
 export function undoStep(step: Step, openId: string, library: LibraryEntry[]) {
   const id = step.id ?? openId;
   return {

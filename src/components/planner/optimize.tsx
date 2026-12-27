@@ -11,7 +11,14 @@ import {
   type Draft,
   type Item,
 } from "@/lib/planner/model";
-import { armorMods, brokenPins, pieceChanges } from "./draft-changes";
+import type { RestorationIssue } from "@/lib/planner/library";
+import { reasonNote } from "./build-check";
+import {
+  armorMods,
+  brokenPins,
+  pieceChanges,
+  replacedIssues,
+} from "./draft-changes";
 import { Icon, Select, StatIcon } from "./parts";
 
 function Change({ n }: { n: number }) {
@@ -278,6 +285,8 @@ export function Results({
   current,
   draft: whole,
   selected,
+  verified,
+  issues,
   apply,
   edit,
   close,
@@ -285,9 +294,12 @@ export function Results({
   request: Request;
   equipped: number[];
   current: number[];
-  // With the mods that are already in game. The request leaves them out.
+  // The whole plan. The request only has what could be verified.
   draft: Draft;
   selected: Item[];
+  // Only this gear counts for the current set bonuses.
+  verified: Item[];
+  issues: RestorationIssue[];
   apply: (match: Match) => void;
   edit: () => void;
   close: () => void;
@@ -344,7 +356,7 @@ export function Results({
   const pieces = (match?.ids ?? [])
     .map((id) => items.find((i) => i.id === id)!)
     .sort((a, b) => SLOTS.indexOf(a.slotName) - SLOTS.indexOf(b.slotName));
-  const now = activePerks(selected),
+  const now = activePerks(verified),
     then = activePerks(pieces);
   const gained = then.filter((p) => !now.includes(p));
   const lost = now.filter((p) => !then.includes(p));
@@ -360,7 +372,8 @@ export function Results({
     (n, p) => n + p.replaces.length + p.removes.length + p.discards.length,
     0,
   );
-  const unpinned = match ? brokenPins(draft, match, items) : [];
+  const replaced = match ? replacedIssues(issues, match, items) : [];
+  const unpinned = match ? brokenPins(whole, match, items) : [];
   return (
     <>
       {tried && output.without && (
@@ -483,7 +496,7 @@ export function Results({
           </div>
           <ul className="piece-list" role="list">
             {plan.map(({ piece: i, was, ...mods }) => {
-              const swap = was?.id !== i.id;
+              const swap = whole.selected[i.slotName] !== i.id;
               const { inserts, replaces, removes, discards } = mods;
               return (
                 <li
@@ -501,7 +514,10 @@ export function Results({
                     <strong>{i.name}</strong>
                     <small>
                       {swap
-                        ? "Replaces " + (was?.name ?? "an empty slot")
+                        ? "Replaces " +
+                          (was?.name ??
+                            replaced.find((r) => r.slot === i.slotName)?.name ??
+                            "an empty slot")
                         : "Already in your draft"}{" "}
                       · <span className="states">{i.location}</span>
                     </small>
@@ -526,7 +542,7 @@ export function Results({
                         Discards your draft mod:{" "}
                         {was
                           ? modLabel(was, mod) + " on " + was.name
-                          : "on missing gear"}
+                          : "on gear that isn’t available"}
                       </small>
                     ))}
                   </div>
@@ -560,7 +576,7 @@ export function Results({
               game.
             </p>
           )}
-          {(modsLost > 0 || unpinned.length > 0) && (
+          {(modsLost > 0 || unpinned.length > 0 || replaced.length > 0) && (
             <ul className="set-changes" role="list" aria-label="Draft changes">
               {modsLost > 0 && (
                 <li className="negative">
@@ -568,6 +584,11 @@ export function Results({
                   {modsLost === 1 ? "" : "s"} you chose in your draft.
                 </li>
               )}
+              {replaced.map((i) => (
+                <li className="negative" key={i.slot}>
+                  Using this replaces {i.name}. {reasonNote[i.reason]}.
+                </li>
+              ))}
               {unpinned.map((i) => (
                 <li className="negative" key={i.id}>
                   Using this unpins {i.name}, which isn’t part of this result.

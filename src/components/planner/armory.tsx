@@ -46,12 +46,14 @@ function useLookup<T>(key: string) {
 export function Armory({
   initial,
   draft,
+  gear,
   items,
   identify,
   owned,
 }: {
   initial: string;
   draft: Draft;
+  gear: Item[];
   items: Item[];
   identify: (i: Item) => string;
   owned: (i: Item) => void;
@@ -188,6 +190,7 @@ export function Armory({
           key={data.item.itemHash}
           item={data.item}
           draft={draft}
+          gear={gear}
           all={items}
           identify={identify}
           close={close}

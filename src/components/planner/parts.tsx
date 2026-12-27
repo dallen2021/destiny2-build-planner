@@ -260,7 +260,7 @@ export function GearSlot({
   onPick,
   onInspect,
   pinned,
-  missing,
+  issue,
   status,
 }: {
   item?: Item;
@@ -269,8 +269,8 @@ export function GearSlot({
   onPick: () => void;
   onInspect: () => void;
   pinned: boolean;
-  // Selected, but this copy is not in the latest inventory.
-  missing?: boolean;
+  // Selected, but this copy could not be verified.
+  issue?: { name: string; note: string };
   status?: "Draft" | "Preview";
 }) {
   const label = slot.replace(" Weapons", "");
@@ -282,7 +282,8 @@ export function GearSlot({
         aria-label={
           slot +
           " · " +
-          (item?.name ?? (missing ? "Not found" : "Choose gear")) +
+          (item?.name ?? issue?.name ?? "Choose gear") +
+          (issue ? " · " + issue.note : "") +
           (item ? " · " + itemStates(item) : "") +
           (pinned ? " · Pinned" : "") +
           (status === "Draft"
@@ -293,7 +294,11 @@ export function GearSlot({
         }
         title={item ? "Inspect " + item.name : "Select " + slot}
       >
-        {item ? <Icon item={item} /> : <span className="tile-empty">+</span>}
+        {item ? (
+          <Icon item={item} />
+        ) : (
+          <span className="tile-empty">{issue ? "?" : "+"}</span>
+        )}
         <span className="slot-text">
           <small>
             <GameImage path={item?.damageType.icon} />
@@ -301,9 +306,9 @@ export function GearSlot({
             {pinned && <Pin size={12} aria-hidden="true" />}
           </small>
           <strong data-exotic={item?.rarity === "Exotic" || undefined}>
-            {item?.name ?? (missing ? "Not found" : "Choose gear")}
+            {item?.name ?? issue?.name ?? "Choose gear"}
           </strong>
-          {(status || missing) && <em>{status ?? "Choose gear"}</em>}
+          {(status || issue) && <em>{issue?.note ?? status}</em>}
         </span>
       </button>
       <button

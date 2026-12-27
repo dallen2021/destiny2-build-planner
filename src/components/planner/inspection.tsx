@@ -18,6 +18,7 @@ import { game } from "@/lib/planner/gear";
 import {
   bonuses,
   selectedOption,
+  SLOTS,
   totals,
   type Draft,
   type Item,
@@ -46,6 +47,8 @@ type Props = {
   item: Item;
   all: Item[];
   draft: Draft;
+  // The draft's gear that could be verified. Totals leave the rest out.
+  gear: Item[];
   close: () => void;
   identify: (i: Item) => string;
   current?: Item;
@@ -92,13 +95,13 @@ function Art({ item }: { item: Item }) {
 }
 function Details({
   item,
-  all,
+  gear: current,
   draft,
   mods,
   offset,
 }: {
   item: Item;
-  all: Item[];
+  gear: Item[];
   draft: Draft;
   mods: Mod[];
   offset: number[];
@@ -106,7 +109,6 @@ function Details({
   const data = item.inspector;
   const armor = item.kind === "armor";
   const set = data?.setBonus;
-  const current = all.filter((i) => draft.selected[i.slotName] === i.id);
   const replacement = [
     ...current.filter((i) => i.slotName !== item.slotName),
     item,
@@ -143,6 +145,12 @@ function Details({
         </div>
       )}
       <ItemStats item={item} mods={mods} totals={totalsAfter} />
+      {totalsAfter &&
+        SLOTS.some((s) => !replacement.some((i) => i.slotName === s)) && (
+          <p className="quiet">
+            Partial totals. Some armor in your draft isn’t available.
+          </p>
+        )}
       {set && (
         <section>
           <div className="rule">
@@ -214,6 +222,7 @@ export function Inspector({
   item,
   all,
   draft,
+  gear,
   close,
   current,
   used,
@@ -460,7 +469,7 @@ export function Inspector({
                 {effect}
                 <Details
                   item={item}
-                  all={all}
+                  gear={gear}
                   draft={draft}
                   mods={mods}
                   offset={offset}

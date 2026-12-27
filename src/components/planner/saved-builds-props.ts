@@ -5,6 +5,9 @@ export type SavedBuildsProps = {
   entries: LibraryEntry[];
   items: Item[];
   characters: CharacterSummary[];
+  // Whether Bungie sent everything. Gear that is not here may still arrive.
+  partial?: boolean;
+  manifestMissingDefinitionCount?: number;
   activeId: string;
   sample: boolean;
   readOnly: boolean;

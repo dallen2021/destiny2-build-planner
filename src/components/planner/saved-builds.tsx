@@ -8,6 +8,7 @@ import {
   Eye,
   Search,
   Trash2,
+  RefreshCw,
   TriangleAlert,
 } from "lucide-react";
 import type { SavedBuildsProps } from "./saved-builds-props";
@@ -24,7 +25,14 @@ import {
 import { itemStates } from "@/lib/planner/gear";
 import { ClassIcon, Icon, Modal } from "./parts";
 import { BuildDiff } from "./optimize";
-import { checkBuild, gearFor, type Gear, type GearState } from "./build-check";
+import {
+  checkBuild,
+  explain,
+  reasonNote,
+  waiting,
+  type Gear,
+  type GearState,
+} from "./build-check";
 import styles from "./saved-builds.module.css";
 
 // Phones type curly apostrophes; item names use straight ones.
@@ -55,13 +63,18 @@ function Emblem({ path }: { path: string }) {
   );
 }
 
+const noteFor = (state: GearState) =>
+  (reasonNote as Partial<Record<GearState, string>>)[state];
+
 function GearTile({ gear }: { gear: Gear }) {
-  const { slot, name, item, missing } = gear;
+  const { slot, name, item, state } = gear;
+  const missing = !item && state !== "empty";
+  const note = noteFor(state);
   const label =
     slot.replace(" Weapons", "") +
     ": " +
     name +
-    (missing ? " (not found)" : "") +
+    (note ? " (" + note.toLowerCase() + ")" : "") +
     (item ? " · " + itemStates(item) : "");
   return (
     <li className={styles.tile} title={label}>
@@ -77,10 +90,6 @@ function GearTile({ gear }: { gear: Gear }) {
   );
 }
 
-const place = (item: Item) =>
-  item.location === "postmaster"
-    ? "In the Postmaster. Collect it first."
-    : "This Guardian can’t equip it right now";
 const held = (item: Item, characters: CharacterSummary[]) => {
   const owner = characters.find((c) => c.id === item.characterId);
   return item.location === "vault"
@@ -93,45 +102,36 @@ const held = (item: Item, characters: CharacterSummary[]) => {
 
 function Preview({
   entry,
+  build,
+  inventoryPartial,
   items,
   characters,
-  character,
-  manifestVersion,
   onOpen,
   close,
 }: {
   entry: LibraryEntry;
+  build: ReturnType<typeof checkBuild>;
+  inventoryPartial?: boolean;
   items: Item[];
   characters: CharacterSummary[];
-  character?: CharacterSummary;
-  manifestVersion: string;
   onOpen: () => void;
   close: () => void;
 }) {
-  const { draft, gear, subclass, changed, named } = checkBuild(
-    entry,
-    items,
-    character,
-    manifestVersion,
-  );
+  const { active, character, gear, issues, pieces, subclass, changed } = build;
   const equipped = items.filter(
     (i) => i.isEquipped && !!character && i.characterId === character.id,
   );
-  const pieces = items.filter((i) => draft.selected[i.slotName] === i.id);
   const offset = character && adjustment(character, equipped);
-  const now = offset && totals(equipped, { ...draft, mods: {} }, offset);
-  const then = offset && totals(pieces, draft, offset);
-  const swaps = pieces.filter((i) => !equipped.includes(i));
-  const missing = named("missing");
-  const noMods = named("mods");
-  const unusable = gear.filter((g) => g.state === "unusable");
-  const away = named("moved");
+  const now = offset && totals(equipped, { ...active, mods: {} }, offset);
+  const then = offset && totals(pieces, active, offset);
+  const swaps = pieces.filter((i) => !equipped.some((e) => e.id === i.id));
+  const away = gear.filter((g) => g.state === "moved");
   const empty = gear
     .filter((g) => g.state === "empty")
     .map((g) => g.slot.replace(" Weapons", ""));
-  const short = SLOTS.some((s) => !draft.selected[s]);
+  const short = SLOTS.some((s) => !active.selected[s]);
   const inserts = pieces.reduce(
-    (n, i) => n + (draft.mods[i.id]?.length ?? 0),
+    (n, i) => n + (active.mods[i.id]?.length ?? 0),
     0,
   );
   const count = (n: number, noun: string) =>
@@ -142,7 +142,7 @@ function Preview({
     inserts && count(inserts, "mod or perk change"),
   ].filter(Boolean);
   const owned = new Map(bonuses(pieces).map((s) => [s.name, s.count]));
-  const shortSets = Object.entries(draft.sets).filter(
+  const shortSets = Object.entries(active.sets).filter(
     ([name, need]) => need > (owned.get(name) ?? 0),
   );
   const sets = bonuses(pieces).flatMap((s) =>
@@ -153,27 +153,21 @@ function Preview({
   const problems = !character
     ? ["This Guardian isn’t on the connected account."]
     : [
-        missing.length && "Not found: " + missing.join(", ") + ".",
-        noMods.length &&
-          "Saved mods or perks aren’t available on " + noMods.join(", ") + ".",
-        unusable.length &&
-          "Can’t be equipped yet: " +
-            unusable
-              .map(
-                ({ name, item }) =>
-                  name +
-                  (item?.location === "postmaster" ? " (in Postmaster)" : ""),
-              )
-              .join(", ") +
-            ".",
+        ...explain(issues),
         empty.length &&
           "This build is incomplete. Nothing saved for " +
             empty.join(", ") +
             ".",
       ].filter((s) => typeof s === "string");
+  const pending = waiting(issues) && !empty.length;
   const notes = !character
     ? []
     : [
+        build.partial &&
+          (inventoryPartial
+            ? "Bungie hasn’t sent everything yet"
+            : "Some game definitions are missing") +
+            ", so totals can change. Refresh to check again.",
         changed.definitions &&
           "Game definitions changed since this build was saved. Totals use the current ones.",
         changed.subclass &&
@@ -199,8 +193,8 @@ function Preview({
       </p>
       <div className={styles.readiness}>
         {problems.length > 0 ? (
-          <p className="negative">
-            {character ? "Not ready. " : ""}
+          <p className={pending ? "gold" : "negative"}>
+            {!character ? "" : pending ? "Not ready yet. " : "Not ready. "}
             {problems.join(" ")}
           </p>
         ) : notes.length > 0 ? (
@@ -223,7 +217,7 @@ function Preview({
             ["Equipped", now],
             [short ? "Build (partial)" : "Build", then],
           ]}
-          targets={draft.targets}
+          targets={active.targets}
         />
       )}
       {now && then && (
@@ -249,10 +243,13 @@ function Preview({
       <ul className="piece-list" role="list">
         {gear.map(({ slot, name, item, state }) => {
           const text: Record<GearState, string> = {
-            missing: "Not found. You choose a replacement after opening.",
+            ...reasonNote,
+            missing: "Not found. You can choose a replacement after opening.",
+            pending: "Waiting for sync. Refresh to look again.",
             mods: "Saved mods or perks aren’t available on this copy",
+            postmaster: "In the Postmaster. Collect it first.",
+            unusable: "This Guardian can’t equip it right now",
             empty: "Nothing saved for this slot",
-            unusable: item ? place(item) : "",
             equipped: "Equipped",
             ready: "Carried",
             found: item ? held(item, characters) : "",
@@ -261,13 +258,15 @@ function Preview({
           return (
             <li
               key={slot}
-              data-same={(item && !swaps.includes(item)) || undefined}
+              data-same={
+                (item && equipped.some((i) => i.id === item.id)) || undefined
+              }
             >
               {item ? (
                 <Icon item={item} small />
               ) : (
                 <span className="tile-empty small" aria-hidden="true">
-                  {state === "missing" ? "?" : ""}
+                  {state === "empty" ? "" : "?"}
                 </span>
               )}
               <div>
@@ -275,16 +274,17 @@ function Preview({
                 <strong>{name}</strong>
                 <small
                   className={
-                    ["missing", "mods", "unusable"].includes(state)
-                      ? "negative"
-                      : undefined
+                    state === "pending"
+                      ? "gold"
+                      : state in reasonNote
+                        ? "negative"
+                        : undefined
                   }
                 >
                   {text[state]}
                 </small>
                 {item &&
-                  entry.draft.mods[item.id]?.length > 0 &&
-                  (draft.mods[item.id] ?? []).map((m) => (
+                  (active.mods[item.id] ?? []).map((m) => (
                     <small className="ice" key={m.index}>
                       Insert {modLabel(item, m)}
                     </small>
@@ -334,7 +334,13 @@ function BuildCard({
 }) {
   const title = useId();
   const name = entry.draft.name;
-  const missing = gear.filter((g) => g.missing);
+  const late = gear.filter((g) => g.state === "pending");
+  const missing = gear.filter((g) => g.state === "missing");
+  // The header says when the Guardian is gone.
+  const other = gear.filter(
+    (g) =>
+      noteFor(g.state) && !["pending", "missing", "guardian"].includes(g.state),
+  );
   return (
     <li
       className={styles.card}
@@ -375,6 +381,14 @@ function BuildCard({
         ))}
       </ul>
 
+      {late.length > 0 && (
+        <p className={styles.warning} data-pending="">
+          <RefreshCw size={16} aria-hidden="true" />
+          <span>
+            <b>Waiting for sync:</b> {late.map((g) => g.name).join(", ")}
+          </span>
+        </p>
+      )}
       {missing.length > 0 && (
         <p className={styles.warning}>
           <TriangleAlert size={16} aria-hidden="true" />
@@ -384,6 +398,17 @@ function BuildCard({
               found:
             </b>{" "}
             {missing.map((g) => g.name).join(", ")}
+          </span>
+        </p>
+      )}
+      {other.length > 0 && (
+        <p className={styles.warning}>
+          <TriangleAlert size={16} aria-hidden="true" />
+          <span>
+            <b>Needs attention:</b>{" "}
+            {other
+              .map((g) => g.name + " (" + noteFor(g.state)!.toLowerCase() + ")")
+              .join(", ")}
           </span>
         </p>
       )}
@@ -436,6 +461,8 @@ export function SavedBuilds({
   entries,
   items,
   characters,
+  partial,
+  manifestMissingDefinitionCount,
   activeId,
   sample,
   readOnly,
@@ -455,12 +482,18 @@ export function SavedBuilds({
   const previewing = useRef<{ id: string; index: number } | null>(null);
 
   const builds = useMemo(() => {
-    const byId = new Map(items.map((i) => [i.id, i]));
+    const inventory = {
+      items,
+      characters,
+      partial,
+      manifestMissingDefinitionCount,
+    };
     return entries.map((entry) => {
-      const character = characters.find((c) => c.id === entry.character);
-      const gear = gearFor(entry, byId);
+      const build = checkBuild(entry, inventory, manifestVersion);
+      const { character, gear } = build;
       return {
         entry,
+        build,
         character,
         gear,
         text: searchable(
@@ -468,12 +501,19 @@ export function SavedBuilds({
             entry.draft.name,
             character?.className,
             entry.subclass,
-            ...gear.filter((g) => g.item || g.missing).map((g) => g.name),
+            ...gear.filter((g) => g.state !== "empty").map((g) => g.name),
           ].join(" "),
         ),
       };
     });
-  }, [entries, items, characters]);
+  }, [
+    entries,
+    items,
+    characters,
+    partial,
+    manifestMissingDefinitionCount,
+    manifestVersion,
+  ]);
   const terms = searchable(query).split(/\s+/).filter(Boolean);
   const preview = builds.find((b) => b.entry.id === previewId);
   const shown = builds.filter((b) => terms.every((t) => b.text.includes(t)));
@@ -603,10 +643,10 @@ export function SavedBuilds({
       {preview && (
         <Preview
           entry={preview.entry}
+          build={preview.build}
+          inventoryPartial={partial}
           items={items}
           characters={characters}
-          manifestVersion={manifestVersion}
-          character={preview.character}
           onOpen={() => {
             previewing.current = { id: previewId, index: previewIndex };
             setPreview("");
