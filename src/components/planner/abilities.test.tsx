@@ -98,6 +98,8 @@ const reported = SAMPLE.characters.map((c) => {
   };
 });
 
+const name = (hash: unknown) => catalog.plugs[hash as number]?.name;
+
 let root: Root;
 let items: Item[];
 let narrow = false;
@@ -716,13 +718,13 @@ describe("a plan next to the rest of the planner", () => {
     await press("Plan abilities · Gunslinger");
     expect(button(/^Grenade/).textContent).toContain("Healing Grenade");
   });
-  it("survives other views, saving and a search, and stays out of both", async () => {
+  it("survives other views, and goes with a save and a search", async () => {
     await planned();
     await press(/^Inventory/);
     expect(document.querySelector(".intel")).toBeNull();
     await press("PlannerPlanner");
     await press(/^Save build/);
-    expect(text("dialog")).toContain("aren’t saved with it");
+    expect(text("dialog")).toContain("are saved with it");
     await act(async () => {
       document
         .querySelector("dialog form")!
@@ -732,13 +734,101 @@ describe("a plan next to the rest of the planner", () => {
     });
     const saved = localStorage.getItem("d2bp:builds:v2:3:1000")!;
     expect(JSON.parse(saved)).toHaveLength(1);
-    expect(saved).not.toMatch(/sockets|perkHashes|subclassHash/);
+    const { plan } = JSON.parse(saved)[0].draft.abilities;
+    expect(plan.subclassHash).toBe(gunslinger);
+    expect(Object.values(plan.sockets).map(name)).toContain("Healing Grenade");
+    // Nobody picked artifact perks, so no season is stored either.
+    expect(saved).not.toContain("perkHashes");
     await press("Optimize armor");
     await wait(20);
-    expect(JSON.stringify(asked)).not.toContain("perkHashes");
+    expect(asked!.draft.abilities).toEqual(
+      JSON.parse(saved)[0].draft.abilities,
+    );
+    expect(asked!.abilitySource).toBeDefined();
     await press("Close");
     await press("Plan abilities · Gunslinger");
     expect(button(/^Grenade/).textContent).toContain("Healing Grenade");
+  });
+  it("counts fragment stats once in the totals, and Undo takes them back", async () => {
+    const warlock = SAMPLE.characters[2];
+    await start(
+      wearing(
+        subclass(shadebinder, warlock, [
+          "Iceflare Bolts",
+          "Glacial Harvest",
+          "Whisper of Conduction",
+        ]),
+      ),
+      false,
+    );
+    await press(/^Warlock/);
+    await until(() => find("Plan abilities · Shadebinder"));
+    const all = () =>
+      STATS.map((stat) =>
+        Number(
+          Array.from(document.querySelectorAll(".stat-row"))
+            .find((r) => r.textContent!.startsWith(stat))!
+            .querySelector("strong")!.textContent,
+        ),
+      );
+    const before = all();
+    await press("Plan abilities · Shadebinder");
+    await press("Remove Whisper of Conduction");
+    await back();
+    const fragment = Object.values(catalog.plugs).find(
+      (p) => p.name === "Whisper of Conduction",
+    )!;
+    expect(all()).toEqual(
+      before.map(
+        (n, i) =>
+          n -
+          (fragment.investments.find((v) => v.statHash === armorHashes[i])
+            ?.value ?? 0),
+      ),
+    );
+    expect(all()).not.toEqual(before);
+    await press("Edit targets");
+    expect(text(".goal-abilities")).toContain("Counted once in every search");
+    await press("Close");
+    await press("Undo");
+    expect(all()).toEqual(before);
+    expect(find(/^Subclass · Shadebinder/)!.textContent).not.toContain(
+      "Planned",
+    );
+  });
+  it("offers a search without a plan that can't be counted", async () => {
+    await start(setup());
+    // Bungie only adds this fragment's stat under a condition.
+    await press("Remove Ember of Mercy");
+    await back();
+    expect(text(".stat-status")).toContain("Planned abilities not counted");
+    asked = undefined;
+    await press("Optimize armor");
+    expect(asked).toBeUndefined();
+    const optimize = () =>
+      document.querySelector<HTMLButtonElement>("dialog .buttons .primary")!;
+    expect(optimize().disabled).toBe(true);
+    expect(text(".goal-abilities")).toContain("conditional effects");
+    await press("Remove the ability plan");
+    expect(optimize().disabled).toBe(false);
+  });
+  it("comes back to open targets after a look at the abilities", async () => {
+    await start(setup());
+    await back();
+    await press("Edit targets");
+    await act(async () =>
+      document
+        .querySelectorAll<HTMLInputElement>(
+          '[aria-label="Melee rank"] input',
+        )[2]
+        .click(),
+    );
+    await act(async () => find("Plan abilities")!.click());
+    await choose(/^Grenade/, "Healing Grenade");
+    await back();
+    await until(() => document.querySelector(".goal-order"));
+    expect(text(".goal-order strong")).toBe("Only Melee counts.");
+    expect(text(".goal-abilities")).toContain("Planned abilities");
   });
   it("closes with the browser's Back button", async () => {
     await start(setup());

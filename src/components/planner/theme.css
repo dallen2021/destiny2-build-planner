@@ -330,7 +330,7 @@
 }
 @media (pointer: coarse) {
   /* iOS zooms the page when a focused input is under 16px. */
-  .planner :is(.finder input, .field input, .goal input[type="number"]) {
+  .planner :is(.finder input, .field input, .goal-target input) {
     font-size: 16px;
   }
   .planner :is(.chip, .toggle) {

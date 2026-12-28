@@ -105,7 +105,12 @@ export function StatReasons({ rows }: { rows: StatRows }) {
 }
 
 export function whyNoSearch(
-  { unverifiedTargets, unverifiedPriority }: GoalStatus,
+  {
+    unverifiedTargets,
+    unverifiedPriority,
+    // Only there once stats are ranked.
+    unverifiedPriorities = unverifiedPriority ? [unverifiedPriority] : [],
+  }: GoalStatus,
   rows: StatRows,
 ) {
   const other = rows.some((r) => r.adjustment !== null);
@@ -116,9 +121,9 @@ export function whyNoSearch(
         " target" +
         (unverifiedTargets.length > 1 ? "s" : "") +
         " yet.",
-    unverifiedPriority &&
+    unverifiedPriorities.length &&
       "Can’t rank by " +
-        unverifiedPriority +
+        listed(unverifiedPriorities) +
         " yet." +
         (other ? " Pick another priority, or check again." : ""),
   ]

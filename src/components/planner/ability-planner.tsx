@@ -12,7 +12,7 @@ import {
   type Role,
   type Socket,
 } from "@/lib/planner/abilities";
-import type { Draft, Item } from "@/lib/planner/model";
+import type { ArmorGoals, Item } from "@/lib/planner/model";
 import {
   artifact,
   elementOf,
@@ -35,7 +35,7 @@ export type PlannerProps = {
   classType: number;
   equippedItem?: Item;
   totals: Totals;
-  goals: Pick<Draft, "targets" | "priority">;
+  goals: ArmorGoals;
   recheck: ReactNode;
   // What the last change did, for the status line.
   said: string;
@@ -560,8 +560,8 @@ export function AbilityPlanner(props: PlannerProps) {
             )}
           </p>
           <p className="quiet">
-            Lost when you close or reload the page. Saved builds don’t include
-            it.
+            Part of your draft. Save the build to keep it. Nothing changes in
+            game.
           </p>
         </footer>
       </div>

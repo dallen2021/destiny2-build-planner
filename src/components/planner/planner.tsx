@@ -62,6 +62,7 @@ import {
   checkBuildSave,
   loadLibrary,
   reconcileBuild,
+  sameDraft,
   snapshot,
 } from "@/lib/planner/library";
 import type { Request, Match } from "@/lib/planner/search";
@@ -71,6 +72,7 @@ import {
   StatIcon,
   Modal,
   ClassIcon,
+  PowerIcon,
   GearSlot,
   StatBar,
   Subclass,
@@ -78,7 +80,14 @@ import {
 import { Inventory, defaults, type Browse } from "./inventory";
 import { Board, tileKeys } from "./board";
 import { ItemPopup, MoveNote, useSheet } from "./item-popup";
-import { canPair, isGear } from "./marks";
+import {
+  canPair,
+  champion,
+  ChampionIcon,
+  isGear,
+  tagIcons,
+  Tier,
+} from "./marks";
 import { newer, useMoves, useWait, type Moves } from "./moves";
 import { Inspector } from "./inspection";
 import {
@@ -95,7 +104,22 @@ import {
 import { SavedBuilds } from "./saved-builds";
 import { libraryFile } from "./library-file";
 import { useAbilityChunk } from "./use-abilities";
-import { untouched, type AbilityPlans, type AbilityTab } from "./ability-state";
+import {
+  attach,
+  attached,
+  sameAbilities,
+  undo as undoAbilities,
+  type Abilities,
+  type AbilityPlans,
+  type AbilityTab,
+} from "./ability-state";
+import {
+  abilitySearchStatus,
+  type AbilitySource,
+} from "@/lib/planner/abilities/search-status";
+import { readAbilityDraft } from "@/lib/planner/abilities/records";
+import { CollectionsPart, useCollections } from "./collections";
+import { goalSentence, hasRanks } from "./stat-ranks";
 import { Database } from "./database";
 import { readLocal } from "@/lib/planner/storage";
 import { order } from "@/lib/planner/gear";
@@ -128,6 +152,7 @@ import "./gear.css";
 import "./board.css";
 import "./inspect.css";
 import "./build.css";
+import "./goals.css";
 
 type Account = {
   signedIn: boolean;
@@ -582,10 +607,58 @@ function Workbench({
   const { offset } = statBaseline;
   const original = totals(equipped, baseline, offset);
   const abilityKey = (sample ? "sample" : data.membershipId) + ":" + hero;
-  const abilityPlan = abilities[abilityKey];
   const { chunk: abilityChunk, failed: abilityError } = useAbilityChunk(
     view === "planner",
   );
+  // The draft holds the planned abilities. The rest is the editor's own undo.
+  const abilityPlan = useMemo(
+    () => attached(plan, abilities[abilityKey]),
+    [plan, abilities, abilityKey],
+  );
+  const abilityDraft = useMemo(() => readAbilityDraft(plan), [plan]);
+  const allArmor = useMemo(
+    () => items.filter((i) => i.kind === "armor"),
+    [items],
+  );
+  const planSource = useMemo(
+    () => abilityChunk?.abilitySource(data, hero, plan),
+    [abilityChunk, data, hero, plan],
+  );
+  // The equipped fragments are in every total already, so this only adds what
+  // the plan changes. Without proof the totals leave the plan out and say so.
+  const planned = useMemo(
+    () =>
+      abilitySearchStatus({
+        items: allArmor,
+        draft: plan,
+        cls: character.classType,
+        character: hero,
+        offset,
+        excluded: [],
+        abilitySource: planSource,
+      }),
+    [allArmor, plan, character, hero, offset, planSource],
+  );
+  const planOffset = "error" in planned ? offset : planned.offset;
+  const abilityProblem = abilityBlock(planSource);
+  function abilityBlock(source?: AbilitySource) {
+    if (abilityDraft.status === "none") return;
+    if (abilityDraft.status === "unreadable")
+      return "This build’s ability plan can’t be read. Remove it or plan the abilities again.";
+    if (!abilityChunk)
+      return abilityError
+        ? "The ability planner didn’t load, so planned abilities can’t be counted."
+        : "Loading your planned abilities…";
+    if (source && "error" in source)
+      // The code in brackets is for developers. The form says what to fix.
+      return source.error.replace(/ \([a-z-]+\)\.$/, ".");
+    if (!source)
+      return "Refresh your inventory to check your equipped subclass.";
+  }
+  // Goals left open to look at the abilities.
+  const [openGoals, keepGoals] = useState<Draft>();
+  const resume = useRef(false);
+  const collections = useCollections(hero, data, signedIn && !sample);
   const canPreview =
     preview &&
     !panel &&
@@ -602,8 +675,8 @@ function Workbench({
   const projection = armorProjection(statBaseline, counted);
   const statRows = projection.rows;
   const goalStatus = armorGoalStatus(projection, draft);
-  const verified = totals(checked, result.active, offset);
-  const points = canPreview ? totals(counted, draft, offset) : verified;
+  const verified = totals(checked, result.active, planOffset);
+  const points = canPreview ? totals(counted, draft, planOffset) : verified;
   const known = canPreview
     ? comparable(checked, counted)
     : comparableToEquipped(statRows, equipped, counted);
@@ -673,8 +746,38 @@ function Workbench({
     if (id != null) open(id);
     peek(undefined);
   }
+  function changeAbilities(change: (from: Abilities) => Abilities) {
+    const next = change(abilityPlan);
+    const last = history[history.length - 1];
+    const to = attach(plan, next.setup);
+    planAbilities((all) => ({ ...all, [abilityKey]: next }));
+    if (sameAbilities(plan, to)) return;
+    // Undo in the editor takes back the step in the draft, too.
+    if (
+      next.past.length < abilityPlan.past.length &&
+      last?.id === undefined &&
+      last &&
+      sameDraft(last.draft, to)
+    ) {
+      setHistory(history.slice(0, -1));
+      replace(to);
+    } else if (next.typing && next.past === abilityPlan.past) replace(to);
+    else update(to);
+  }
+  // Another build's plans must not come back through the editor's Undo.
+  function forgetAbilities(id: string) {
+    const key = (sample ? "sample" : data.membershipId) + ":" + id;
+    planAbilities((all) =>
+      Object.fromEntries(Object.entries(all).filter(([k]) => k !== key)),
+    );
+  }
   function undo() {
     if (!history.length) return;
+    if (!sameAbilities(history[history.length - 1].draft, plan))
+      planAbilities((all) => {
+        const memory = all[abilityKey];
+        return memory ? { ...all, [abilityKey]: undoAbilities(memory) } : all;
+      });
     const step = undoStep(history[history.length - 1], openId, library);
     replace(step.draft);
     follow((from) => history[history.length - 1].source ?? from);
@@ -710,7 +813,8 @@ function Workbench({
       const v = new URLSearchParams(location.search).get("view") || "planner";
       setView(views.some(([k]) => k === v) ? v : "planner");
       peek(undefined);
-      setPanel(null);
+      setPanel(resume.current ? "goals" : null);
+      resume.current = false;
       setCard(undefined);
     };
     window.addEventListener("popstate", pop);
@@ -801,6 +905,7 @@ function Workbench({
   }
   function nav(id: string) {
     pending.current = false;
+    resume.current = false;
     keepFocus();
     setView(id);
     peek(undefined);
@@ -842,6 +947,12 @@ function Workbench({
     spend();
     setCard(undefined);
     setPanel(null);
+  }
+  // Always with the goals of the draft, not with edits left behind earlier.
+  function editGoals() {
+    keepGoals(undefined);
+    resume.current = false;
+    setPanel("goals");
   }
   // Fills the screen, so Back should close it like item detail.
   function openAbilities(tab: AbilityTab) {
@@ -894,7 +1005,8 @@ function Workbench({
     for (const { id, reason } of issues)
       if (reason === "identity" || reason === "ambiguous") blocked.add(id);
     return {
-      items: pool.filter((i) => i.kind === "armor"),
+      // All of it, so the pool can say what is left out and why.
+      items: allArmor,
       // A pin on gear that could not be checked stops the search, which is
       // better than ignoring it.
       draft: {
@@ -904,17 +1016,24 @@ function Workbench({
       cls: character.classType,
       character: hero,
       offset,
-      excluded: pool
+      excluded: allArmor
         .filter((i) => blocked.has(i.id) || tagMap[i.id]?.includes("slop"))
         .map((i) => i.id),
       tryId,
+      ...(abilityDraft.status !== "none" && {
+        abilitySource: abilityChunk?.abilitySource(data, hero, d),
+      }),
+      ...(collections.source && {
+        manifestVersion: data.manifestVersion,
+        collections: collections.source,
+      }),
     };
   }
   function run(d: Draft, tryId?: string) {
     // The solver only gets numbers, so it can't tell an unknown adjustment from
     // zero. The targets say what is missing and stay editable.
-    if (!armorGoalStatus(statBaseline, d).canOptimize) {
-      setPanel("goals");
+    if (!armorGoalStatus(statBaseline, d).canOptimize || abilityProblem) {
+      editGoals();
       return;
     }
     setRequest(ask(d, tryId));
@@ -932,6 +1051,8 @@ function Workbench({
     );
   }
   function apply(m: Match) {
+    // A preview from Collections isn't gear yet.
+    if (m.collectionRolls?.length) return;
     if (outdated() || !m.ids.every((id) => pool.some((i) => i.id === id))) {
       closePanel();
       notify("Your inventory changed during the search. Optimize again.");
@@ -1017,7 +1138,9 @@ function Workbench({
       [
         changed.definitions &&
           "Game definitions changed since this build was saved.",
+        // Planned abilities count as planned, whatever is equipped.
         changed.subclass &&
+          readAbilityDraft(entry.draft).status === "none" &&
           "Stats use your current subclass" +
             (now ? ", " + now : "") +
             (entry.subclass ? ". Saved with " + entry.subclass : "") +
@@ -1030,6 +1153,7 @@ function Workbench({
     // The whole plan. Anything unavailable now is recovered by a later sync.
     follow(entry);
     replace(reconcileBuild(entry, data).plan);
+    forgetAbilities(c.id);
     open(entry.id);
     nav("planner");
   }
@@ -1045,6 +1169,30 @@ function Workbench({
         slot={s}
         active={slot === s}
         pinned={!!item && draft.pins.includes(item.id)}
+        tags={item && tagMap[item.id]}
+        marks={
+          item && {
+            champion: champion(item),
+            tier: <Tier item={item} />,
+            line: (
+              <>
+                <ChampionIcon type={champion(item)} />
+                {(tagMap[item.id] ?? []).slice(0, 1).map((tag) => {
+                  const Tag = tagIcons[tag];
+                  return (
+                    <Tag
+                      key={tag}
+                      size={14}
+                      // A star reads best as a solid one.
+                      fill={tag === "peak" ? "currentColor" : "none"}
+                      aria-hidden="true"
+                    />
+                  );
+                })}
+              </>
+            ),
+          }
+        }
         status={
           !item
             ? undefined
@@ -1152,7 +1300,7 @@ function Workbench({
         <Subclass
           item={subclass}
           planned={
-            abilityPlan?.setup
+            abilityPlan.setup
               ? abilityChunk?.subclassInfo(abilityPlan.setup.plan.subclassHash)
               : undefined
           }
@@ -1215,6 +1363,44 @@ function Workbench({
     request?.tryId && !pool.some((i) => i.id === request.tryId)
       ? request.items.find((i) => i.id === request.tryId)
       : undefined;
+  const removeAbilities = (
+    <button
+      type="button"
+      className="text-link"
+      onClick={() => update(attach(plan, null))}
+    >
+      Remove the ability plan
+    </button>
+  );
+  const abilityView =
+    abilityDraft.status === "none" ? undefined : abilityDraft.status ===
+        "stored" && abilityChunk ? (
+      <abilityChunk.AbilitySummary
+        value={abilityDraft.value}
+        context={{
+          characterClass: character.classType as 0 | 1 | 2,
+          equipped: subclass && {
+            item: subclass,
+            manifestVersion: data.manifestVersion,
+          },
+        }}
+        delta={"error" in planned ? undefined : planned.adjustmentDelta}
+        problem={abilityProblem}
+        remove={removeAbilities}
+      />
+    ) : (
+      <p className="quiet" role="status">
+        {abilityProblem}{" "}
+        {abilityDraft.status === "unreadable" && removeAbilities}
+      </p>
+    );
+  // The game shows one number for a Guardian: the average of all eight pieces.
+  const powers = [...WEAPONS, ...SLOTS].map(
+    (s) => shown.find((i) => i.slotName === s)?.power,
+  );
+  const totalPower = powers.every((p) => p != null)
+    ? Math.floor(powers.reduce((sum, p) => sum! + p!, 0)! / powers.length)
+    : null;
   const isVault = view === "vault-clean";
   const activeSets = sets.filter((s) =>
     s.perks.some((p) => p.requiredCount <= s.count),
@@ -1525,6 +1711,16 @@ function Workbench({
                             ? "Incomplete gear"
                             : "Equipped gear"}
                   </span>
+                  {totalPower !== null && (
+                    <span
+                      className="total-power"
+                      title="Average Power of the eight pieces in this build"
+                    >
+                      <PowerIcon />
+                      <b>{totalPower}</b>
+                      <small>Total Power</small>
+                    </span>
+                  )}
                 </div>
               ) : (
                 <h1>{views.find(([id]) => id === view)?.[1]}</h1>
@@ -1622,10 +1818,7 @@ function Workbench({
               <aside className="stats-pane" aria-label="Armor stats">
                 <div className="rule">
                   <h2>Armor stats</h2>
-                  <button
-                    className="text-link"
-                    onClick={() => setPanel("goals")}
-                  >
+                  <button className="text-link" onClick={editGoals}>
                     <SlidersHorizontal size={15} aria-hidden="true" />
                     Edit targets
                   </button>
@@ -1637,7 +1830,8 @@ function Workbench({
                   )}
                   rows={statRows}
                   targets={draft.targets}
-                  edit={() => setPanel("goals")}
+                  priorities={draft.priorities}
+                  edit={editGoals}
                 />
                 <div
                   className="stat-status"
@@ -1652,6 +1846,7 @@ function Workbench({
                           : undefined
                   }
                 >
+                  {abilityProblem && "Planned abilities not counted · "}
                   {canPreview ? (
                     "Preview · " + preview.name
                   ) : partial ? (
@@ -1671,8 +1866,10 @@ function Workbench({
                     <>
                       <Check size={14} aria-hidden="true" /> Targets met
                     </>
+                  ) : hasRanks(draft) ? (
+                    goalSentence(draft).slice(0, -1)
                   ) : (
-                    "Set minimums to guide the search"
+                    "Set targets and ranks to guide the search"
                   )}
                   {points.some((n, i) => n > 200 && !unproven(statRows, i)) &&
                     " · Over cap"}
@@ -1746,19 +1943,19 @@ function Workbench({
             manifestVersion={data.manifestVersion}
             gear={checked}
             mods={result.active.mods}
-            totals={{ points: verified, rows: verifiedRows, gear: checked }}
+            totals={{
+              points: totals(checked, result.active, offset),
+              rows: verifiedRows,
+              gear: checked,
+            }}
             goals={draft}
             state={abilityPlan}
-            change={(update) =>
-              planAbilities((all) => ({
-                ...all,
-                [abilityKey]: update(all[abilityKey] ?? untouched),
-              }))
-            }
+            problem={abilityProblem}
+            change={changeAbilities}
             tab={panel === "subclass" ? abilityTab : null}
             open={openAbilities}
             close={closePanel}
-            editGoals={() => setPanel("goals")}
+            editGoals={() => (resume.current ? closePanel() : editGoals())}
             recheck={recheck}
           />
         ) : (
@@ -1907,7 +2104,7 @@ function Workbench({
               }[panel]
             }
             close={closePanel}
-            wide={panel === "results" || panel === "compare"}
+            wide={/^(goals|results|compare)$/.test(panel)}
           >
             {(panel === "save" || panel === "rename") && (
               <form
@@ -1934,8 +2131,8 @@ function Workbench({
                     Stored on this device in your{" "}
                     {sample ? "sample" : "account"} library. Your in-game
                     loadouts won’t change.
-                    {abilityPlan?.setup &&
-                      " Planned abilities and artifact perks aren’t saved with it."}
+                    {abilityPlan.setup &&
+                      " Your planned abilities and artifact perks are saved with it."}
                   </p>
                 )}
                 {panel === "save" && blocked.length > 0 && (
@@ -1950,6 +2147,7 @@ function Workbench({
                         Remove them
                       </button>
                     )}
+                    {saving.abilityError && removeAbilities}
                   </p>
                 )}
                 <div className="buttons">
@@ -2037,8 +2235,9 @@ function Workbench({
             {panel === "reset" && (
               <>
                 <p>
-                  Restore equipped gear and clear your targets, exclusions and
-                  pins? Saved builds stay in your library.
+                  Restore equipped gear and clear your targets, ranks, planned
+                  abilities, exclusions and pins? Saved builds stay in your
+                  library.
                 </p>
                 <div className="buttons">
                   <button className="ghost" onClick={() => setPanel(null)}>
@@ -2058,6 +2257,7 @@ function Workbench({
                           items,
                         ),
                       });
+                      forgetAbilities(character.id);
                       warn("");
                       setPanel(null);
                     }}
@@ -2070,12 +2270,27 @@ function Workbench({
             {panel === "goals" && (
               <Goals
                 draft={draft}
+                start={openGoals}
                 plan={plan}
                 current={verified}
                 draftRows={statRows}
                 items={pool}
                 baseline={statBaseline}
                 recheck={recheck}
+                ask={ask}
+                identify={identify}
+                partial={
+                  data.partial || data.manifestMissingDefinitionCount > 0
+                }
+                abilities={{ view: abilityView, problem: abilityProblem }}
+                editAbilities={(d) => {
+                  keepGoals(d);
+                  resume.current = true;
+                  openAbilities("subclass");
+                }}
+                collections={
+                  <CollectionsPart collections={collections} reload={reload} />
+                }
                 onSave={(d, search) => {
                   // Only turning the option off clears mods. The form says so.
                   // The form copied the draft when it opened, so take everything it
@@ -2084,6 +2299,9 @@ function Workbench({
                     ...plan,
                     targets: d.targets,
                     priority: d.priority,
+                    // Also when they were cleared.
+                    priorities: d.priorities,
+                    exoticHash: d.exoticHash,
                     ranking: d.ranking,
                     sets: d.sets,
                     allowMods: d.allowMods,
@@ -2133,7 +2351,12 @@ function Workbench({
                 selected={armor}
                 issues={issues}
                 close={closePanel}
-                edit={() => setPanel("goals")}
+                identify={identify}
+                partial={
+                  data.partial || data.manifestMissingDefinitionCount > 0
+                }
+                again={() => run(plan, request.tryId)}
+                edit={editGoals}
                 apply={apply}
               />
             )}
@@ -2156,6 +2379,7 @@ function Workbench({
                   ["Draft", verified],
                 ]}
                 targets={draft.targets}
+                priorities={draft.priorities}
                 rows={statRows}
                 known={comparableToEquipped(statRows, equipped, checked)}
               >
@@ -2256,7 +2480,7 @@ function Workbench({
                   </section>
                 ))}
                 <div className="buttons">
-                  <button className="ghost" onClick={() => setPanel("goals")}>
+                  <button className="ghost" onClick={editGoals}>
                     Require a set
                   </button>
                 </div>

@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { STATS, type Item } from "@/lib/planner/model";
+import type { ItemTag } from "@/lib/destiny/tags";
 import {
   asset,
   armorHashes,
@@ -203,6 +204,7 @@ export function StatBar({
   stats,
   base,
   targets,
+  priorities,
   rows,
   edit,
 }: {
@@ -210,17 +212,22 @@ export function StatBar({
   // Null where the change can't be known.
   base: (number | null)[];
   targets: number[];
+  priorities?: number[];
   rows: StatRows;
   edit: () => void;
 }) {
   return (
-    <div className="stat-lines">
+    <div
+      className="stat-lines"
+      data-ranked={priorities?.some(Boolean) || undefined}
+    >
       {order.map((i) => {
         const name = STATS[i];
         const n = stats[i];
         const from = base[i];
         const diff = from === null ? 0 : n - from;
         const target = targets[i];
+        const rank = priorities?.[i] ?? 0;
         const unknown = unproven(rows, i);
         const short = !unknown && target > n;
         const why = unknown && "Armor only: " + whyUnproven(rows[i]) + ".";
@@ -236,6 +243,7 @@ export function StatBar({
               (why ? "not verified. " + why + " Target " : "target ") +
               target +
               (diff ? ", " + (diff > 0 ? "+" : "") + diff : "") +
+              (rank ? ", rank " + rank : "") +
               ". Edit targets"
             }
             title={
@@ -248,7 +256,10 @@ export function StatBar({
             data-estimate={unknown || undefined}
           >
             <StatIcon index={i} />
-            <span className="stat-name">{name}</span>
+            <span className="stat-name">
+              {name}
+              {rank > 0 && <i className="stat-rank">{rank}</i>}
+            </span>
             <span
               className="meter"
               data-over={(!unknown && n > 100) || undefined}
@@ -279,6 +290,8 @@ export function GearSlot({
   pinned,
   issue,
   status,
+  tags = [],
+  marks,
 }: {
   item?: Item;
   slot: string;
@@ -291,8 +304,13 @@ export function GearSlot({
   // Selected, but this copy could not be verified.
   issue?: { name: string; note: string };
   status?: "Draft" | "Preview";
+  tags?: ItemTag[];
+  // Tag and Champion icons, and the gear tier.
+  marks?: { line: ReactNode; tier: ReactNode; champion?: string };
 }) {
   const label = slot.replace(" Weapons", "");
+  // The group already says these are weapons. Their type tells more.
+  const kind = item?.kind === "weapon" && item.family;
   return (
     <div className="slot" data-active={active || undefined}>
       <button
@@ -307,6 +325,11 @@ export function GearSlot({
           (item?.name ?? issue?.name ?? "Choose gear") +
           (issue ? " · " + issue.note : "") +
           (item ? " · " + itemStates(item) : "") +
+          (item?.power != null ? " · " + item.power + " Power" : "") +
+          (kind ? " · " + kind : "") +
+          (item?.gearTier ? " · Tier " + item.gearTier : "") +
+          (marks?.champion ? " · " + marks.champion : "") +
+          tags.map((t) => " · " + t).join("") +
           (pinned ? " · Pinned" : "") +
           (status === "Draft"
             ? " · Changed in draft"
@@ -317,7 +340,10 @@ export function GearSlot({
         title={item ? "Inspect " + item.name : "Select " + slot}
       >
         {item ? (
-          <Icon item={item} />
+          <span className="slot-art">
+            <Icon item={item} />
+            {marks?.tier}
+          </span>
         ) : (
           <span className="tile-empty">{issue ? "?" : "+"}</span>
         )}
@@ -330,13 +356,20 @@ export function GearSlot({
                 item?.damageType.icon
               }
             />
-            {label}
+            {item?.power != null && <b className="slot-power">{item.power}</b>}
+            {marks?.line}
+            {!kind && label}
             {pinned && <Pin size={12} aria-hidden="true" />}
           </small>
           <strong data-exotic={item?.rarity === "Exotic" || undefined}>
             {item?.name ?? issue?.name ?? "Choose gear"}
           </strong>
-          {(status || issue) && <em>{issue?.note ?? status}</em>}
+          {(status || issue || kind) && (
+            <span className="slot-kind">
+              {(status || issue) && <em>{issue?.note ?? status}</em>}
+              {kind}
+            </span>
+          )}
         </span>
       </button>
       <button
@@ -351,6 +384,15 @@ export function GearSlot({
     </div>
   );
 }
+// The four-pointed light the game shows beside Power.
+export const PowerIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+    <path
+      fill="currentColor"
+      d="M8 0c.7 4.6 3.4 7.3 8 8-4.6.7-7.3 3.4-8 8-.7-4.6-3.4-7.3-8-8 4.6-.7 7.3-3.4 8-8z"
+    />
+  </svg>
+);
 export function ClassIcon({ cls }: { cls: number | null }) {
   return (
     <svg

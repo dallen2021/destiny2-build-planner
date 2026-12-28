@@ -1615,6 +1615,227 @@ describe("armor stats that can't be verified", () => {
   });
 });
 
+describe("ranked stats and the armor pool", () => {
+  const rank = (stat: string) =>
+    document.querySelector(`[aria-label="${stat} rank"]`)!;
+  const pick = (stat: string, n: number) =>
+    act(async () => rank(stat).querySelectorAll("input")[n].click());
+  const sentence = () => text(".goal-order strong");
+  const submit = (name: RegExp) =>
+    act(async () =>
+      buttons()
+        .find((b) => b.closest("dialog") && name.test(b.textContent!))!
+        .click(),
+    );
+  let searches: Request[];
+  beforeEach(() => {
+    searches = [];
+    const Original = Worker;
+    vi.stubGlobal(
+      "Worker",
+      class extends (Original as unknown as new () => {
+        postMessage(r: Request): void;
+      }) {
+        postMessage(request: Request) {
+          searches.push(request);
+          super.postMessage(request);
+        }
+      },
+    );
+  });
+
+  it("says the order in words, with ties", async () => {
+    await open(entry("a"));
+    await press("Edit targets");
+    expect(sentence()).toBe("Raise " + STATS[draft.priority] + ".");
+    await pick("Weapons", 1);
+    expect(sentence()).toBe("Only Weapons counts.");
+    await pick("Health", 2);
+    await pick("Grenade", 2);
+    expect(sentence()).toBe("Weapons first, then Health and Grenade equally.");
+    // A digit ranks the stat in focus, and the chosen rank takes itself away.
+    await act(async () =>
+      rank("Super").dispatchEvent(
+        new KeyboardEvent("keydown", { key: "4", bubbles: true }),
+      ),
+    );
+    expect(sentence()).toContain(", then Super.");
+    await pick("Super", 4);
+    expect(sentence()).not.toContain("Super");
+    expect(
+      document.querySelector<HTMLInputElement>('[aria-label="Health minimum"]')!
+        .placeholder,
+    ).toBe("Maximize");
+  });
+
+  it("keeps ranks through saving and Undo, and the old priority below them", async () => {
+    await open(entry("a"));
+    await press("Edit targets");
+    await pick("Weapons", 1);
+    await pick("Health", 1);
+    await press("Set targets");
+    expect(text(".stat-status")).toContain("Health and Weapons equally");
+    await press(/^Save build/);
+    await press("Update build");
+    const { priorities, priority } = library()[0].draft;
+    expect(priorities).toEqual([1, 1, 0, 0, 0, 0]);
+    expect(priority).toBe(draft.priority);
+    await press("Edit targets");
+    await press("Clear ranks");
+    await press("Set targets");
+    expect(saveButton().disabled).toBe(false);
+    await press("Undo");
+    expect(text(".stat-status")).toContain("Health and Weapons equally");
+  });
+
+  it("searches armor of every Guardian and keeps the order of the solver", async () => {
+    await open(entry("a"));
+    await press("Edit targets");
+    await pick("Weapons", 1);
+    await submit(/^Optimize$/);
+    await wait(20);
+    const [request] = searches;
+    expect(request.items).toHaveLength(
+      SAMPLE.items.filter((i) => i.kind === "armor").length,
+    );
+    const matches = search(request).withItem.matches;
+    expect(text("dialog .options")).toContain(matches[0].stats[0] + " Weapons");
+    expect(text("dialog")).toContain("Best sets");
+    expect(text("dialog .pool")).toContain("For other classes");
+  });
+
+  it("requires an Exotic, and lets go of it", async () => {
+    await open(entry("a"));
+    await press("Edit targets");
+    await submit(/^No requirement/);
+    await submit(/^Celestial Nighthawk/);
+    expect(text(".exotic-now")).toContain("Celestial NighthawkHelmet · 1 copy");
+    expect(text(".pool")).toContain("Ruled out by your Exotic");
+    await press("Set targets");
+    await press(/^Save build/);
+    await press("Update build");
+    expect(library()[0].draft.exoticHash).toBe(nighthawk.itemHash);
+    await press("Edit targets");
+    await press("Clear required Exotic");
+    await press("Set targets");
+    await press(/^Save build/);
+    await press("Update build");
+    expect(library()[0].draft.exoticHash).toBeUndefined();
+  });
+
+  it("explains a required Exotic that is gone", async () => {
+    await open(entry("a", { exoticHash: 12345 }));
+    await press("Edit targets");
+    expect(text(".exotic-now")).toContain("Exotic not found");
+    expect(text("dialog")).toContain("No verified copy of the required Exotic");
+  });
+
+  it("names the armor in the Postmaster as left out", async () => {
+    items = SAMPLE.items.map((i) =>
+      i.kind === "armor" && i.location === "vault" && i.slotName === "Legs"
+        ? { ...i, location: "postmaster" as const }
+        : i,
+    );
+    await open(entry("a"));
+    await press("Edit targets");
+    await press(/^In the Postmaster/);
+    expect(text(".pool")).toContain("Collect these in game");
+  });
+
+  it("asks Collections only after opting in, and never drafts a preview", async () => {
+    const asked: Record<string, unknown>[] = [];
+    const inventory = fetch;
+    const scope = {
+      characterId: hunter.id,
+      classType: hunter.classType,
+      manifestVersion: SAMPLE.manifestVersion,
+    };
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (!url.includes("/collections")) return inventory(url, init);
+      const body = JSON.parse(String(init!.body));
+      asked.push(body);
+      return Response.json(
+        body.nodeHash
+          ? {
+              nodeHash: body.nodeHash,
+              skipped: { restricted: 2, unknown: 0, missingStats: 0 },
+              collections: {
+                ...scope,
+                rolls: [
+                  {
+                    itemHash: 77,
+                    collectibleHash: 78,
+                    classType: hunter.classType,
+                    slotName: "Legs",
+                    name: "Preview Strides",
+                    rarity: "Legendary",
+                    icon: null,
+                    stats: [200, 0, 0, 0, 0, 0],
+                  },
+                ],
+              },
+            }
+          : {
+              ...scope,
+              groups: [
+                { nodeHash: 5, name: "Leg Armor", exotics: false, count: 3 },
+              ],
+            },
+      );
+    });
+    await open(entry("a"));
+    await press("Edit targets");
+    expect(asked).toEqual([]);
+    await pick("Weapons", 1);
+    await act(async () =>
+      document
+        .querySelector<HTMLInputElement>(".collections-part input")!
+        .click(),
+    );
+    await wait();
+    const select = document.querySelector<HTMLSelectElement>(
+      '[aria-label="Collections group"]',
+    )!;
+    await act(async () => {
+      select.value = "5";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await wait();
+    expect(asked.map((a) => a.nodeHash)).toEqual([undefined, 5]);
+    expect(text(".collections-body")).toContain("1 piece added");
+    expect(text(".collections-body")).toContain("Skipped: 2 you can’t pull");
+    await submit(/^Optimize$/);
+    await wait(20);
+    expect(text(".preview-note")).toContain("Get Preview Strides in game");
+    const use = buttons().find((b) => b.textContent === "Use in draft")!;
+    expect(use.disabled).toBe(true);
+  });
+});
+
+describe("power and marks in the build", () => {
+  it("shows the power and type of each piece and the total", async () => {
+    await open(entry("a"));
+    const slot = button(/^Kinetic Weapons · /);
+    expect(slot.getAttribute("aria-label")).toMatch(
+      /\d+ Power · Hand Cannon · Tier \d/,
+    );
+    expect(slot.querySelector(".slot-power")!.textContent).toMatch(/^\d+$/);
+    const powers = Object.values(draft.selected).map(
+      (id) => SAMPLE.items.find((i) => i.id === id)!.power!,
+    );
+    expect(text(".total-power")).toBe(
+      Math.floor(powers.reduce((a, b) => a + b) / 8) + "Total Power",
+    );
+  });
+  it("has no total while a piece is missing or has no power", async () => {
+    items = SAMPLE.items.map((i) =>
+      i.id === kinetic ? { ...i, power: null } : i,
+    );
+    await open(entry("a"));
+    expect(document.querySelector(".total-power")).toBeNull();
+  });
+});
+
 it("does not offer to overwrite a build that another tab edited", async () => {
   await open(entry("a"));
   const edited = library();

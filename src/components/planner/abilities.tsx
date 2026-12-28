@@ -3,12 +3,13 @@ import { ChevronRight, Undo2 } from "lucide-react";
 import {
   abilityCatalog as catalog,
   evaluatePlan,
+  abilitySource,
   readEquippedSubclass,
   type AbilityContext,
   type AbilityPlan,
   type GuardianClass,
 } from "@/lib/planner/abilities";
-import type { Draft, Item } from "@/lib/planner/model";
+import type { ArmorGoals, Draft, Item } from "@/lib/planner/model";
 import "./abilities.css";
 import {
   artifact,
@@ -30,6 +31,7 @@ import {
 } from "./ability-state";
 import { Glyph, StatChange, type Board } from "./ability-parts";
 import { AbilityPlanner } from "./ability-planner";
+import { AbilitySummary } from "./ability-summary";
 import { AdviceCard, Problems, topAdvice } from "./build-advice";
 import { pointsText } from "./artifact-planner";
 import { order } from "@/lib/planner/gear";
@@ -44,7 +46,9 @@ type Props = {
   gear: Item[];
   mods: Draft["mods"];
   totals: Totals;
-  goals: Pick<Draft, "targets" | "priority">;
+  goals: ArmorGoals;
+  // Why the draft’s totals and searches can’t count the plan.
+  problem?: string;
   state?: Abilities;
   change: (update: (from: Abilities) => Abilities) => void;
   // The open tab of the full screen planner.
@@ -57,6 +61,7 @@ type Props = {
   recheck: ReactNode;
 };
 
+export { abilitySource, AbilitySummary };
 export const subclassInfo = (hash: number) => catalog.subclasses[hash];
 
 export function Abilities({
@@ -67,6 +72,7 @@ export function Abilities({
   mods,
   totals,
   goals,
+  problem,
   state = untouched,
   change,
   tab,
@@ -94,7 +100,13 @@ export function Abilities({
       ? { plan: freshPlan(known.hash) }
       : null;
   }, [equipped, item, classType]);
-  const setup = state.setup ?? start;
+  const setup = useMemo(
+    () =>
+      state.setup
+        ? { ...state.setup, plan: withArtifact(state.setup.plan) }
+        : start,
+    [state.setup, start],
+  );
   const context = useMemo(
     (): AbilityContext => ({
       characterClass: classType as GuardianClass,
@@ -233,7 +245,7 @@ export function Abilities({
             <span>
               <small>
                 {state.setup
-                  ? "Planned abilities · Not saved"
+                  ? "Planned abilities"
                   : equipped
                     ? "Equipped abilities"
                     : "Default abilities"}
@@ -286,7 +298,8 @@ export function Abilities({
               ))}
               <span className="quiet">
                 {moved.length
-                  ? "From planned fragments. Not in the totals or armor search."
+                  ? "From planned fragments. " +
+                    (problem ?? "Counted in your totals and armor searches.")
                   : unknown
                     ? whyNoTotals(
                         evaluation,
