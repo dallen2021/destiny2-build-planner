@@ -69,6 +69,8 @@
 .planner .inspect-layout {
   --art: min(66%, 1240px);
   --perk: 40px;
+  /* The bars, the header and the headings around the perk columns. */
+  --used: 424px;
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 47fr) minmax(0, 53fr);
@@ -252,24 +254,109 @@
   height: 100%;
   object-fit: contain;
 }
+/* One column per socket, all standing on the same line. The circles shrink a
+   little so the longest pool still fits under the name. */
 .planner .perk-columns {
+  --gap: 5px;
+  --circle: clamp(
+    var(--least, 26px),
+    calc((100dvh - var(--used)) / var(--tall) - var(--gap)),
+    var(--perk)
+  );
   display: flex;
 }
 .planner .perk-column {
-  min-width: calc(var(--perk) + 6px);
+  display: flex;
+  flex-direction: column-reverse;
+  min-width: calc(var(--circle) + 6px);
 }
 .planner .perk-column + .perk-column {
   margin-left: clamp(8px, 0.95vw, 16px);
   padding-left: clamp(8px, 0.95vw, 16px);
-  border-left: 1px solid var(--line);
+}
+/* The names of the slots stay in view where a long pool runs past the footer. */
+.planner .perk-column > small {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: block;
+  background: #0b1019e6;
+  color: var(--soft);
+  font-size: 12px;
+  text-align: center;
+  white-space: nowrap;
 }
 .planner .perk-column > div {
   display: grid;
-  grid-auto-flow: column;
-  grid-template-rows: repeat(var(--tall), auto);
-  justify-content: start;
-  gap: 5px 6px;
-  margin-top: 6px;
+  justify-items: center;
+  gap: var(--gap);
+  margin-bottom: 6px;
+}
+.planner .perk-column .perk {
+  width: var(--circle);
+  height: var(--circle);
+}
+/* A switch for the whole roll. */
+.planner .enhance {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--line-strong);
+  background: #0b1018d9;
+  color: var(--paper);
+  font-size: 13.5px;
+  font-weight: 560;
+}
+.planner .rule > .enhance {
+  margin: -3px 0 3px;
+}
+/* Two short lines, so that it does not widen the columns. */
+.planner .rule > .enhance-note {
+  width: min-content;
+  min-width: 78px;
+  font-size: 12px;
+  line-height: 1.15;
+}
+.planner .rule > .enhance-note:empty {
+  display: none;
+}
+.planner .enhance > svg {
+  color: var(--gold);
+}
+.planner .enhance > i {
+  position: relative;
+  width: 32px;
+  height: 16px;
+  margin-left: 3px;
+  border: 1px solid var(--soft);
+  background: #05080d;
+}
+.planner .enhance > i::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 10px;
+  background: var(--soft);
+  transition: transform 0.12s;
+}
+.planner .enhance:hover,
+.planner .enhance[aria-checked="true"] {
+  border-color: var(--gold);
+}
+.planner .enhance[aria-checked="true"] {
+  background: #f4cb8226;
+  color: var(--gold-bright);
+}
+.planner .enhance[aria-checked="true"] > i {
+  border-color: var(--gold);
+}
+.planner .enhance[aria-checked="true"] > i::before {
+  background: var(--gold);
+  transform: translateX(14px);
 }
 .planner :is(.perk, .mod-square) {
   position: relative;
@@ -297,6 +384,11 @@
   border-color: var(--paper);
   background: #2a3547;
   transform: scale(1.06);
+}
+/* Enhanced perks glow gold from below, as in game. */
+.planner .perk[data-enhanced] .plug-face {
+  border-color: #c4a05c;
+  background: linear-gradient(#0d131dd9 30%, #8a6420);
 }
 /* Gold rings the roll the item came with. It is filled while it is in use. */
 .planner .perk[data-original] .plug-face {
@@ -347,6 +439,11 @@
   margin-top: 7px;
   color: var(--soft);
   font-size: 13px;
+}
+.planner .roll-line svg {
+  display: inline;
+  margin: -2px 3px 0 0;
+  color: var(--gold);
 }
 .planner .roll-line span + span::before {
   content: "· ";
@@ -662,7 +759,7 @@
 .planner .measure,
 .planner .measure-total {
   display: grid;
-  grid-template-columns: minmax(148px, 27%) minmax(0, 1fr) 34px 34px;
+  grid-template-columns: 18px minmax(148px, 25%) minmax(0, 1fr) 34px 34px;
   align-items: center;
   gap: 0 12px;
   min-height: 24px;
@@ -674,6 +771,9 @@
 .planner .measure :is(b, strong, small) {
   font-weight: 600;
   text-align: right;
+}
+.planner .compare-stat .stat-glyph img {
+  filter: brightness(1.6);
 }
 .planner .measure b {
   font-size: 15px;
@@ -699,9 +799,6 @@
 .planner .measure-total b {
   color: var(--paper);
 }
-.planner .compare-stat .stat-glyph img {
-  filter: brightness(1.6);
-}
 .planner .figures {
   display: flex;
   flex-wrap: wrap;
@@ -714,6 +811,16 @@
   display: flex;
   align-items: baseline;
   gap: 9px;
+}
+.planner .detail-stats .stat-glyph {
+  width: 18px;
+  height: 18px;
+}
+.planner .figures .stat-glyph {
+  margin-right: 6px;
+}
+.planner .figures .stat-glyph:not(:has(img)) {
+  display: none;
 }
 .planner .figures dt {
   color: var(--soft);
@@ -1059,9 +1166,44 @@
     max-width: none;
   }
 }
+/* Beside the columns: the roll by name, the masterwork and the mods. */
+@media (min-width: 1280px) and (pointer: fine) {
+  .planner .sockets:has(> .perk-group) {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: 1fr;
+    column-gap: clamp(22px, 2.2vw, 40px);
+  }
+  .planner .sockets > .perk-group {
+    grid-row: 1 / span 5;
+    grid-column: 1;
+  }
+  .planner .sockets:has(> .perk-group) > :not(.perk-group, .alternatives) {
+    grid-column: 2;
+  }
+  .planner .sockets:has(> .perk-group) > .alternatives {
+    order: 1;
+    grid-column: 1/-1;
+    margin-top: 0;
+  }
+  .planner .perk-group ~ .roll-line {
+    display: grid;
+    align-content: end;
+    gap: 1px;
+    margin: 0;
+    font-size: 14px;
+    color: var(--paper);
+    text-shadow:
+      0 1px 4px #0b1019,
+      0 0 10px #0b1019;
+  }
+  .planner .perk-group ~ .roll-line span + span::before {
+    content: none;
+  }
+}
 @media (min-width: 1001px) and (min-height: 960px) {
   .planner .inspect-layout {
     --perk: 48px;
+    --used: 454px;
     gap: 20px clamp(28px, 4vw, 76px);
     padding-block: 26px 20px;
   }
@@ -1073,18 +1215,52 @@
   .planner .inspect-layout {
     --perk: 36px;
   }
-  .planner .perk-column > div {
-    gap: 4px;
+  .planner .perk-columns {
+    --gap: 4px;
   }
 }
-/* Larger targets take one circle per row. Five slots still fit 320 px. */
+/* Fourteen circles, the names under them and the title on a small laptop. */
+@media (min-width: 1001px) and (max-height: 860px) {
+  .planner .item-screen :is(.inspect-top, .inspect-foot) {
+    padding-block: 3px;
+  }
+  .planner .inspect-layout {
+    --used: 356px;
+    row-gap: 6px;
+    padding-block: 8px 4px;
+  }
+  .planner .item-identity h1 {
+    margin-bottom: 2px;
+    font-size: 38px;
+  }
+  .planner .item-identity > .tile-icon {
+    width: 64px;
+  }
+  .planner .item-identity .specs.boxed,
+  .planner .item-identity .flavor {
+    margin-top: 6px;
+  }
+  .planner .item-identity .source {
+    margin-top: 1px;
+  }
+  .planner .perk-group > .rule {
+    margin-bottom: 4px;
+  }
+  .planner .perk-columns {
+    --gap: 2px;
+    --least: 24px;
+  }
+}
+/* Larger targets. Five slots still fit 320 px. */
 @media (max-width: 720px), (pointer: coarse) {
   .planner .inspect-layout {
     --perk: 46px;
   }
   .planner .perk-columns {
+    --circle: var(--perk);
+    --gap: 7px;
     display: grid;
-    grid-template-rows: auto 1fr;
+    grid-template-rows: 1fr auto;
     grid-auto-columns: minmax(calc(var(--perk) + 8px), 1fr);
     grid-auto-flow: column;
     overflow-x: auto;
@@ -1103,12 +1279,14 @@
     padding-left: 4px;
   }
   .planner .perk-column > div {
-    grid-template-rows: none;
-    align-content: start;
-    grid-auto-flow: row;
-    gap: 7px;
+    grid-row: 1;
+    align-content: end;
+  }
+  .planner .enhance {
+    min-height: 44px;
   }
   .planner .perk-column > small {
+    grid-row: 2;
     font-size: 11.5px;
     white-space: normal;
     text-align: center;

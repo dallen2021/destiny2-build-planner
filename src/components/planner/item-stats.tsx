@@ -175,7 +175,7 @@ export function ItemStats({
               className={"measure" + (armor ? " armor-measure" : "")}
               key={s.hash}
             >
-              {armor && <StatIcon hash={s.hash} icon={s.icon} />}
+              <StatIcon hash={s.hash} icon={s.icon} />
               <span>{s.name}</span>
               <Bar stat={s} baseline={s.was} split={part?.base} />
               <b>{s.unsupported ? "—" : s.value}</b>
@@ -205,7 +205,10 @@ export function ItemStats({
         <dl className="figures">
           {figures.map((s) => (
             <div key={s.hash}>
-              <dt>{s.name}</dt>
+              <dt>
+                <StatIcon hash={s.hash} icon={s.icon} />
+                {s.name}
+              </dt>
               <dd>
                 {s.name === "Recoil Direction" && <Recoil value={s.value} />}
                 {s.unsupported ? "—" : s.value}

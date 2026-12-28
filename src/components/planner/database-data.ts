@@ -20,7 +20,9 @@ export type Row = ReturnType<typeof catalogSearch>["results"][number];
 export type Detail = NonNullable<ReturnType<typeof catalogDetail>>;
 type Chunk = ReturnType<typeof catalogSearch>;
 export const CHUNK = 40;
-export const SIZES = [40, 80, 120, 200];
+// Every match on one page. Larger than the Database will ever be.
+export const ALL = 100_000;
+export const SIZES = [ALL, 40, 80, 120, 200];
 
 type Entry<T> = {
   data?: T;
@@ -218,21 +220,35 @@ function range(from: number, to: number) {
   return list;
 }
 // Which parts of the answer a page needs. Before the total is known it asks for
-// all of them at once.
-export function plan({ key, keep }: Request, page: number, size: number) {
-  const start = page * size;
+// all of them at once. A list of everything asks for the parts in view, which
+// `reach` gives as the first and the last row.
+export type Reach = readonly [number, number];
+const start: Reach = [0, CHUNK];
+export function plan(
+  { key, keep }: Request,
+  page: number,
+  size: number,
+  reach = start,
+) {
+  const first = page * size;
   const total =
-    searches.peek(chunkKey(key, 0)) ?? searches.peek(chunkKey(key, start));
+    searches.peek(chunkKey(key, 0)) ?? searches.peek(chunkKey(key, first));
   if (keep) return total ? range(0, Math.max(1, total.count)) : [0];
-  const end = start + size;
+  if (size === ALL) {
+    if (!total) return [0];
+    const from = Math.max(1, Math.floor(reach[0] / CHUNK)) * CHUNK;
+    return [0, ...range(from, Math.min(reach[1], total.count))];
+  }
+  const end = first + size;
   return range(
-    start,
-    total ? Math.max(start + 1, Math.min(end, total.count)) : end,
+    first,
+    total ? Math.max(first + 1, Math.min(end, total.count)) : end,
   );
 }
 export type Page = {
   id: string;
-  rows: Row[];
+  // A list of everything has gaps where the server was not asked yet.
+  rows: (Row | undefined)[];
   count: number;
   version: string;
   done: boolean;
@@ -241,12 +257,26 @@ export function read(
   req: Request,
   page: number,
   size: number,
+  reach = start,
 ): Page | undefined {
   const id = [req.key, page, size].join("|");
+  const parts = plan(req, page, size, reach);
+  if (size === ALL && !req.keep) {
+    const total = searches.peek(chunkKey(req.key, 0));
+    if (!total?.results) return;
+    const { count, version } = total;
+    const rows: Page["rows"] = Array.from({ length: count });
+    for (const offset of range(0, count))
+      searches
+        .peek(chunkKey(req.key, offset))
+        ?.results.forEach((row, i) => (rows[offset + i] = row));
+    const done = parts.every((o) => searches.peek(chunkKey(req.key, o)));
+    return { id, rows, count, version, done };
+  }
   const rows: Row[] = [];
   let first: Chunk | undefined;
   let done = true;
-  for (const offset of plan(req, page, size)) {
+  for (const offset of parts) {
     const chunk = searches.peek(chunkKey(req.key, offset));
     if (!chunk) {
       done = false;
@@ -288,6 +318,7 @@ export function useResults(
   page: number,
   size: number,
   wait: number,
+  reach = start,
 ) {
   const req = useMemo(() => request(filters), [filters]);
   const run = useIndex();
@@ -301,7 +332,7 @@ export function useResults(
     () => 0,
   );
   const [attempt, again] = useState(0);
-  const needed = plan(req, page, size).join();
+  const needed = plan(req, page, size, reach).join();
   const now = useMemo(
     (): Page | undefined =>
       all
@@ -314,9 +345,9 @@ export function useResults(
               done: true,
             }
         : revision >= 0
-          ? read(req, page, size)
+          ? read(req, page, size, reach)
           : undefined,
-    [all, caughtUp, req, page, size, revision],
+    [all, caughtUp, req, page, size, revision, reach],
   );
   const [last, keep] = useState<Page>();
   if (now && now !== last) keep(now);
@@ -412,7 +443,9 @@ export function warm(hash: number) {
   return details.hold(detailKey(hash));
 }
 
-const sizeKey = "d2bp:database:size";
+// A new name, so that a size saved before the whole list was the default does not
+// hide it. What is chosen from now on is kept.
+const sizeKey = "d2bp:database:page-size";
 const resized = new Set<() => void>();
 const onResize = (listener: () => void) => {
   resized.add(listener);
@@ -426,14 +459,14 @@ function readSize() {
   try {
     saved ||= Number(localStorage.getItem(sizeKey));
   } catch {}
-  return SIZES.includes(saved) ? saved : SIZES[0];
+  return SIZES.includes(saved) ? saved : ALL;
 }
 export function usePageSize() {
-  const size = useSyncExternalStore(onResize, readSize, () => SIZES[0]);
+  const size = useSyncExternalStore(onResize, readSize, () => ALL);
   function resize(n: number) {
     unsaved = 0;
     try {
-      localStorage.setItem(sizeKey, String(n));
+      localStorage.setItem(sizeKey, n === ALL ? "all" : String(n));
     } catch {
       unsaved = n;
     }
