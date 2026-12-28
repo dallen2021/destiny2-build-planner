@@ -1192,7 +1192,7 @@
   .planner .item-identity > div {
     display: contents;
   }
-  .planner .item-identity :is(.specs.boxed, .flavor) {
+  .planner .item-identity :is(.specs.boxed, .flavor, .source) {
     grid-column: 1/-1;
   }
   .planner .item-identity .specs {

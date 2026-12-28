@@ -75,6 +75,12 @@
   color: #dcb874;
   font-style: italic;
 }
+.planner .source {
+  max-width: 58ch;
+  margin-top: 4px;
+  color: var(--soft);
+  font-size: 14px;
+}
 
 /* Messages about the account stay above the panes. */
 .planner .planner-body[data-view="catalog"] > .desk {

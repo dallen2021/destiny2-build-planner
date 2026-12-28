@@ -123,8 +123,12 @@ describe("Stats and sockets", () => {
     ).searchParams;
     expect(parseRoll(params, item, version)).toEqual(mods);
     expect(parseRoll(params, item, "other")).toBeNull();
+    params.set("roll", "1-1147230557");
+    expect(parseRoll(params, item, version)).toEqual([
+      { index: 1, hash: 1147230557 },
+    ]);
     for (const invalid of [
-      "1-1147230557",
+      "2-1147230557",
       "2-3250034553",
       "1-3250034553,1-3250034553",
       "1-0",
