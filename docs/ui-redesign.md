@@ -39,7 +39,7 @@ These replace `planner.css`, `arsenal.css` and `inspection.css`. `horizon.css` r
 - **A/B**: stats aligned by hash and sockets by purpose, with an option to show differences only. Raid, artifice and unknown sockets stay unmatched unless their plug category is the same. The footer names the copy its buttons change.
 - **Optimizer results**: equipped, draft and result side by side, with set gains and losses, every draft mod the result changes or drops, and any pin it cannot keep.
 - **Abilities**: a band under the Guardian with the three most useful pieces of advice, and a full screen with Subclass, Artifact, Advice and Stats tabs. Details sit beside the board on desktop and in a sheet below 940 px. See [Ability planning screens](#ability-planning-screens).
-- **Saved builds**: a preview with the exact gear, totals, unmet targets, where each piece is and what would change. It names the subclass behind the totals and says when definitions or the subclass changed since saving. "Export all" writes the library as it is stored. "Import" reads that file, a single exported build or a recovery file.
+- **Saved builds**: a preview with the exact gear, totals, unmet targets, where each piece is and what would change. It names the subclass behind the totals and says when definitions or the subclass changed since saving. "Export all" writes the library as compact JSON, and the import limit fits any library a browser can store. "Import" reads that file, a single exported build or a recovery file.
 - **Vault Clean**: protection and advice are separate, every reason is listed, and copies of one item sit together.
 
 ## Champion types

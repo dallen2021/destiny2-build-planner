@@ -9,8 +9,10 @@ import {
 } from "@/lib/planner/model";
 import { prune } from "./build-check";
 
-// Browsers keep about 5 MB for a site, so a larger file can't be a library.
-export const MAX_FILE = 5_000_000;
+// Browsers store up to 5 Mi UTF-16 units for a site, and one unit takes at most
+// three bytes in a file. So every library that can be stored fits, and a larger
+// file can't be one.
+export const MAX_FILE = 5 * 1024 * 1024 * 3;
 const NAME = 52;
 
 export type BuildFile = { entries: LibraryEntry[]; unreadable: number };
@@ -32,6 +34,36 @@ function sameBuild(a: LibraryEntry, b: LibraryEntry) {
   );
 }
 
+// Whatever sameBuild calls the same has the same key, so only builds that share
+// one need the full comparison. Comparing them all would freeze a large library.
+const key = ({ character, draft }: LibraryEntry) =>
+  JSON.stringify([
+    character,
+    title(draft),
+    draft.targets,
+    Object.entries(draft.selected).sort(([a], [b]) => (a < b ? -1 : 1)),
+  ]);
+
+function collect(entries: LibraryEntry[] = []) {
+  const groups = new Map<string, LibraryEntry[]>();
+  const add = (entry: LibraryEntry) => {
+    const k = key(entry);
+    const group = groups.get(k);
+    if (group) group.push(entry);
+    else groups.set(k, [entry]);
+  };
+  entries.forEach(add);
+  return {
+    add,
+    has: (entry: LibraryEntry) =>
+      !!groups.get(key(entry))?.some((e) => sameBuild(e, entry)),
+  };
+}
+
+// Compact, like the stored copy. Spaces for reading could take it past the limit.
+export const libraryFile = (entries: LibraryEntry[]) =>
+  new Blob([JSON.stringify(entries)], { type: "application/json" });
+
 // Reads one exported build or a whole library. Each build is checked alone, so
 // a damaged one doesn't take the others with it. Null when it is neither.
 export function readBuilds(text: string): BuildFile | null {
@@ -43,6 +75,7 @@ export function readBuilds(text: string): BuildFile | null {
   }
   if (!value || typeof value !== "object") return null;
   const entries: LibraryEntry[] = [];
+  const known = collect();
   let unreadable = 0;
   for (const one of Array.isArray(value) ? value : [value]) {
     try {
@@ -51,7 +84,9 @@ export function readBuilds(text: string): BuildFile | null {
       if (!slots.every((s) => SLOTS.includes(s) || WEAPONS.includes(s)))
         throw Error("Unknown slot");
       const build = { ...entry, draft: tidy(entry.draft) };
-      if (!entries.some((e) => sameBuild(e, build))) entries.push(build);
+      if (known.has(build)) continue;
+      known.add(build);
+      entries.push(build);
     } catch {
       unreadable++;
     }
@@ -79,14 +114,14 @@ export function reviewBuilds(
   characters: CharacterSummary[],
 ): Review[] {
   const saved = new Map(library.map((e) => [e.id, e]));
+  const known = collect(library);
   const seen = new Set<string>();
   return entries.map((entry) => {
     const prior = saved.get(entry.id);
     // Only one build in the file can take the place of a saved one.
     const first = !seen.has(entry.id);
     seen.add(entry.id);
-    if (library.some((e) => sameBuild(e, entry)))
-      return { entry, status: "saved", choices: [] };
+    if (known.has(entry)) return { entry, status: "saved", choices: [] };
     if (!characters.some((c) => c.id === entry.character))
       return { entry, status: "guardian", choices: [] };
     if (!checkReferences(entry).ok)

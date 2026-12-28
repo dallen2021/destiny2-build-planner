@@ -1,14 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { baseDraft, type LibraryEntry } from "@/lib/planner/model";
-import { loadLibrary, snapshot } from "@/lib/planner/library";
+import { loadLibrary, sameDraft, snapshot } from "@/lib/planner/library";
 import { validateLibraryWrite } from "@/lib/planner/library-records";
 import { SAMPLE } from "@/lib/planner/sample";
 import {
   importBuilds,
+  libraryFile,
+  MAX_FILE,
   readBuilds,
   reviewBuilds,
   type Choice,
 } from "./library-file";
+
+vi.mock("@/lib/planner/library", async (original) => {
+  const real = await original<typeof import("@/lib/planner/library")>();
+  return { ...real, sameDraft: vi.fn(real.sameDraft) };
+});
 
 const hunter = SAMPLE.characters[0];
 const draft = baseDraft(SAMPLE.items, hunter, true);
@@ -75,6 +82,67 @@ describe("reading a file", () => {
 const sameTime = (e: LibraryEntry) => ({
   ...e,
   saved: expect.any(String) as unknown as string,
+});
+
+describe("exporting the library", () => {
+  it("fits the import limit however full the browser's storage is", async () => {
+    // As many builds as storage can hold, all with names of three-byte letters.
+    const quota = 5 * 1024 * 1024;
+    const one = JSON.stringify(build("b0000", "守".repeat(52))).length + 1;
+    const library = Array.from({ length: Math.floor(quota / one) }, (_, i) =>
+      build("b" + String(i).padStart(4, "0"), "守".repeat(52)),
+    ).map((e, i) => ({
+      ...e,
+      draft: { ...e.draft, targets: [i % 201, (i / 201) | 0, 0, 0, 0, 0] },
+    }));
+    const stored = JSON.stringify(library);
+    const file = libraryFile(library);
+    expect(stored.length).toBeGreaterThan(quota * 0.98);
+    expect(file.size).toBe(new TextEncoder().encode(stored).length);
+    // Any single file may be this large before it is read.
+    expect(file.size).toBeLessThanOrEqual(MAX_FILE);
+    expect(MAX_FILE).toBeGreaterThanOrEqual(quota * 3);
+    const body = await file.text();
+    expect(body).toBe(stored);
+    expect(readBuilds(body)).toEqual({ entries: library, unreadable: 0 });
+  }, 30_000);
+});
+
+describe("many builds of one name", () => {
+  // Each differs from the others only in its targets.
+  const many = Array.from({ length: 300 }, (_, i) => {
+    const one = build("m" + i, "Hunter");
+    one.draft.targets = [i % 201, Math.floor(i / 201), 0, 0, 0, 0];
+    return one;
+  });
+  it("tells them apart without comparing every pair", () => {
+    vi.mocked(sameDraft).mockClear();
+    const { entries } = read(many);
+    expect(entries).toHaveLength(300);
+    expect(review(entries, many.slice(0, 200)).map((r) => r.status)).toEqual(
+      many.map((_, i) => (i < 200 ? "saved" : "new")),
+    );
+    expect(sameDraft).toHaveBeenCalledTimes(200);
+  });
+  it("still compares the rest of builds with the same gear and targets", () => {
+    const pinned = build("p", "Hunter");
+    pinned.draft.pins = [draft.selected.Helmet];
+    const swapped = build("s", "Hunter");
+    swapped.hashes[draft.selected.Helmet] += 1;
+    const { entries } = read([build("o", "Hunter"), pinned, swapped]);
+    expect(entries.map((e) => e.id)).toEqual(["o", "p", "s"]);
+    expect(
+      review(entries, [build("x", "Hunter")]).map((r) => r.status),
+    ).toEqual(["saved", "new", "new"]);
+  });
+  it("ignores the order the gear was stored in", () => {
+    const one = build("a", "Hunter");
+    const other = build("b", "Hunter");
+    other.draft.selected = Object.fromEntries(
+      Object.entries(other.draft.selected).reverse(),
+    );
+    expect(read([one, other]).entries).toHaveLength(1);
+  });
 });
 
 describe("reviewing builds", () => {

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Item } from "@/lib/planner/model";
 import { baseDraft, options, SLOTS, STATS } from "@/lib/planner/model";
 import { snapshot } from "@/lib/planner/library";
+import { MAX_FILE } from "./library-file";
 import { SAMPLE } from "@/lib/planner/sample";
 import { search, type Request } from "@/lib/planner/search";
 import { activeSubclass } from "./build-check";
@@ -1622,14 +1623,16 @@ it("keeps the stats bar and its focus across the phone width", async () => {
 describe("importing builds", () => {
   const saved = (id: string, name: string) => entry(id, { name });
   // Choosing a file, as the browser's own dialog would.
-  async function choose(value: unknown, name = "backup.json") {
+  async function choose(value: unknown, name = "backup.json", size = 0) {
     const input = document.querySelector<HTMLInputElement>("input[type=file]")!;
     const body =
       typeof value === "string" || value instanceof Promise
         ? value
         : JSON.stringify(value);
     const file = new File([], name);
-    Object.defineProperty(file, "text", { value: async () => body });
+    const text = vi.fn(async () => body);
+    Object.defineProperty(file, "text", { value: text });
+    Object.defineProperty(file, "size", { value: size });
     Object.defineProperty(input, "files", {
       configurable: true,
       value: [file],
@@ -1638,6 +1641,7 @@ describe("importing builds", () => {
       input.dispatchEvent(new Event("change", { bubbles: true }));
     });
     await wait();
+    return text;
   }
   async function start() {
     await open(entry("a"));
@@ -1845,10 +1849,22 @@ describe("importing builds", () => {
       reader.readAsText(blobs[0]);
     });
     expect(JSON.parse(body)).toEqual(library());
+    // Spaces for reading could take a full library past what Import accepts.
+    expect(body).toBe(JSON.stringify(JSON.parse(body)));
     await press("Delete Second");
     await press("Delete copy");
-    await choose(body);
+    await choose(body, "all.json", blobs[0].size);
     await press("Import 1 build");
     expect(library().map((e: { id: string }) => e.id)).toEqual(["b", "a"]);
+  });
+  it("reads no file that is larger than a full library", async () => {
+    await open(entry("a"));
+    await press(/^Saved builds/);
+    const at = await choose([saved("b", "Second")], "full.json", MAX_FILE);
+    expect(at).toHaveBeenCalledOnce();
+    expect(find("Import 1 build")).toBeDefined();
+    const over = await choose([saved("b", "Second")], "x.json", MAX_FILE + 1);
+    expect(over).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("too large");
   });
 });

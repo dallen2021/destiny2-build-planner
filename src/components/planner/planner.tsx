@@ -93,6 +93,7 @@ import {
   unproven,
 } from "./stat-check";
 import { SavedBuilds } from "./saved-builds";
+import { libraryFile } from "./library-file";
 import { useAbilityChunk } from "./use-abilities";
 import { untouched, type AbilityPlans, type AbilityTab } from "./ability-state";
 import { Armory } from "./armory";
@@ -923,9 +924,9 @@ function Workbench({
       setPanel(null);
     } else setPanel(null);
   }
-  function exportFile(text: string, file: string) {
+  function exportFile(body: string | Blob, file: string) {
     const url = URL.createObjectURL(
-      new Blob([text], { type: "application/json" }),
+      new Blob([body], { type: "application/json" }),
     );
     const a = document.createElement("a");
     a.href = url;
@@ -1737,7 +1738,7 @@ function Workbench({
               }
               onExportAll={() =>
                 exportFile(
-                  JSON.stringify(library, null, 2),
+                  libraryFile(library),
                   "d2-builds-" +
                     new Date().toLocaleDateString("en-CA") +
                     ".json",
