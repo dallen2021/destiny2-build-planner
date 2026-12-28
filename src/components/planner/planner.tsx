@@ -647,7 +647,8 @@ function Workbench({
   }
   function inspect(i: Item, other?: string, picks: Mod[] = []) {
     startWith(picks);
-    // The full page takes the place of the popup it was opened from.
+    if (!covered) spend();
+    // The full page takes the place of the sheet it was opened from.
     window.history[
       window.history.state?.gearCard ? "replaceState" : "pushState"
     ](
@@ -672,19 +673,29 @@ function Workbench({
         location.href,
       );
   }, [covered]);
+  // A sheet that widened into a window leaves its entry behind. Going back
+  // through that later would also bring back the scroll position it had.
+  function spend() {
+    if (window.history.state?.gearCard)
+      window.history.replaceState(
+        { ...window.history.state, gearCard: false },
+        "",
+        location.href,
+      );
+  }
   function openCard(item: Item, anchor: HTMLElement) {
     if (comparing && canPair(comparing, item)) {
       compareWith(undefined);
       if (comparing.id !== item.id) inspect(comparing, item.id, rival?.picks);
       return;
     }
+    if (card && !covered) spend();
     setCard({ id: keys.get(item)!, anchor });
   }
   function closeCard() {
-    // Beside its tile it closes in place. The next sheet or page then uses the
-    // entry an earlier sheet left.
     if (covered && window.history.state?.gearCard) window.history.back();
     else {
+      spend();
       keepFocus();
       setCard(undefined);
     }
