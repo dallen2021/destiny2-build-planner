@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useState,
   useMemo,
   useRef,
@@ -28,6 +29,7 @@ import {
 import { game, selectedRoll } from "@/lib/planner/gear";
 import { champion, champions, type Champion } from "./marks";
 import { GameImage, Icon, Select, statesBeyond } from "./parts";
+import { ammoTypes, elements } from "./vault-view";
 
 export const slots = [...WEAPONS, ...SLOTS];
 export const defaults = {
@@ -48,7 +50,6 @@ const reviewGroups = [
   ["Keep", "The signals favor keeping these."],
   ["Protected", "Equipped, locked, saved, tagged or otherwise in use."],
 ] as const;
-const elements = ["Kinetic", "Arc", "Solar", "Void", "Stasis", "Strand"];
 // Choices within a group widen the search. Each further group narrows it.
 const facetGroups: [string, string[]][] = [
   [
@@ -66,7 +67,7 @@ const facetGroups: [string, string[]][] = [
   ["Location", ["equipped", "carried", "vault"]],
   ["Rarity", ["Exotic", "Legendary"]],
   ["Element", elements],
-  ["Ammo", ["Primary", "Special", "Heavy"]],
+  ["Ammo", ammoTypes],
   ["Champion", Object.keys(champions)],
   ["Tier", [5, 4, 3, 2, 1].map((n) => "Tier " + n)],
   ["Tags", [...ITEM_TAGS]],
@@ -188,6 +189,9 @@ export function moveFocus(
   root: HTMLElement | null,
   selector: string,
 ) {
+  // Typing in the search comes through here too, and measuring is slow.
+  if (!/^(Arrow|Home$|End$)/.test(e.key)) return;
+  if (!(e.target as Element).matches(selector)) return;
   const all = Array.from(
     root?.querySelectorAll<HTMLButtonElement>(selector) ?? [],
   );
@@ -229,16 +233,42 @@ export function SearchBox({
   value: string;
   change: (query: string) => void;
 }) {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    function find(e: globalThis.KeyboardEvent) {
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+      const at = e.target as Element;
+      if (
+        e.defaultPrevented ||
+        at.closest?.("input, textarea, select, [contenteditable], dialog")
+      )
+        return;
+      e.preventDefault();
+      input.current?.focus();
+      input.current?.select();
+    }
+    document.addEventListener("keydown", find);
+    return () => document.removeEventListener("keydown", find);
+  }, []);
   return (
     <label className="finder">
       <Search size={17} aria-hidden="true" />
       <input
+        ref={input}
         aria-label="Search gear and perks"
+        aria-keyshortcuts="/"
         placeholder="Search gear, perks, sets"
         type="search"
         value={value}
         onChange={(e) => change(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape" || !value) return;
+          e.preventDefault();
+          e.stopPropagation();
+          change("");
+        }}
       />
+      {!value && <kbd aria-hidden="true">/</kbd>}
     </label>
   );
 }
@@ -354,6 +384,8 @@ export function Inventory({
   slot,
   choose,
   inspect,
+  open,
+  openId,
   peek,
   tags,
   draft,
@@ -371,6 +403,10 @@ export function Inventory({
   slot: string;
   choose: (slot: string) => void;
   inspect: (item: Item, other?: string) => void;
+  // Opens the popup. Without it, an item opens its full page.
+  open?: (item: Item, from: HTMLElement) => void;
+  // The item whose popup is open.
+  openId?: string;
   peek: (item?: Item) => void;
   tags: ItemTagMap;
   draft: Draft;
@@ -503,11 +539,15 @@ export function Inventory({
       >
         <button
           className="open-gear"
+          data-id={i.id}
           aria-label={label}
+          aria-haspopup="dialog"
+          aria-expanded={open && openId === i.id}
           tabIndex={stop === i.id ? 0 : -1}
-          onClick={() => {
+          onClick={(e) => {
             showTip("");
-            inspect(i);
+            if (open) open(i, e.currentTarget);
+            else inspect(i);
           }}
           onPointerEnter={(e) => {
             if (e.pointerType === "mouse") {

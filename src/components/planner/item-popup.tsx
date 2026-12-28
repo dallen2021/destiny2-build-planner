@@ -15,6 +15,7 @@ import {
   Check,
   ChevronsUp,
   Expand,
+  Pin,
   LockKeyhole,
   LockKeyholeOpen,
   Plus,
@@ -27,10 +28,7 @@ import type {
   NormalizedPlug as Plug,
   NormalizedSocket as Socket,
 } from "@/lib/destiny/inventory";
-import {
-  planGearAction,
-  type GearActionTarget,
-} from "@/lib/destiny/item-actions";
+import type { GearActionTarget } from "@/lib/destiny/item-actions";
 import { failure } from "@/lib/destiny/action-contract";
 import { ITEM_TAGS, type ItemTag } from "@/lib/destiny/tags";
 import { choice, replaceChoice } from "@/lib/planner/gear";
@@ -50,6 +48,7 @@ import {
 import {
   describe,
   guardianName,
+  obstacle,
   type Move,
   type Moves,
   type Snapshot,
@@ -75,11 +74,15 @@ export const useSheet = () =>
     () => matchMedia(sheet).matches,
     () => false,
   );
+// What opens a popup: a tile, a gear slot of the build, gear in its tray.
+const openers = ".tile, .slot-open, .open-gear";
 // A sync can draw a tile again in another column.
 const tileAt = (id: string) =>
-  Array.from(document.querySelectorAll<HTMLElement>(".board .tile")).find(
+  Array.from(document.querySelectorAll<HTMLElement>(openers)).find(
     (t) => t.dataset.id === id,
   );
+// Beside the planner's gear, a popup may be this narrow to fit on the right.
+const slim = 400;
 const rate = /^(Rounds Per Minute|Charge Time|Draw Time|Swing Speed)$/;
 const units: Record<string, string> = {
   "Rounds Per Minute": "rpm",
@@ -229,6 +232,7 @@ export type PopupActions = {
   tags: ItemTag[];
   toggle?: (tag: ItemTag) => void;
   swap: (picks: Mod[]) => void;
+  pin?: () => void;
 };
 export function ItemPopup({
   item,
@@ -304,7 +308,8 @@ export function ItemPopup({
   const changed = !sameMods(roll, mods);
   const gear = isGear(item);
   const weapon = item.kind === "weapon";
-  const { issue, tags, toggle, swap } = actions(item);
+  const { issue, tags, toggle, swap, pin } = actions(item);
+  const pinned = standing === "Pinned";
   const type = champion(item);
   const wearer = characters.find((c) => c.classType === item.classType);
   const blocked =
@@ -330,8 +335,9 @@ export function ItemPopup({
     };
   }, [asSheet]);
 
-  // Beside its tile: on the right for the left half of the screen, else on the
-  // left. It moves with the page, and starts fully in view.
+  // Beside its tile. In the inventory that is on the right for the left half of
+  // the screen, else on the left. On the planner it is on the right wherever it
+  // fits. It moves with the page, and starts fully in view.
   useLayoutEffect(() => {
     const dialog = box.current!;
     const parent = dialog.offsetParent;
@@ -340,10 +346,17 @@ export function ItemPopup({
       const from = anchor.isConnected ? anchor : tileAt(tile);
       if (!from) return;
       const origin = parent!.getBoundingClientRect();
-      const spot = from.getBoundingClientRect();
+      // A slot has a second button, which stays clear too.
+      const spot = (from.closest(".slot") ?? from).getBoundingClientRect();
       const { clientWidth: w, clientHeight: h } = document.documentElement;
+      let right = spot.left + spot.width / 2 < w / 2;
+      if (!from.matches(".tile")) {
+        const room = w - spot.right - 22;
+        right = room >= slim || room >= spot.left - 22;
+        dialog.style.maxWidth =
+          Math.max(slim, right ? room : spot.left - 22) + "px";
+      }
       const width = dialog.offsetWidth;
-      const right = spot.left + spot.width / 2 < w / 2;
       const x = Math.max(
         8,
         Math.min(
@@ -406,7 +419,7 @@ export function ItemPopup({
     if (e instanceof KeyboardEvent) {
       if (e.key === "Escape" && !e.defaultPrevented) close();
       // Another tile opens in place of this one.
-    } else if (!box.current?.contains(target) && !target.closest?.(".tile")) {
+    } else if (!box.current?.contains(target) && !target.closest?.(openers)) {
       // Scrolling now would move what is being pressed from under the pointer.
       turned.current = false;
       close();
@@ -529,31 +542,6 @@ export function ItemPopup({
   const ownerId = item.location === "vault" ? undefined : item.characterId;
   // The Guardian an action goes through when it isn't about one.
   const via = ownerId ?? active;
-  function obstacle(target: GearActionTarget) {
-    const guardian = characters.find((c) => c.id === target.characterId);
-    const name = guardianName(characters, target.characterId);
-    const here = ownerId === target.characterId;
-    if (target.location === "lock" && item.missingState)
-      return "Bungie didn’t send the lock state. Refresh to try again.";
-    if (target.location === "equipped" || target.location === "carried") {
-      if (here && item.isEquipped)
-        return "Already equipped on your " + name + ".";
-      if (
-        target.location === "equipped" &&
-        item.kind === "armor" &&
-        guardian &&
-        item.classType !== 3 &&
-        item.classType !== guardian.classType
-      )
-        return "Only a " + item.className + " can wear this.";
-    }
-    const plan = planGearAction({ data, itemId: item.id, target });
-    if (!plan.ok) return plan.message;
-    if (plan.steps.length) return moves.busy ?? "";
-    return target.location === "vault"
-      ? "Already in the vault."
-      : "Already on your " + name + ".";
-  }
   const lock = item.missingState
     ? "Lock unknown"
     : item.state.locked
@@ -564,7 +552,7 @@ export function ItemPopup({
     target: GearActionTarget,
     content: React.ReactNode,
   ) {
-    const issue = off ? "" : obstacle(target);
+    const issue = off ? "" : obstacle(item, target, data, moves.busy);
     return (
       <button
         // Not the label. Lock becomes Unlock and must keep its focus.
@@ -653,6 +641,16 @@ export function ItemPopup({
                   </small>
                 ) : (
                   <small>{blocked ?? buildName}</small>
+                )}
+                {pin && (
+                  <button
+                    aria-pressed={pinned}
+                    disabled={!!issue && !pinned}
+                    onClick={pin}
+                  >
+                    <Pin size={16} aria-hidden="true" />
+                    {pinned ? "Unpin" : "Pin"}
+                  </button>
                 )}
                 <button
                   aria-expanded={pane === "tags"}
