@@ -1,6 +1,13 @@
-# In-game item actions: plan
+# In-game item actions: original plan
 
-Status: proposal. No runtime code has changed, and `ENABLE_GAME_ACTIONS` stays off. Written against dev `61f3ae9`.
+> **Historical document. Do not use it as setup instructions.** It was written against dev `61f3ae9`, before any of this was built, and is kept as the design record. Phrases such as "today" and "stays off" below describe that commit.
+>
+> The work has shipped:
+>
+> - Server: [PR 34](https://github.com/dallen2021/destiny2-build-planner/pull/34) fixed the nine problems. The current contract is in [item-actions-server.md](./item-actions-server.md) and `src/lib/destiny/action-contract.ts`.
+> - Popup: [PR 35](https://github.com/dallen2021/destiny2-build-planner/pull/35) connected Lock, Vault, Pull and Equip.
+>
+> `ENABLE_GAME_ACTIONS` still decides whether actions run in each environment. Enabling it in production is a separate decision for the owner.
 
 Goal: make Lock, Vault, Pull and Equip in the item popup work on the player's real gear, on dev first. The popup is in [PR 32](https://github.com/dallen2021/destiny2-build-planner/pull/32), where these buttons are disabled.
 
