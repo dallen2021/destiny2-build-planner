@@ -20,6 +20,17 @@ export const unproven = (rows: StatRows | undefined, i: number) =>
   !!rows && unverifiedStat(rows[i]);
 export const shownStat = (n: number, rows: StatRows | undefined, i: number) =>
   (unproven(rows, i) ? "~" : "") + n;
+// The sum of one armor piece. Only six readings make a total.
+export function pieceTotal(readings: (number | null)[]) {
+  const known = readings.filter((n) => n !== null);
+  return {
+    label:
+      known.length && known.length < readings.length
+        ? known.length + " of " + readings.length + " stats"
+        : "Total",
+    value: known.length ? known.reduce((sum, n) => sum + n, 0) : "—",
+  };
+}
 // Targets that can be called met or missed.
 export const provenTargets = (targets: number[], rows: StatRows) =>
   targets.map((n, i) => (unproven(rows, i) ? 0 : n));
@@ -105,7 +116,12 @@ export function StatReasons({ rows }: { rows: StatRows }) {
 }
 
 export function whyNoSearch(
-  { unverifiedTargets, unverifiedPriority }: GoalStatus,
+  {
+    unverifiedTargets,
+    unverifiedPriority,
+    // Only there once stats are ranked.
+    unverifiedPriorities = unverifiedPriority ? [unverifiedPriority] : [],
+  }: GoalStatus,
   rows: StatRows,
 ) {
   const other = rows.some((r) => r.adjustment !== null);
@@ -116,9 +132,9 @@ export function whyNoSearch(
         " target" +
         (unverifiedTargets.length > 1 ? "s" : "") +
         " yet.",
-    unverifiedPriority &&
+    unverifiedPriorities.length &&
       "Can’t rank by " +
-        unverifiedPriority +
+        listed(unverifiedPriorities) +
         " yet." +
         (other ? " Pick another priority, or check again." : ""),
   ]

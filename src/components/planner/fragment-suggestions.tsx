@@ -6,13 +6,12 @@ import {
   suggestFragments,
 } from "@/lib/planner/abilities";
 import { order } from "@/lib/planner/gear";
-import { STATS, type Draft } from "@/lib/planner/model";
+import { STATS, type ArmorGoals } from "@/lib/planner/model";
 import { Effects, Glyph, type Board } from "./ability-parts";
 import { plannedTotals, whyNoTotals, type Totals } from "./ability-view";
 import { listed } from "./stat-check";
 import { StatIcon } from "./parts";
-
-type Goals = Pick<Draft, "targets" | "priority">;
+import { maximized } from "./stat-ranks";
 
 // The button sits in the fragments heading and the result below the slots.
 export function useFragmentSuggestions({
@@ -23,17 +22,17 @@ export function useFragmentSuggestions({
 }: {
   board: Board;
   totals: Totals;
-  goals: Goals;
+  goals: ArmorGoals;
   editGoals: () => void;
 }) {
   const [shown, show] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const { plan, context, evaluation, find } = board;
   const planned = plannedTotals(evaluation, totals);
-  const aims = order.filter((i) => goals.targets[i] > 0);
-  const short = aims.filter(
-    (i) => planned[i] !== null && planned[i] < goals.targets[i],
-  );
+  const aim = (i: number) =>
+    goals.targets[i] || (maximized(goals, i) ? 200 : 0);
+  const aims = order.filter((i) => aim(i) > 0);
+  const short = aims.filter((i) => planned[i] !== null && planned[i] < aim(i));
   const known = planned.every((n) => n !== null);
   // The search counts only additions to the current plan, so its totals must
   // already hold the planned fragments. An estimate would mislead it.
@@ -59,8 +58,8 @@ export function useFragmentSuggestions({
     body = (
       <>
         <p>
-          Suggestions close the gap to your armor targets. You haven’t set any
-          yet.
+          Suggestions close the gap to your armor targets and ranks. You haven’t
+          set any yet.
         </p>
         <button className="ghost" onClick={editGoals}>
           Set armor targets
@@ -113,7 +112,7 @@ export function useFragmentSuggestions({
           </thead>
           <tbody>
             {order
-              .filter((i) => goals.targets[i] > 0 || found.delta[i])
+              .filter((i) => aim(i) > 0 || found.delta[i])
               .map((i) => {
                 const after = planned[i]! + found.delta[i];
                 return (
@@ -130,7 +129,8 @@ export function useFragmentSuggestions({
                       )}
                     </td>
                     <td>
-                      {goals.targets[i] || "None"}{" "}
+                      {goals.targets[i] ||
+                        (maximized(goals, i) ? "Max" : "None")}{" "}
                       {found.gaps[i] > 0 && (
                         <span className="negative">{found.gaps[i]} short</span>
                       )}
@@ -145,7 +145,9 @@ export function useFragmentSuggestions({
             ? "Still short: " +
               listed(left.map((i) => found.gaps[i] + " " + STATS[i])) +
               "."
-            : "Meets every target you set."}
+            : goals.targets.some(Boolean)
+              ? "Meets every target you set."
+              : "Raises the stats you ranked."}
         </p>
         <Effects
           board={board}

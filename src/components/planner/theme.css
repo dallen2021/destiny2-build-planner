@@ -330,7 +330,7 @@
 }
 @media (pointer: coarse) {
   /* iOS zooms the page when a focused input is under 16px. */
-  .planner :is(.finder input, .field input, .goal input[type="number"]) {
+  .planner :is(.finder input, .field input, .goal-target input) {
     font-size: 16px;
   }
   .planner :is(.chip, .toggle) {
@@ -454,6 +454,16 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+/* Weapon stat icons fill only the middle of their image, in gray on a grid. */
+.planner
+  .stat-glyph
+  img:is([src*="weapon_upgrade_"], [src*="weapons_masterworks_"]):not(
+    [src*="shield_duration"]
+  ) {
+  clip-path: inset(16% 15%);
+  filter: brightness(1.5);
+  transform: scale(1.6);
 }
 
 /* Dialogs keep native modal behavior. On phones they become sheets. */

@@ -1,4 +1,4 @@
-import { ITEM_TAGS, type ItemTagMap } from "@/lib/destiny/tags";
+import { ITEM_TAGS, type ItemTag, type ItemTagMap } from "@/lib/destiny/tags";
 import { order } from "@/lib/planner/gear";
 import { setName, STATS, type Item } from "@/lib/planner/model";
 
@@ -68,7 +68,7 @@ const groupings: Record<string, Grouping> = {
   },
   tag: {
     name: "Tag",
-    of: (i, tags) => tags[i.id]?.[0],
+    of: (i, tags) => tagOrder(tags[i.id])[0],
     order: ITEM_TAGS,
     rest: "Untagged",
   },
@@ -94,6 +94,11 @@ export const armorGroups = [
   "none",
 ];
 export const groupName = (id: string) => groupings[id].name;
+
+// The star outranks every other tag, whichever came first. Every place that
+// has room for one tag shows the first of these.
+export const tagOrder = (tags: readonly ItemTag[] = []) =>
+  ITEM_TAGS.filter((tag) => tags.includes(tag));
 
 export type Group = { name: string; items: Item[] };
 // Keeps the order of the items within each group.
@@ -163,7 +168,7 @@ export const sorts: Record<string, Sorting> = {
   },
   tag: {
     name: "Tagged first",
-    by: [(i, tags) => at(ITEM_TAGS, tags[i.id]?.[0])],
+    by: [(i, tags) => at(ITEM_TAGS, tagOrder(tags[i.id])[0])],
     up: true,
   },
   total: {

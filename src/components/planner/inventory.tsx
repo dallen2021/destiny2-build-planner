@@ -20,15 +20,18 @@ import {
 import { ITEM_TAGS, type ItemTagMap } from "@/lib/destiny/tags";
 import { reviewVault } from "@/lib/destiny/vault-clean";
 import {
+  reportedStat,
   SLOTS,
+  STATS,
   WEAPONS,
   setName,
   type Draft,
   type Item,
 } from "@/lib/planner/model";
 import { game, selectedRoll } from "@/lib/planner/gear";
-import { champion, champions, type Champion } from "./marks";
-import { GameImage, Icon, Select, statesBeyond } from "./parts";
+import { champion, champions, Face, tagOrder, type Champion } from "./marks";
+import { pieceTotal } from "./stat-check";
+import { GameImage, Select, statesBeyond } from "./parts";
 import { ammoTypes, elements } from "./vault-view";
 
 export const slots = [...WEAPONS, ...SLOTS];
@@ -223,6 +226,15 @@ export function moveFocus(
   } else return;
   e.preventDefault();
   next?.focus();
+}
+// The stat total, unless a reading is missing.
+function totalText(item: Item) {
+  const { label, value } = pieceTotal(
+    STATS.map((_, i) => reportedStat(item, i)),
+  );
+  return value === "—"
+    ? "No stats"
+    : value + (label === "Total" ? "" : " from " + label);
 }
 const chosenAfter = (filters: string[], v: string) =>
   filters.includes(v) ? filters.filter((f) => f !== v) : [...filters, v];
@@ -508,7 +520,7 @@ export function Inventory({
       pinned && "Pinned",
       draft.excluded.includes(i.id) && "Excluded",
       used.has(i.id) && "Saved",
-      ...(tags[i.id] ?? []).map(facetLabel),
+      ...tagOrder(tags[i.id]).map(facetLabel),
     ].filter((m): m is string => !!m);
     const hit = needle ? perkMatch(i, needle, active) : undefined;
     const hitText =
@@ -517,6 +529,9 @@ export function Inventory({
       i.name,
       identify(i),
       statesBeyond(i, identify(i)),
+      i.gearTier ? "Tier " + i.gearTier : "",
+      i.power != null && i.power + " Power",
+      champion(i),
       ...marks,
       hitText,
       report?.group,
@@ -569,7 +584,21 @@ export function Inventory({
             showTip("");
           }}
         >
-          <Icon item={i} />
+          <span
+            className="tile"
+            data-rarity={i.rarity?.toLowerCase()}
+            data-kind={i.kind}
+            data-masterwork={i.state.masterworked || undefined}
+            data-crafted={i.state.crafted || undefined}
+          >
+            <Face
+              item={i}
+              tags={tags[i.id]}
+              pinned={pinned}
+              excluded={draft.excluded.includes(i.id)}
+              worn={i.isEquipped}
+            />
+          </span>
           <span className="cell-info">
             {!list && ids.has(i.id) && <em>In draft</em>}
             <strong data-exotic={i.rarity === "Exotic" || undefined}>
@@ -577,7 +606,7 @@ export function Inventory({
             </strong>
             <small>
               {identify(i)}
-              {i.kind === "armor" ? " · " + i.statTotal : ""}
+              {i.kind === "armor" ? " · " + totalText(i) : ""}
               {!list && pinned && <Pin size={11} aria-hidden="true" />}
             </small>
             {hitText && <small className="hit">{hitText}</small>}

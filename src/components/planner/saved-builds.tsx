@@ -28,7 +28,9 @@ import {
 import { itemStates } from "@/lib/planner/gear";
 import { ClassIcon, Icon, Modal } from "./parts";
 import { comparableToEquipped, listed } from "./stat-check";
+import { readAbilityDraft } from "@/lib/planner/abilities/records";
 import { BuildDiff } from "./optimize";
+import { goalSentence, hasRanks } from "./stat-ranks";
 import {
   checkBuild,
   explain,
@@ -195,6 +197,7 @@ function Preview({
             (subclass ?? "unknown") +
             ", so totals can differ.",
       ].filter((s) => typeof s === "string");
+  const abilities = readAbilityDraft(entry.draft);
   const plan = steps.length
     ? steps.join(", ") + "."
     : "You already have this gear equipped.";
@@ -236,6 +239,7 @@ function Preview({
             [short ? "Build (partial)" : "Build", then],
           ]}
           targets={active.targets}
+          priorities={active.priorities}
           rows={baseline.rows}
           known={comparableToEquipped(baseline.rows, equipped, pieces)}
         />
@@ -243,8 +247,22 @@ function Preview({
       {now && then && (
         <p className="quiet">
           Totals use your current subclass
-          {subclass ? ", " + subclass : ""}. Saving a build does not save its
-          subclass setup.
+          {subclass ? ", " + subclass : ""}.{" "}
+          {abilities.status === "none"
+            ? "No planned abilities were saved with this build."
+            : abilities.status === "stored"
+              ? "It also has planned abilities. Open it to count their fragments."
+              : "Its ability plan can’t be read by this version. Opening the build keeps it."}
+        </p>
+      )}
+      {(hasRanks(active) || active.exoticHash !== undefined) && (
+        <p className="quiet">
+          {hasRanks(active) && "Optimizer order: " + goalSentence(active)}{" "}
+          {active.exoticHash !== undefined &&
+            "Required Exotic: " +
+              (items.find((i) => i.itemHash === active.exoticHash)?.name ??
+                "not in your inventory") +
+              "."}
         </p>
       )}
       {sets.length > 0 && <p className="quiet">{sets.join(", ")}</p>}

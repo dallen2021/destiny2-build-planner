@@ -41,7 +41,7 @@ import {
   ElementIcon,
   isGear,
   Season,
-  tagIcons,
+  TagIcon,
   Tier,
   whereabouts,
 } from "./marks";
@@ -53,7 +53,8 @@ import {
   type Moves,
   type Snapshot,
 } from "./moves";
-import { ClassIcon, GameImage, Icon } from "./parts";
+import { ClassIcon, GameImage, Icon, StatIcon } from "./parts";
+import { pieceTotal } from "./stat-check";
 import {
   options,
   reason,
@@ -123,13 +124,15 @@ function Stats({ item, mods }: { item: Item; mods: Mod[] }) {
   const shown = after.flatMap((s, i) =>
     rate.test(s.name) ? [] : [{ ...s, was: before[i].value }],
   );
+  const armor = item.kind === "armor";
   if (!shown.length) return null;
+  const total = pieceTotal(shown.map((s) => (s.unsupported ? null : s.value)));
   return (
     <div className="pop-stats">
       {shown.map((s) => {
-        const max = s.maximum || 100;
+        const max = s.maximum;
         const width = (n: number) =>
-          Math.max(0, Math.min(100, (n * 100) / max)) + "%";
+          Math.max(0, Math.min(100, (n * 100) / max!)) + "%";
         // Armor says how much of a stat comes from mods and the masterwork.
         const base = Math.min(s.base ?? s.was, s.was, s.value);
         const bonus = Math.min(s.was, s.value) - base;
@@ -139,10 +142,11 @@ function Stats({ item, mods }: { item: Item; mods: Mod[] }) {
             data-raised={(raised && s.name.startsWith(raised)) || undefined}
           >
             <span>{s.name}</span>
+            <StatIcon hash={s.hash} icon={s.icon} />
             <b>{s.unsupported ? "—" : s.value}</b>
             {s.name === "Recoil Direction" ? (
               <Recoil value={s.value} />
-            ) : s.display === "number" || s.unsupported ? (
+            ) : s.display === "number" || s.unsupported || !max ? (
               <span />
             ) : (
               <span className="pop-bar">
@@ -158,10 +162,11 @@ function Stats({ item, mods }: { item: Item; mods: Mod[] }) {
           </div>
         );
       })}
-      {item.kind === "armor" && (
+      {armor && (
         <div className="pop-total">
-          <span>Total</span>
-          <b>{shown.reduce((sum, s) => sum + s.value, 0)}</b>
+          <span>{total.label}</span>
+          <span />
+          <b>{total.value}</b>
         </div>
       )}
     </div>
@@ -758,7 +763,6 @@ export function ItemPopup({
             {pane === "tags" && (
               <div className="pop-tags" role="group" aria-label="Tags">
                 {ITEM_TAGS.map((tag) => {
-                  const Mark = tagIcons[tag];
                   return (
                     <button
                       key={tag}
@@ -767,7 +771,7 @@ export function ItemPopup({
                       disabled={!toggle}
                       onClick={() => toggle?.(tag)}
                     >
-                      <Mark size={14} aria-hidden="true" />
+                      <TagIcon tag={tag} size={14} />
                       {tag}
                     </button>
                   );

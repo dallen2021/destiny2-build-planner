@@ -74,6 +74,10 @@ export function saveBlocks(
   );
   const blocks = [
     slots.length && "Couldn’t confirm: " + slots.map(short).join(", ") + ".",
+    check.abilityError &&
+      "The ability plan in this build can’t be read. Remove it or plan the abilities again.",
+    check.goalError &&
+      "Some armor targets or ranks aren’t valid. Open the targets to fix them.",
     (check.orphanedPins || check.orphanedMods) &&
       "Some pins or mods belong to gear that isn’t in this draft.",
   ].filter((s) => typeof s === "string");

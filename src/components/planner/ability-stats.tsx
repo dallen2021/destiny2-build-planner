@@ -113,7 +113,7 @@ export function StatsTab({
           <thead>
             <tr>
               <th scope="col">Stat</th>
-              <th scope="col">Draft</th>
+              <th scope="col">Before</th>
               <th scope="col">Fragments</th>
               <th scope="col">Planned</th>
             </tr>
@@ -161,8 +161,8 @@ export function StatsTab({
             board.plan,
             board.context.equipped,
           ) ||
-            "Draft totals already include your equipped fragments, so only the difference to the plan is added."}{" "}
-          Armor searches don’t use planned fragments yet.
+            "The totals before already include your equipped fragments, so only the difference to the plan is added."}{" "}
+          Armor searches count planned fragments the same way.
         </p>
       </section>
       <section>

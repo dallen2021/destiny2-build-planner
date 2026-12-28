@@ -39,6 +39,22 @@ describe("reading a file", () => {
     "refuses %s",
     (text) => expect(readBuilds(text)).toBeNull(),
   );
+  it("keeps ranks, the required Exotic and the ability plan", () => {
+    const plan = { version: 1, plan: { subclassHash: 1, sockets: {} } };
+    const ranked = build("a");
+    Object.assign(ranked.draft, {
+      priorities: [1, 2, 0, 2, 0, 0],
+      exoticHash: 77,
+      abilities: plan,
+    });
+    const [entry] = read([ranked]).entries;
+    expect(entry.draft).toMatchObject({
+      priorities: [1, 2, 0, 2, 0, 0],
+      exoticHash: 77,
+      abilities: plan,
+    });
+    expect(sameDraft(entry.draft, build("a").draft)).toBe(false);
+  });
   it("keeps the good builds beside damaged ones", () => {
     const wrongTargets = build("b");
     wrongTargets.draft.targets = [999, 0, 0, 0, 0, 0];

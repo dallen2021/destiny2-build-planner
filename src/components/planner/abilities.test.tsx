@@ -2,7 +2,11 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { abilityCatalog as catalog } from "@/lib/planner/abilities";
+import {
+  abilityCatalog as catalog,
+  createPlan,
+  type ArtifactProgress,
+} from "@/lib/planner/abilities";
 import { armorHashes } from "@/lib/planner/gear";
 import {
   baseDraft,
@@ -14,6 +18,7 @@ import {
 } from "@/lib/planner/model";
 import { SAMPLE } from "@/lib/planner/sample";
 import { search, type Request } from "@/lib/planner/search";
+import { snapshot } from "@/lib/planner/library";
 import { Planner } from "./planner";
 
 vi.mock("./stage3d", () => ({ Stage3D: () => null }));
@@ -98,10 +103,13 @@ const reported = SAMPLE.characters.map((c) => {
   };
 });
 
+const name = (hash: unknown) => catalog.plugs[hash as number]?.name;
+
 let root: Root;
 let items: Item[];
 let narrow = false;
 let version = SAMPLE.manifestVersion;
+let progress: ArtifactProgress | undefined;
 // The page stays in the document behind the ability screen.
 const buttons = () =>
   Array.from(
@@ -200,6 +208,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   narrow = false;
   version = SAMPLE.manifestVersion;
+  progress = undefined;
   vi.stubGlobal("matchMedia", (query: string) =>
     Object.assign(new EventTarget(), {
       matches: narrow && query.includes("940px"),
@@ -211,7 +220,9 @@ beforeEach(() => {
       ...SAMPLE,
       manifestVersion: version,
       items,
-      characters: reported,
+      characters: progress
+        ? reported.map((c) => ({ ...c, artifactProgress: progress }))
+        : reported,
       membershipId: "1000",
       membershipType: 3,
       loadoutItems: [],
@@ -687,6 +698,346 @@ describe("advice", () => {
   });
 });
 
+// The first tiers of the artifact, as readArtifactProgress returns them.
+const definition = Object.values(catalog.artifacts)[0];
+const [firstPerk, secondPerk] = definition.tiers[0].perks;
+const reportedArtifact = (points: number, ...perks: number[]) => ({
+  active: { artifactHash: definition.hash, perkHashes: perks },
+  artifactPoints: points,
+  visible: definition.tiers.flatMap((t) => t.perks.map((p) => p.hash)),
+});
+const copyKey = "d2bp:abilities:v1:3:1000:" + hunter.id;
+const libraryKey = "d2bp:builds:v2:3:1000";
+const kept = () => JSON.parse(localStorage.getItem(copyKey) ?? "null");
+const submit = () =>
+  act(async () => {
+    document
+      .querySelector("dialog form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+const budget = () =>
+  document.querySelector<HTMLInputElement>(".points-field input")?.value;
+
+describe("the artifact of the account", () => {
+  const worn = () => wearing(subclass(gunslinger, hunter, fiveFragments));
+  it("counts the reported points and never stores them", async () => {
+    progress = reportedArtifact(2, firstPerk.hash);
+    await start(worn());
+    await tab("Artifact");
+    expect(document.querySelector(".points-field")).toBeNull();
+    expect(text(".artifact-points")).toBe("Your points2Picked1Left1");
+    expect(screen()).toContain("from your last sync");
+    expect(text(".tier li[data-picked]")).toContain("Active in game");
+    expect(localStorage.getItem(copyKey)).toBeNull();
+    await press("Pick " + secondPerk.name);
+    expect(status()).toContain("Artifact 2 of 2");
+    expect(kept().plan.artifact.perkHashes).toEqual([
+      firstPerk.hash,
+      secondPerk.hash,
+    ]);
+    expect(localStorage.getItem(copyKey)).not.toMatch(
+      /artifactPoints|visible|active/,
+    );
+    // A later sync moves the budget, not the picks.
+    await back();
+    progress = reportedArtifact(1, firstPerk.hash);
+    await refresh(worn());
+    await press(/^Subclass · /);
+    await tab("Artifact");
+    expect(status()).toContain("Artifact 2 of 1");
+    expect(text(".problems")).toContain("Remove 1");
+    await press("Use my current picks");
+    expect(status()).toContain("Artifact 1 of 1");
+  });
+  it("swaps a plan for another artifact only on request", async () => {
+    const plan = {
+      ...createPlan(gunslinger),
+      artifact: { artifactHash: 123, perkHashes: [456] },
+    };
+    localStorage.setItem(copyKey, JSON.stringify({ plan }));
+    progress = reportedArtifact(1, firstPerk.hash);
+    await start(worn(), false);
+    await until(() => find(/^Subclass · .* · Planned/));
+    await press(/^Subclass · /);
+    await tab("Artifact");
+    expect(kept().plan.artifact.artifactHash).toBe(123);
+    await press("Use my current artifact");
+    expect(status()).toContain("Artifact 1 of 1");
+    expect(kept().plan.artifact).toEqual(progress.active);
+  });
+});
+
+describe("keeping a plan", () => {
+  const worn = () => wearing(subclass(gunslinger, hunter, fiveFragments));
+  const plan = () => ({
+    plan: {
+      ...createPlan(prismatic),
+      artifact: { artifactHash: definition.hash, perkHashes: [firstPerk.hash] },
+    },
+    artifactPoints: 7,
+  });
+  const reopen = async () => {
+    await act(async () => root.unmount());
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await start(worn(), false);
+    await wait();
+  };
+  const planned = () => find(/^Subclass · .* · Planned/);
+  const saved = () =>
+    snapshot(
+      "a",
+      { ...baseDraft(items, hunter), name: "Mine", abilities: plan() },
+      items.filter((i) => i.isEquipped && i.characterId === hunter.id),
+      hunter.id,
+      SAMPLE.manifestVersion,
+    );
+
+  it("shows the artifact budget a saved build was stored with", async () => {
+    items = worn();
+    localStorage.setItem(libraryKey, JSON.stringify([saved()]));
+    await start(items, false);
+    await press(/^Saved builds/);
+    await until(() => find("Open Mine"));
+    await press("Open Mine");
+    await press(/^Subclass · Prismatic Hunter · Planned/);
+    await tab("Artifact");
+    expect(budget()).toBe("7");
+    expect(status()).toContain("Artifact 1 of 7");
+    // Looking at a build is no edit.
+    expect(kept()).toBeNull();
+    // The account counts from here on, and the stored total is still named.
+    progress = reportedArtifact(3);
+    await back();
+    await refresh(items);
+    await press(/^Subclass · /);
+    await tab("Artifact");
+    expect(status()).toContain("Artifact 1 of 3");
+    expect(screen()).toContain("made with a total of 7 points");
+    expect(
+      JSON.parse(localStorage.getItem(libraryKey)!)[0].draft.abilities
+        .artifactPoints,
+    ).toBe(7);
+  });
+  it("comes back after a reload, and goes once it is saved", async () => {
+    await start(worn());
+    await choose(/^Grenade/, "Healing Grenade");
+    await tab("Artifact");
+    await type(".points-field input", "12");
+    await back();
+    await reopen();
+    expect(planned()).toBeDefined();
+    expect(text(".draft-state")).toBe("Unsaved draft");
+    await press(/^Subclass · /);
+    expect(button(/^Grenade/).textContent).toContain("Healing Grenade");
+    await tab("Artifact");
+    expect(budget()).toBe("12");
+    await back();
+    await press(/^Save build/);
+    await submit();
+    expect(kept()).toBeNull();
+    await reopen();
+    expect(planned()).toBeUndefined();
+  });
+  it("shares one history with the gear", async () => {
+    await start(worn());
+    await choose(/^Grenade/, "Healing Grenade");
+    const grenade = kept();
+    await choose(/^Melee/, "Weighted Throwing Knife");
+    await back();
+    const gun = () => button(/^Kinetic Weapons · /).ariaLabel;
+    const before = gun();
+    await press(/^Kinetic Weapons · /);
+    await press(/Pin/);
+    expect(gun()).toContain("Pinned");
+    const both = kept();
+    await press("Undo");
+    expect(gun()).toBe(before);
+    expect(kept()).toEqual(both);
+    await press("Undo");
+    expect(kept()).toEqual(grenade);
+    await press("Undo");
+    expect(kept()).toBeNull();
+    expect(planned()).toBeUndefined();
+  });
+  it("asks before a saved build replaces the plan left on another Guardian", async () => {
+    items = worn();
+    localStorage.setItem(libraryKey, JSON.stringify([saved()]));
+    const left = { plan: createPlan(gunslinger) };
+    localStorage.setItem(copyKey, JSON.stringify(left));
+    await start(items, false);
+    await press(/^Titan/);
+    // Only the start of a Guardian brings a plan back, never another one's.
+    expect(planned()).toBeUndefined();
+    await press(/^Saved builds/);
+    await until(() => find("Open Mine"));
+    await press("Open Mine");
+    expect(text("dialog")).toContain("replaces the draft you haven’t saved");
+    expect(kept()).toEqual(left);
+    await press("Open saved build");
+    expect(find(/^Subclass · Prismatic Hunter · Planned/)).toBeDefined();
+    expect(kept()).toBeNull();
+  });
+  it("keeps both plans apart when another tab changes them", async () => {
+    await start(worn());
+    await choose(/^Grenade/, "Healing Grenade");
+    await back();
+    const mine = kept();
+    const elsewhere = async () => {
+      localStorage.setItem(copyKey, JSON.stringify(plan()));
+      await act(async () =>
+        window.dispatchEvent(new StorageEvent("storage", { key: copyKey })),
+      );
+    };
+    await elsewhere();
+    expect(text(".notice")).toContain("Another tab changed");
+    expect(find(/^Subclass · Gunslinger · Planned/)).toBeDefined();
+    await press("Keep mine");
+    expect(kept()).toEqual(mine);
+    expect(find("Keep mine")).toBeUndefined();
+    await elsewhere();
+    await press("Use the other tab’s plan");
+    expect(find(/^Subclass · Prismatic Hunter · Planned/)).toBeDefined();
+    expect(kept()).toEqual(plan());
+    await press("Undo");
+    expect(kept()).toEqual(mine);
+  });
+  it("leaves an unreadable plan alone until the player replaces it", async () => {
+    localStorage.setItem(copyKey, "{broken");
+    await start(worn());
+    await choose(/^Grenade/, "Healing Grenade");
+    await back();
+    expect(localStorage.getItem(copyKey)).toBe("{broken");
+    expect(text(".notice")).toContain("can’t be read");
+    await press("Replace it");
+    expect(kept().plan.subclassHash).toBe(gunslinger);
+    expect(find("Replace it")).toBeUndefined();
+  });
+  // Storage that refuses to write the plan copy, and nothing else.
+  const refuse = (name: string) => {
+    const write = Storage.prototype.setItem;
+    return vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      if (key === copyKey) throw new DOMException("No", name);
+      write.call(this, key, value);
+    });
+  };
+  const elsewhere = async (raw: string, tell = true) => {
+    localStorage.setItem(copyKey, raw);
+    if (tell)
+      await act(async () =>
+        window.dispatchEvent(new StorageEvent("storage", { key: copyKey })),
+      );
+  };
+  it.each([
+    ["QuotaExceededError", "storage is full"],
+    ["SecurityError", "storage isn’t available"],
+  ])(
+    "keeps the other tab’s bytes when Keep mine meets %s",
+    async (name, why) => {
+      await start(worn());
+      await choose(/^Grenade/, "Healing Grenade");
+      await back();
+      const mine = kept();
+      const raw = JSON.stringify(plan(), null, 1);
+      await elsewhere(raw);
+      const refused = refuse(name);
+      await press("Keep mine");
+      expect(localStorage.getItem(copyKey)).toBe(raw);
+      expect(text(".notice")).toContain(why);
+      expect(text(".notice")).toContain("other tab’s plan is still stored");
+      expect(find(/^Subclass · Gunslinger · Planned/)).toBeDefined();
+      // Something newer that nobody was told about is not written over.
+      refused.mockRestore();
+      const newer = JSON.stringify(plan(), null, 2);
+      await elsewhere(newer, false);
+      await press("Keep mine");
+      expect(localStorage.getItem(copyKey)).toBe(newer);
+      expect(text(".notice")).toContain("Another tab changed");
+      await press("Keep mine");
+      expect(kept()).toEqual(mine);
+      expect(find("Keep mine")).toBeUndefined();
+    },
+  );
+  it("can still use the other tab’s plan after a failed Keep mine", async () => {
+    await start(worn());
+    await choose(/^Grenade/, "Healing Grenade");
+    await back();
+    await elsewhere(JSON.stringify(plan()));
+    const refused = refuse("QuotaExceededError");
+    await press("Keep mine");
+    refused.mockRestore();
+    await press("Use the other tab’s plan");
+    expect(find(/^Subclass · Prismatic Hunter · Planned/)).toBeDefined();
+    expect(kept()).toEqual(plan());
+  });
+  it("keeps unreadable bytes when Replace it fails", async () => {
+    localStorage.setItem(copyKey, "{broken");
+    await start(worn());
+    await choose(/^Grenade/, "Healing Grenade");
+    await back();
+    const refused = refuse("QuotaExceededError");
+    await press("Replace it");
+    expect(localStorage.getItem(copyKey)).toBe("{broken");
+    expect(text(".notice")).toContain("storage is full");
+    expect(text(".notice")).toContain("older plan is still stored");
+    refused.mockRestore();
+    await press("Replace it");
+    expect(kept().plan.subclassHash).toBe(gunslinger);
+    expect(find("Replace it")).toBeUndefined();
+    // The copy is this tab’s now, so removing the plan removes it.
+    await press("Undo");
+    expect(localStorage.getItem(copyKey)).toBeNull();
+  });
+  it("tries again after a plan could not be stored", async () => {
+    await start(worn());
+    const refused = refuse("QuotaExceededError");
+    await choose(/^Grenade/, "Healing Grenade");
+    await back();
+    expect(kept()).toBeNull();
+    expect(text(".notice")).toContain("storage is full");
+    refused.mockRestore();
+    await press("Try again");
+    expect(kept().plan.subclassHash).toBe(gunslinger);
+    expect(find("Try again")).toBeUndefined();
+  });
+  it("searches with the same draft and the original offset", async () => {
+    const look = async () => {
+      asked = undefined;
+      await press("Optimize armor");
+      await wait(20);
+      const request = asked!;
+      await press("Close");
+      return request;
+    };
+    progress = reportedArtifact(1);
+    await start(worn(), false);
+    const before = await look();
+    expect(before.abilitySource).toBeUndefined();
+    await press(/^Subclass · /);
+    await press("Remove Ember of Resolve");
+    await back();
+    const { offset, draft, abilitySource } = await look();
+    expect(offset).toEqual(before.offset);
+    expect(abilitySource!.selection).toBe(JSON.stringify(draft.abilities));
+    expect(abilitySource!.character.id).toBe(hunter.id);
+    expect(abilitySource).toHaveProperty("adjustmentDelta");
+    // One pick more than the account has points: nothing is sent.
+    await press(/^Subclass · /);
+    await tab("Artifact");
+    await press("Pick " + firstPerk.name);
+    await back();
+    progress = reportedArtifact(0);
+    await refresh(worn());
+    asked = undefined;
+    await press("Optimize armor");
+    expect(asked).toBeUndefined();
+    expect(text(".goal-abilities")).toContain("Remove 1");
+  });
+});
+
 describe("a plan next to the rest of the planner", () => {
   const setup = () => wearing(subclass(gunslinger, hunter, fiveFragments));
   const planned = async () => {
@@ -716,13 +1067,13 @@ describe("a plan next to the rest of the planner", () => {
     await press("Plan abilities · Gunslinger");
     expect(button(/^Grenade/).textContent).toContain("Healing Grenade");
   });
-  it("survives other views, saving and a search, and stays out of both", async () => {
+  it("survives other views, and goes with a save and a search", async () => {
     await planned();
     await press(/^Inventory/);
     expect(document.querySelector(".intel")).toBeNull();
     await press("PlannerPlanner");
     await press(/^Save build/);
-    expect(text("dialog")).toContain("aren’t saved with it");
+    expect(text("dialog")).toContain("are saved with it");
     await act(async () => {
       document
         .querySelector("dialog form")!
@@ -732,13 +1083,146 @@ describe("a plan next to the rest of the planner", () => {
     });
     const saved = localStorage.getItem("d2bp:builds:v2:3:1000")!;
     expect(JSON.parse(saved)).toHaveLength(1);
-    expect(saved).not.toMatch(/sockets|perkHashes|subclassHash/);
+    const { plan } = JSON.parse(saved)[0].draft.abilities;
+    expect(plan.subclassHash).toBe(gunslinger);
+    expect(Object.values(plan.sockets).map(name)).toContain("Healing Grenade");
+    // Nobody picked artifact perks, so no season is stored either.
+    expect(saved).not.toContain("perkHashes");
     await press("Optimize armor");
     await wait(20);
-    expect(JSON.stringify(asked)).not.toContain("perkHashes");
+    expect(asked!.draft.abilities).toEqual(
+      JSON.parse(saved)[0].draft.abilities,
+    );
+    expect(asked!.abilitySource).toBeDefined();
     await press("Close");
     await press("Plan abilities · Gunslinger");
     expect(button(/^Grenade/).textContent).toContain("Healing Grenade");
+  });
+  it("counts fragment stats once in the totals, and Undo takes them back", async () => {
+    const warlock = SAMPLE.characters[2];
+    await start(
+      wearing(
+        subclass(shadebinder, warlock, [
+          "Iceflare Bolts",
+          "Glacial Harvest",
+          "Whisper of Conduction",
+        ]),
+      ),
+      false,
+    );
+    await press(/^Warlock/);
+    await until(() => find("Plan abilities · Shadebinder"));
+    const all = () =>
+      STATS.map((stat) =>
+        Number(
+          Array.from(document.querySelectorAll(".stat-row"))
+            .find((r) => r.textContent!.startsWith(stat))!
+            .querySelector("strong")!.textContent,
+        ),
+      );
+    const before = all();
+    await press("Plan abilities · Shadebinder");
+    await press("Remove Whisper of Conduction");
+    await back();
+    const fragment = Object.values(catalog.plugs).find(
+      (p) => p.name === "Whisper of Conduction",
+    )!;
+    expect(all()).toEqual(
+      before.map(
+        (n, i) =>
+          n -
+          (fragment.investments.find((v) => v.statHash === armorHashes[i])
+            ?.value ?? 0),
+      ),
+    );
+    expect(all()).not.toEqual(before);
+    await press("Edit targets");
+    expect(text(".goal-abilities")).toContain("Counted once in every search");
+    await press("Close");
+    await press("Undo");
+    expect(all()).toEqual(before);
+    expect(find(/^Subclass · Shadebinder/)!.textContent).not.toContain(
+      "Planned",
+    );
+  });
+  it("offers a search without a plan that can't be counted", async () => {
+    await start(setup());
+    // Bungie only adds this fragment's stat under a condition.
+    await press("Remove Ember of Mercy");
+    await back();
+    expect(text(".stat-status")).toContain("Planned abilities not counted");
+    asked = undefined;
+    await press("Optimize armor");
+    expect(asked).toBeUndefined();
+    const optimize = () =>
+      document.querySelector<HTMLButtonElement>("dialog .buttons .primary")!;
+    expect(optimize().disabled).toBe(true);
+    expect(text(".goal-abilities")).toContain("conditional effects");
+    await press("Remove the ability plan");
+    expect(optimize().disabled).toBe(false);
+  });
+  it("comes back to open targets after a look at the abilities", async () => {
+    await start(setup());
+    await back();
+    await press("Edit targets");
+    await act(async () =>
+      document
+        .querySelectorAll<HTMLInputElement>(
+          '[aria-label="Melee rank"] input',
+        )[2]
+        .click(),
+    );
+    await act(async () => find("Plan abilities")!.click());
+    await choose(/^Grenade/, "Healing Grenade");
+    await back();
+    await until(() => document.querySelector(".goal-order"));
+    expect(text(".goal-order strong")).toBe("Only Melee counts.");
+    expect(text(".goal-abilities")).toContain("Planned abilities");
+  });
+  it("suggests fragments for the targets being edited", async () => {
+    await start(setup());
+    await back();
+    await press("Edit targets");
+    await act(async () => find("Plan abilities")!.click());
+    await press("Suggest fragments");
+    expect(text(".suggest")).toContain("You haven’t set any yet");
+    // Back to the form, which keeps its edits.
+    await press("Set armor targets");
+    await until(() => document.querySelector(".goal-order"));
+    await act(async () =>
+      document
+        .querySelectorAll<HTMLInputElement>(
+          '[aria-label="Melee rank"] input',
+        )[1]
+        .click(),
+    );
+    await act(async () => find("Plan abilities")!.click());
+    await press("Suggest fragments");
+    expect(text(".suggest")).not.toContain("You haven’t set any yet");
+    await back();
+    await until(() => document.querySelector(".goal-order"));
+    // Edits that were dropped don't count for a later visit.
+    await act(async () =>
+      document
+        .querySelector<HTMLElement>('dialog [aria-label="Close"]')!
+        .click(),
+    );
+    await press(/^Subclass · /);
+    await press("Suggest fragments");
+    expect(text(".suggest")).toContain("You haven’t set any yet");
+  });
+  it("returns to the abilities button and the scroll position of the targets", async () => {
+    await start(setup());
+    await back();
+    await press("Edit targets");
+    document.querySelector("dialog")!.scrollTop = 420;
+    await act(async () => find("Plan abilities")!.click());
+    await until(() => document.querySelector(".ability-screen"));
+    await back();
+    await until(() => document.querySelector(".goal-order"));
+    await wait();
+    expect(document.activeElement!.textContent).toBe("Plan abilities");
+    expect(document.querySelector("dialog")!.scrollTop).toBe(420);
   });
   it("closes with the browser's Back button", async () => {
     await start(setup());

@@ -4,7 +4,7 @@
   gap: 6px;
   color: var(--soft);
 }
-.planner :is(.field input, .goal input[type="number"]) {
+.planner :is(.field input, .goal-target input) {
   width: 100%;
   height: var(--control);
   padding: 0 12px;
@@ -16,31 +16,6 @@
 .planner form {
   display: grid;
   gap: 14px;
-}
-.planner .goal {
-  display: grid;
-  grid-template-columns: 20px 6.6em minmax(0, 1fr) 72px;
-  align-items: center;
-  gap: 12px;
-  min-height: 52px;
-}
-.planner .goal-name {
-  line-height: 1.2;
-  font-weight: 560;
-}
-.planner .goal-name small {
-  display: block;
-  color: var(--soft);
-  font-size: 12.5px;
-  font-weight: 420;
-}
-.planner .goal input[type="range"] {
-  width: 100%;
-  min-width: 0;
-  height: var(--control);
-}
-.planner .goal input[aria-invalid="true"] {
-  border-color: var(--bad);
 }
 .planner .pref-row {
   display: flex;
@@ -234,13 +209,6 @@
   gap: 4px;
 }
 @media (max-width: 480px) {
-  .planner .goal {
-    grid-template-columns: 20px 5.3em minmax(0, 1fr) 64px;
-    gap: 8px;
-  }
-  .planner .goal input[type="number"] {
-    padding: 0 8px;
-  }
   .planner .diff :is(th, td) {
     padding-left: 5px;
     font-size: 13px;
