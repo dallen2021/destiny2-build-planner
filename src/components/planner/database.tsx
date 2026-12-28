@@ -14,6 +14,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   Check,
   ChevronLeft,
@@ -28,6 +29,7 @@ import type { Item, Draft } from "@/lib/planner/model";
 import { choice, game } from "@/lib/planner/gear";
 import { parseRoll, rollLink } from "@/lib/planner/roll-link";
 import {
+  ALL,
   artPath,
   noFilters,
   rarities,
@@ -41,6 +43,7 @@ import {
   type Detail,
   type Filters,
   type Group,
+  type Reach,
   type Row,
 } from "./database-data";
 import { ammoIcons, weaponIcons } from "./game-icons";
@@ -48,7 +51,7 @@ import { Inspector } from "./inspection";
 import { Bar, Recoil, weaponRows } from "./item-stats";
 import { champion, ChampionIcon, frameOf } from "./marks";
 import { ClassIcon, GameImage, Select } from "./parts";
-import { Face, perkColumns, title } from "./socket-board";
+import { Face, perkColumns, tallest, title } from "./socket-board";
 import { AmmoIcon, GlyphFilter, TypeIcon } from "./type-icon";
 import { settleStage, still, type Origin } from "./zoom";
 import "./database.css";
@@ -103,21 +106,34 @@ function Toggles({
   );
 }
 
-// Two hundred of these can be on the page. Only the two that change draw again.
+// Where a row sits among all matches. Only rows near the view are on the page.
+const place = (at: number, first: number, count: number) => ({
+  style: { "--at": at } as CSSProperties,
+  "aria-posinset": first + at + 1,
+  "aria-setsize": count,
+});
+// Only the two rows that change draw again.
 const Entry = memo(function Entry({
   row,
+  at,
+  first,
+  count,
   active,
   owned,
   twin,
 }: {
   row: Row;
+  at: number;
+  // Rows on the pages before this one, and on all of them.
+  first: number;
+  count: number;
   active: boolean;
   owned: number;
   // The entry beside it has the same name, so only the hash tells them apart.
   twin: boolean;
 }) {
   return (
-    <li>
+    <li {...place(at, first, count)}>
       <button
         className="entry"
         data-hash={row.hash}
@@ -154,6 +170,19 @@ const Entry = memo(function Entry({
     </li>
   );
 });
+
+function Ghost({ at }: { at: number }) {
+  return (
+    <li
+      className="entry entry-ghost"
+      aria-hidden="true"
+      style={{ "--at": at } as CSSProperties}
+    >
+      <i />
+      <span />
+    </li>
+  );
+}
 
 // Swaps the art only once the next one is decoded, so the frame is never empty.
 function StageArt({ row, art }: { row: Row; art?: string | null }) {
@@ -282,15 +311,11 @@ function StageRoll({ item }: { item: Item }) {
     .filter((c) => c.plugs.length);
   return (
     <>
-      <div className="show-perks">
+      <div className="show-perks" style={tallest(columns)}>
         {columns.map(({ slot, label, plugs }) => (
           <div key={slot.index}>
             <small>{label}</small>
-            <div
-              role="img"
-              aria-label={plugs.map(title).join(", ")}
-              style={{ "--wide": Math.ceil(plugs.length / 5) } as CSSProperties}
-            >
+            <div role="img" aria-label={plugs.map(title).join(", ")}>
               {plugs.map((p) => (
                 <span
                   key={p.plugHash}
@@ -403,6 +428,12 @@ function Stage({
   );
 }
 
+// Rows drawn above and below the ones in view, and how often that is worked out.
+const SPARE = 8;
+const STEP = 4;
+const ROW = 56;
+const rowHeight = (list: HTMLElement) =>
+  list.querySelector<HTMLElement>(":scope > li")?.offsetHeight || ROW;
 const wide = "(min-width: 1001px)";
 function useWide() {
   return useSyncExternalStore(
@@ -440,6 +471,9 @@ export function Database({
   const [picked, pick] = useState<number>();
   const [params, visit] = useState<URLSearchParams>();
   const [from, growFrom] = useState<Origin>();
+  const [seen, look] = useState<Reach>([0, 2 * SPARE + STEP]);
+  // The row with the focus stays on the page wherever the list scrolls to.
+  const [held, hold] = useState<number>();
   const roomy = useWide();
   const root = useRef<HTMLElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -453,6 +487,11 @@ export function Database({
   const leaving = useRef(false);
   // Which filter chip was just removed.
   const removed = useRef<{ at: number; byKey: boolean } | undefined>(undefined);
+  // A scroll in progress, and where the mouse is over the list meanwhile.
+  const rolling = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const mouse = useRef<[number, number] | undefined>(undefined);
+  // A key went to a row that is still on its way.
+  const goal = useRef<number | undefined>(undefined);
 
   const hash = params?.get("item");
   const { result, stale, failed, retry } = useResults(
@@ -460,14 +499,18 @@ export function Database({
     page,
     size,
     typing ? 70 : 0,
+    seen,
   );
   const entry = useDetail(hash);
   const data = entry.data;
   const roll =
     data && params ? parseRoll(params, data.item, data.version) : null;
   const rows = useMemo(() => result?.rows ?? [], [result]);
-  const active = rows.find((r) => r.hash === picked) ?? rows[0];
-  const at = active ? rows.indexOf(active) : -1;
+  const at = Math.max(
+    0,
+    picked ? rows.findIndex((r) => r?.hash === picked) : 0,
+  );
+  const active = rows[at];
   const copies = useMemo(() => {
     const count = new Map<number, number>();
     for (const { itemHash } of items)
@@ -549,11 +592,70 @@ export function Database({
     else if (byKey) finder.current?.focus();
   }, [filters]);
   const openFirst = useEffectEvent(() => {
-    if (!eager.current || !rows.length) return;
+    if (!eager.current || !rows[0]) return;
     eager.current = false;
     focusRow(0);
     open(rows[0].hash);
   });
+  const arriveAt = useEffectEvent(() => {
+    if (goal.current == null || !rows[goal.current]) return;
+    if (list.current?.contains(document.activeElement)) focusRow(goal.current);
+    goal.current = undefined;
+  });
+  useEffect(() => arriveAt(), [rows]);
+
+  // Which rows are near the view. The list scrolls by itself beside the stage,
+  // and with the page on a narrow screen.
+  const survey = useCallback(() => {
+    const box = list.current;
+    if (!box) return;
+    const row = rowHeight(box);
+    const own = matchMedia(wide).matches;
+    const top = own ? box.scrollTop : -box.getBoundingClientRect().top;
+    const view = own ? box.clientHeight : innerHeight;
+    const first = Math.max(0, Math.floor(top / row) - SPARE);
+    const from = first - (first % STEP);
+    const to = from + Math.ceil(view / row) + 2 * SPARE + STEP;
+    look((old) => (old[0] === from && old[1] === to ? old : [from, to]));
+  }, []);
+  const blank = !result?.count || (failed && stale);
+  useEffect(() => {
+    const box = list.current;
+    if (!box) return;
+    // The rows are drawn in the same frame as the scroll, so none show late.
+    const follow = (e: Event) => {
+      if (e.target !== box && e.target !== document) return;
+      flushSync(survey);
+      // Rows running past the mouse are not previewed. The one it ends on is.
+      clearTimeout(rolling.current);
+      rolling.current = setTimeout(() => {
+        rolling.current = undefined;
+        if (byKey.current || !mouse.current) return;
+        const row = document
+          .elementFromPoint?.(...mouse.current)
+          ?.closest<HTMLElement>("[data-hash]");
+        if (row && box.contains(row)) pick(+row.dataset.hash!);
+      }, 100);
+    };
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(survey);
+    observer?.observe(box);
+    if (!observer) survey();
+    document.addEventListener("scroll", follow, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener("resize", survey);
+    return () => {
+      clearTimeout(rolling.current);
+      rolling.current = undefined;
+      observer?.disconnect();
+      document.removeEventListener("scroll", follow, { capture: true });
+      window.removeEventListener("resize", survey);
+    };
+  }, [survey, blank]);
   useEffect(() => {
     if (!stale) openFirst();
   }, [stale, result]);
@@ -564,6 +666,12 @@ export function Database({
     type(typed);
     turnTo(0);
     pick(undefined);
+    rewind();
+  }
+  function rewind() {
+    goal.current = undefined;
+    hold(undefined);
+    look(([from, to]) => [0, to - from]);
     list.current?.scrollTo?.(0, 0);
   }
   const toggle = (group: Group, value: string) =>
@@ -572,7 +680,7 @@ export function Database({
     type(false);
     turnTo(next);
     pick(undefined);
-    list.current?.scrollTo?.(0, 0);
+    rewind();
     if (!matchMedia(wide).matches) window.scrollTo(0, 0);
   }
   function open(h: number) {
@@ -609,26 +717,43 @@ export function Database({
   const rowOf = (target: EventTarget) =>
     (target as Element).closest<HTMLElement>("[data-hash]");
   function focusRow(n: number) {
-    const row = rows[Math.max(0, Math.min(rows.length - 1, n))];
-    const button =
-      row &&
-      list.current?.querySelector<HTMLElement>(`[data-hash="${row.hash}"]`);
-    if (!button) return;
+    const box = list.current;
+    const to = Math.max(0, Math.min(rows.length - 1, n));
+    const row = rows[to];
+    if (!box || !rows.length) return;
     byKey.current = true;
-    pick(row.hash);
-    button.focus({ preventScroll: true });
-    button.scrollIntoView?.({ block: "nearest" });
+    if (!row) {
+      // The server has not sent this row yet. Go there and wait for it.
+      goal.current = to;
+      const y = to * rowHeight(box);
+      if (matchMedia(wide).matches) box.scrollTo?.(0, y);
+      else scrollTo(0, y + scrollY + box.getBoundingClientRect().top);
+      survey();
+      return;
+    }
+    goal.current = undefined;
+    // The row can be far from the ones drawn now.
+    flushSync(() => {
+      pick(row.hash);
+      hold(row.hash);
+    });
+    const button = box.querySelector<HTMLElement>(`[data-hash="${row.hash}"]`);
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView?.({ block: "nearest" });
+    flushSync(survey);
   }
   function travel(e: KeyboardEvent<HTMLUListElement>) {
     const row = rowOf(e.target);
     if (!row || e.ctrlKey || e.metaKey || e.altKey) return;
-    const height = row.offsetHeight || 1;
+    const height = rowHeight(e.currentTarget);
     const screen = Math.max(
       1,
       Math.floor(Math.min(e.currentTarget.clientHeight, innerHeight) / height) -
         1,
     );
-    const now = rows.findIndex((r) => String(r.hash) === row.dataset.hash);
+    const now =
+      goal.current ??
+      rows.findIndex((r) => String(r?.hash) === row.dataset.hash);
     const next: Record<string, number> = {
       ArrowDown: now + 1,
       ArrowUp: now - 1,
@@ -669,13 +794,25 @@ export function Database({
     };
   // Part of the page is on hand and the rest failed.
   const short = failed && !stale;
+  const everything = size === ALL;
   // Keeps the length of the list steady while its later parts arrive.
-  const missing =
-    result?.done || short
-      ? 0
-      : Math.min(size, (result?.count ?? 0) - page * size) - rows.length;
+  const length =
+    result && !result.done && !short
+      ? Math.min(size, result.count - page * size)
+      : rows.length;
+  const drawn: number[] = [];
+  for (let i = seen[0]; i < Math.min(seen[1], length); i++) drawn.push(i);
+  // The row in use and the one with the focus stay, in their place.
+  const keep = held ? rows.findIndex((r) => r?.hash === held) : -1;
+  for (const i of [at, keep]) if (rows[i] && !drawn.includes(i)) drawn.push(i);
+  drawn.sort((a, b) => a - b);
   return (
-    <section className="database" aria-label="Database" ref={root}>
+    <section
+      className="database"
+      aria-label="Database"
+      ref={root}
+      data-everything={everything || undefined}
+    >
       <GlyphFilter />
       <div className="browser">
         <div className="browser-head">
@@ -909,97 +1046,134 @@ export function Database({
           <ul
             className="entries"
             role="list"
+            tabIndex={-1}
             aria-label="Items"
             aria-busy={stale || (!result?.done && !failed)}
             ref={list}
             data-stale={(stale && !!result) || undefined}
-            style={{ "--missing": Math.max(0, missing) } as CSSProperties}
+            style={{ "--rows": result ? length : 14 } as CSSProperties}
             onKeyDown={travel}
             onWheel={() => {
               byKey.current = false;
             }}
             onPointerMove={(e) => {
-              if (e.movementX || e.movementY) byKey.current = false;
-            }}
-            onPointerOver={(e) => {
-              const row = !byKey.current && rowOf(e.target);
-              if (row && e.pointerType !== "touch") pick(+row.dataset.hash!);
-            }}
-            onFocus={(e) => {
+              if (e.pointerType === "touch") return;
+              mouse.current = [e.clientX, e.clientY];
+              if (!byKey.current || (!e.movementX && !e.movementY)) return;
+              // The mouse takes over from the keys on the row it is on.
+              byKey.current = false;
               const row = rowOf(e.target);
               if (row) pick(+row.dataset.hash!);
             }}
+            onPointerLeave={() => {
+              mouse.current = undefined;
+            }}
+            onPointerOver={(e) => {
+              const row = !byKey.current && rowOf(e.target);
+              if (e.pointerType === "touch") return;
+              mouse.current = [e.clientX, e.clientY];
+              if (row && !rolling.current) pick(+row.dataset.hash!);
+            }}
+            onFocus={(e) => {
+              const row = rowOf(e.target);
+              if (!row) return;
+              pick(+row.dataset.hash!);
+              hold(+row.dataset.hash!);
+            }}
+            onBlur={() => hold(undefined)}
             onClick={(e) => {
               const row = rowOf(e.target);
               if (row) open(+row.dataset.hash!);
             }}
           >
             {result
-              ? rows.map((row, i) => (
-                  <Entry
-                    key={row.hash}
-                    row={row}
-                    active={row === active}
-                    owned={copies.get(row.hash) ?? 0}
-                    twin={
-                      row.name === rows[i - 1]?.name ||
-                      row.name === rows[i + 1]?.name
-                    }
-                  />
-                ))
-              : Array.from({ length: 14 }, (_, i) => (
-                  <li key={i} className="entry entry-ghost" aria-hidden="true">
-                    <i />
-                    <span />
-                  </li>
-                ))}
-            {short && (
-              <li className="entries-rest">
-                <span role="alert">Couldn’t load the rest of this page.</span>
-                <button
-                  className="ghost"
-                  onClick={() => {
-                    focusRow(rows.length - 1);
-                    retry();
-                  }}
-                >
-                  Retry
-                </button>
-              </li>
-            )}
+              ? drawn.map((i) => {
+                  const row = rows[i];
+                  return row ? (
+                    <Entry
+                      key={row.hash}
+                      row={row}
+                      at={i}
+                      first={page * size}
+                      count={result.count}
+                      active={row === active}
+                      owned={copies.get(row.hash) ?? 0}
+                      twin={
+                        row.name === rows[i - 1]?.name ||
+                        row.name === rows[i + 1]?.name
+                      }
+                    />
+                  ) : (
+                    <Ghost key={"row " + i} at={i} />
+                  );
+                })
+              : Array.from({ length: 14 }, (_, i) => <Ghost key={i} at={i} />)}
           </ul>
         )}
-        <div className="browser-foot">
-          <nav aria-label="Results pages">
-            <button
-              className="subtle square"
-              aria-label="Previous page"
-              disabled={!page}
-              onClick={() => turn(page - 1)}
-            >
-              <ChevronLeft size={18} />
-            </button>
-            <span>
-              {result?.count
-                ? page * size +
-                  1 +
-                  "–" +
-                  (short
-                    ? page * size + rows.length
-                    : Math.min((page + 1) * size, result.count)) +
-                  " of " +
-                  result.count.toLocaleString("en")
-                : "0 of 0"}
+        {short && (
+          <div className="entries-rest">
+            <span role="alert">
+              {everything
+                ? "Couldn’t load these items."
+                : "Couldn’t load the rest of this page."}
             </span>
             <button
-              className="subtle square"
-              aria-label="Next page"
-              disabled={!result || result.count <= (page + 1) * size}
-              onClick={() => turn(page + 1)}
+              className="ghost"
+              onClick={() => {
+                if (everything) {
+                  // Stay here, and take the focus to a row in view once it is.
+                  goal.current = Math.min(
+                    seen[0] + SPARE + STEP,
+                    rows.length - 1,
+                  );
+                  list.current?.focus({ preventScroll: true });
+                } else focusRow(rows.length - 1);
+                retry();
+              }}
             >
-              <ChevronRight size={18} />
+              Retry
             </button>
-          </nav>
+          </div>
+        )}
+        <div className="browser-foot">
+          {everything ? (
+            <span className="quiet">
+              {result && result.count > 1
+                ? "All " + result.count.toLocaleString("en") + " on one page"
+                : ""}
+            </span>
+          ) : (
+            <nav aria-label="Results pages">
+              <button
+                className="subtle square"
+                aria-label="Previous page"
+                disabled={!page}
+                onClick={() => turn(page - 1)}
+              >
+                <ChevronLeft size={18} />
+              </button>
+              <span>
+                {result?.count
+                  ? page * size +
+                    1 +
+                    "–" +
+                    (short
+                      ? page * size + rows.length
+                      : Math.min((page + 1) * size, result.count)) +
+                    " of " +
+                    result.count.toLocaleString("en")
+                  : "0 of 0"}
+              </span>
+              <button
+                className="subtle square"
+                aria-label="Next page"
+                disabled={!result || result.count <= (page + 1) * size}
+                onClick={() => turn(page + 1)}
+              >
+                <ChevronRight size={18} />
+              </button>
+            </nav>
+          )}
           <Select
             label="Items per page"
             value={String(size)}
@@ -1010,7 +1184,7 @@ export function Database({
           >
             {SIZES.map((n) => (
               <option key={n} value={n}>
-                {n} per page
+                {n === ALL ? "All items" : n + " per page"}
               </option>
             ))}
           </Select>
@@ -1061,11 +1235,15 @@ export function Database({
             source: data.source,
             roll,
             owned,
-            onRoll: (mods) =>
+            enhanced: params?.get("enhanced") === "1",
+            // The roll in a link is its normal perks. A word beside it asks for
+            // the enhanced ones, so the link also opens where it is not known.
+            onRoll: (mods, enhanced) =>
               history.replaceState(
                 { ...history.state },
                 "",
-                rollLink(data.item.itemHash!, mods, data.version),
+                rollLink(data.item.itemHash!, mods, data.version) +
+                  (enhanced ? "&enhanced=1" : ""),
               ),
           }}
         />

@@ -67,10 +67,20 @@ export function PlugButton({
       const beside = [rect.left - 8 - width, rect.right + 8].find(
         (x) => x >= left + 8 && x + width <= right - 8,
       );
-      if (!fits && beside != null) {
+      // Perks stand in tall columns, so their card goes past the last one, where
+      // it hides none of the other choices.
+      const columns = target
+        .closest(".perk-columns")
+        ?.lastElementChild?.getBoundingClientRect();
+      const past =
+        columns?.width && columns.right + 14 + width <= right - 8
+          ? columns.right + 14
+          : undefined;
+      const side = past ?? (fits ? undefined : beside);
+      if (side != null) {
         const room = end - start - 16;
         box.style.maxHeight = Math.max(1, room) + "px";
-        box.style.left = beside + "px";
+        box.style.left = side + "px";
         box.style.top =
           Math.max(
             start + 8,

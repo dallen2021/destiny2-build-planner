@@ -9,7 +9,9 @@ import {
 } from "@/lib/planner/catalog";
 import { createCatalogSearch } from "@/lib/planner/catalog-search";
 import type { Item } from "@/lib/planner/model";
+import { parseRoll } from "@/lib/planner/roll-link";
 import {
+  ALL,
   details,
   dropIndex,
   loadIndex,
@@ -26,7 +28,7 @@ import {
 } from "./database-data";
 import { frameOf } from "./marks";
 import { Planner } from "./planner";
-import { perkColumns, title } from "./socket-board";
+import { enhancedRoll, perkColumns, title } from "./socket-board";
 
 vi.mock("./stage3d", () => ({ Stage3D: () => null }));
 vi.mock("next/image", () => ({ default: () => null }));
@@ -35,6 +37,8 @@ const TRUST = 810474118;
 const ODDS = 2194955522;
 let root: Root;
 let wide: boolean;
+// The height of the list, which decides how many rows are drawn.
+let tall: number;
 let offline: boolean;
 let broken: string;
 // While set, answers wait until answer() is called.
@@ -101,6 +105,14 @@ async function open(search = "") {
   );
   await until(() => rows().length);
 }
+const scrollList = (row: number) =>
+  act(async () => {
+    const list = document.querySelector(".entries")!;
+    list.scrollTop = row * 56;
+    list.dispatchEvent(new Event("scroll"));
+  });
+const place = (el: Element) =>
+  Number(el.closest("li")!.getAttribute("aria-posinset"));
 // Stops the answers, however slow the machine is.
 const holdAnswers = () => {
   asked = new Promise((done) => (answer = done));
@@ -110,6 +122,7 @@ const searchCalls = () =>
 
 beforeEach(() => {
   wide = true;
+  tall = 560;
   offline = false;
   broken = "";
   indexed = false;
@@ -129,6 +142,11 @@ beforeEach(() => {
     return media;
   });
   vi.stubGlobal("scrollTo", () => {});
+  vi.spyOn(
+    HTMLUListElement.prototype,
+    "clientHeight",
+    "get",
+  ).mockImplementation(() => tall);
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     const params = new URL(url, "http://localhost").searchParams;
     if (!url.includes("/catalog")) return Response.json({}, { status: 401 });
@@ -180,7 +198,109 @@ describe("Database list", () => {
     expect(document.body.textContent).not.toMatch(/armory/i);
   });
 
+  it("lists everything at first, and draws only the rows near the view", async () => {
+    indexed = true;
+    await open();
+    await act(loadIndex);
+    const list = document.querySelector<HTMLElement>(".entries")!;
+    expect(list.style.getPropertyValue("--rows")).toBe("8237");
+    expect(text(".browser-foot")).toContain("All 8,237 on one page");
+    expect(
+      document.querySelector("nav[aria-label='Results pages']"),
+    ).toBeNull();
+    expect(rows().length).toBeLessThan(40);
+    expect(rows()[0].closest("li")!.getAttribute("aria-setsize")).toBe("8237");
+    calls = [];
+    await scrollList(5000);
+    const places = rows().map(place);
+    // The picked row stays, in its place, for the Tab key to go back to.
+    expect(places[0]).toBe(1);
+    expect(places).toContain(5001);
+    expect(places).toContain(5010);
+    expect(places.length).toBeLessThan(40);
+    expect(searchCalls()).toEqual([]);
+  });
+
+  it("keeps the focused row while the list scrolls away and back", async () => {
+    indexed = true;
+    await open();
+    await act(loadIndex);
+    const row = rows()[4];
+    await act(async () => row.focus());
+    await scrollList(5000);
+    expect(document.activeElement).toBe(row);
+    await hover(rows().find((r) => place(r) === 5003)!);
+    expect(document.activeElement).toBe(row);
+    await key("ArrowDown");
+    expect(place(document.activeElement!)).toBe(6);
+    await key("End");
+    expect(place(document.activeElement!)).toBe(8237);
+    await key("PageUp");
+    expect(place(document.activeElement!)).toBe(8228);
+    await key("Home");
+    expect(place(document.activeElement!)).toBe(1);
+    expect(rows().filter((r) => r.tabIndex === 0)).toHaveLength(1);
+  });
+
+  it("does not preview the rows that run past the mouse", async () => {
+    indexed = true;
+    await open();
+    await act(loadIndex);
+    const before = text(".item-stage h2");
+    await scrollList(300);
+    await hover(rows().at(-1)!);
+    expect(text(".item-stage h2")).toBe(before);
+    await wait(130);
+    await hover(rows().at(-2)!);
+    expect(text(".item-stage h2")).toBe(text(".entry[data-active] strong"));
+    expect(text(".item-stage h2")).not.toBe(before);
+  });
+
+  it("reaches the whole list without the browser's copy", async () => {
+    await open();
+    calls = [];
+    holdAnswers();
+    await scrollList(6000);
+    expect(document.querySelector(".entry-ghost")).toBeTruthy();
+    answer();
+    await until(() => rows().some((r) => place(r) === 6001));
+    const offsets = searchCalls().map((c) => Number(c.get("offset")));
+    expect(offsets.length).toBeLessThan(4);
+    expect(offsets.every((o) => o >= 5960 && o <= 6040)).toBe(true);
+    // A key can ask for a row that has not come yet.
+    await act(async () => rows()[0].focus());
+    await key("End");
+    await scrollList(8230);
+    await until(() => place(document.activeElement!) === 8237);
+  });
+
+  it("offers to load a part of the whole list again", async () => {
+    await open();
+    broken = "6000";
+    await scrollList(6005);
+    await until(() => document.querySelector(".entries-rest"));
+    expect(text(".entries-rest")).toContain("Couldn’t load these items.");
+    broken = "";
+    await press(/^Retry/);
+    await until(() => rows().some((r) => place(r) === 6010));
+    expect(document.querySelector(".entries-rest")).toBeNull();
+    expect(place(document.activeElement!)).toBeGreaterThan(6000);
+  });
+
+  it("keeps a page size that was chosen before", async () => {
+    localStorage.setItem("d2bp:database:size", "80");
+    tall = 100 * 56;
+    await open();
+    await until(() => rows().length === 80);
+    expect(text(".browser-foot")).toContain("1–80 of 8,237");
+    await fill("Items per page", String(ALL));
+    expect(localStorage.getItem("d2bp:database:size")).toBe("all");
+    expect(text(".browser-foot")).toContain("All 8,237 on one page");
+  });
+
   it("loads a page in parts of 40 and remembers its size", async () => {
+    localStorage.setItem("d2bp:database:size", "40");
+    tall = 1e5;
     await open();
     expect(rows()).toHaveLength(40);
     calls = [];
@@ -203,7 +323,7 @@ describe("Database list", () => {
     await fill("Search Database", "fatebringer");
     await until(() => text(".entry strong") === "Fatebringer");
     await fill("Search Database", "");
-    await until(() => rows().length === 40);
+    await until(() => text(".browser-title").includes("8,237"));
     const asked = searchCalls().length;
     await fill("Search Database", "fatebringer");
     expect(text(".entry strong")).toBe("Fatebringer");
@@ -240,6 +360,8 @@ describe("Database list", () => {
   });
 
   it("moves with the keys and has one Tab stop", async () => {
+    localStorage.setItem("d2bp:database:size", "40");
+    tall = 1e5;
     await open();
     await act(async () => rows()[0].focus());
     await key("ArrowDown");
@@ -305,13 +427,15 @@ describe("Database list", () => {
 
 describe("Database list, on a bad day", () => {
   it("offers the rest of a page again when a later part fails", async () => {
+    tall = 1e5;
+    localStorage.setItem("d2bp:database:size", "40");
     await open();
     broken = "80";
     await fill("Items per page", "120");
     await until(() => document.querySelector(".entries-rest"));
     const list = document.querySelector<HTMLElement>(".entries")!;
     expect(rows()).toHaveLength(80);
-    expect(list.style.getPropertyValue("--missing")).toBe("0");
+    expect(list.style.getPropertyValue("--rows")).toBe("80");
     expect(text(".browser-foot")).toContain("1–80 of 8,237");
     broken = "";
     holdAnswers();
@@ -430,7 +554,11 @@ describe("Database search in the browser", () => {
     expect(text(".entry strong")).toBe("Trust");
     await fill("Items per page", "200");
     await fill("Search Database", "");
+    tall = 200 * 56;
+    await scrollList(0);
     expect(rows()).toHaveLength(200);
+    tall = 560;
+    await scrollList(0);
     await press(/^Next page/);
     expect(text(".browser-foot")).toContain("201–400 of 8,237");
     expect(searchCalls()).toEqual([]);
@@ -549,6 +677,19 @@ describe("Database requests", () => {
     expect(plan(request(noFilters), 1, 120)).toEqual([120, 160, 200]);
   });
 
+  it("ask for the parts in view of a list of everything", async () => {
+    const req = request(noFilters);
+    expect(plan(req, 0, ALL, [500, 530])).toEqual([0]);
+    searches.hold(req.key + "&offset=0");
+    await until(() => searches.peek(req.key + "&offset=0"));
+    expect(plan(req, 0, ALL, [0, 30])).toEqual([0]);
+    expect(plan(req, 0, ALL, [500, 530])).toEqual([0, 480, 520]);
+    expect(plan(req, 0, ALL, [8230, 8260])).toEqual([0, 8200]);
+    const page = read(req, 0, ALL, [500, 530])!;
+    expect(page.rows).toHaveLength(8237);
+    expect(page.done).toBe(false);
+  });
+
   it("keep linear fusion rifles out of fusion rifles", async () => {
     const req = request({ ...noFilters, type: "Fusion Rifle" });
     for (let i = 0; i < 2; i++) {
@@ -557,7 +698,7 @@ describe("Database requests", () => {
       await until(() => parts.every((part) => searches.peek(part)));
     }
     const page = read(req, 0, 40)!;
-    expect(new Set(page.rows.map((r) => r.type))).toEqual(
+    expect(new Set(page.rows.map((r) => r!.type))).toEqual(
       new Set(["Fusion Rifle"]),
     );
   });
@@ -606,6 +747,91 @@ describe("Database item page", () => {
     expect(
       column("Trait 2").querySelector('[aria-label^="No Distractions"]'),
     ).toBeNull();
+  });
+
+  it("stands every perk of a slot in one column", async () => {
+    await open("&item=" + ODDS);
+    await until(() => document.querySelector(".perk-column"));
+    expect(column("Barrel").querySelectorAll(".perk")).toHaveLength(9);
+    // The circles are sized for the longest one.
+    expect(
+      document
+        .querySelector<HTMLElement>(".perk-columns")!
+        .style.getPropertyValue("--tall"),
+    ).toBe("12");
+    await until(() => document.querySelector(".show-perks"));
+    expect(
+      document
+        .querySelector<HTMLElement>(".show-perks")!
+        .style.getPropertyValue("--tall"),
+    ).toBeTruthy();
+  });
+
+  it("swaps the roll for its enhanced perks and back", async () => {
+    const reload = () =>
+      Array.from(document.querySelectorAll(".measure"))
+        .find((m) => m.textContent!.startsWith("Reload Speed"))!
+        .querySelector("b")!.textContent;
+    const toggle = () => press(/^Enhanced$/);
+    await open("&item=" + TRUST);
+    await until(() => document.querySelector(".perk-column"));
+    await press(/^Explosive Payload/);
+    expect(reload()).toBe("50");
+    await toggle();
+    const chosen = button(/^Enhanced Explosive Payload/);
+    expect(chosen.getAttribute("aria-pressed")).toBe("true");
+    expect(chosen.dataset.enhanced).toBe("true");
+    expect(chosen.querySelector(".perk-enhanced")).toBeTruthy();
+    expect(reload()).toBe("55");
+    await act(async () => chosen.focus());
+    expect(text(".effect-title strong")).toBe("Enhanced Explosive Payload");
+    expect(text(".effect-enhanced")).toMatch(
+      /Compared with Explosive Payload.*Reload Speed \+5/,
+    );
+    await press(/^Enhanced Outlaw/);
+    expect(button(/^Enhanced Outlaw/).dataset.preview).toBe("true");
+    await toggle();
+    expect(button(/^Outlaw/).getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelector(".perk[data-enhanced]")).toBeNull();
+    expect(reload()).toBe("50");
+    await press(/^Undo choice/);
+    expect(reload()).toBe("55");
+    await press(/^Reset roll/);
+    expect(location.search).not.toMatch(/enhanced|roll/);
+  });
+
+  it("keeps enhanced perks in the link", async () => {
+    await open("&item=" + TRUST);
+    await until(() => document.querySelector(".perk-column"));
+    await press(/^Explosive Payload/);
+    await press(/^Enhanced$/);
+    const link = location.search;
+    expect(link).toContain("&enhanced=1");
+    // The roll itself stays one that every version of the site can read.
+    const { item, version } = catalogDetail(TRUST)!;
+    expect(parseRoll(new URLSearchParams(link), item, version)).toHaveLength(1);
+    act(() => root.unmount());
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await open(link.replace("?view=catalog", ""));
+    await until(() => document.querySelector(".perk-column"));
+    expect(
+      button(/^Enhanced Explosive Payload/).getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
+
+  it("enhances only what the pool of the item lists", async () => {
+    const { item } = catalogDetail(ODDS)!;
+    for (const { slot, plugs } of perkColumns(item, [], true))
+      for (const p of plugs)
+        if (p !== slot) expect(slot.reusablePlugs).toContain(p);
+    const magazine = perkColumns(item, [], true)[1].plugs;
+    expect(magazine.find((p) => p.name === "Drop Mag")!.enhanced).toBeFalsy();
+    for (const m of enhancedRoll(item, []))
+      expect(
+        item.sockets
+          .find((s) => s.index === m.index)!
+          .reusablePlugs.find((p) => p.plugHash === m.hash)!.enhanced,
+      ).toBe(true);
   });
 
   it("previews with one press and restores with another", async () => {
