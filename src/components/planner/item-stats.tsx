@@ -15,7 +15,8 @@ import {
 } from "@/lib/planner/model";
 import { Icon, StatIcon, GameImage, statesBeyond } from "./parts";
 import { shownStat, type StatRows } from "./stat-check";
-import { pairSockets } from "./socket-board";
+import { PlugButton, usePlugPopover } from "./plug-popover";
+import { PlugDescription, pairSockets } from "./socket-board";
 import type { NormalizedPlug, NormalizedStat } from "@/lib/destiny/inventory";
 
 type Row = NormalizedStat & { unsupported?: boolean };
@@ -133,14 +134,6 @@ export function ItemStats({
   );
 }
 
-function Plug({ plug }: { plug?: NormalizedPlug }) {
-  return (
-    <div className="pair-plug" title={plug?.description ?? ""}>
-      <GameImage path={plug?.icon} />
-      <span>{plug ? (plug.enhanced ? "Enhanced " : "") + plug.name : "—"}</span>
-    </div>
-  );
-}
 export function Comparison({
   a,
   b,
@@ -156,6 +149,21 @@ export function Comparison({
   identify: (i: Item) => string;
   flip: boolean;
 }) {
+  const popup = usePlugPopover();
+  function plug(item: Item, role: string, p?: NormalizedPlug) {
+    if (!p) return <div className="pair-plug">—</div>;
+    return (
+      <PlugButton
+        key={item.id + ":" + p.plugHash}
+        className="pair-plug"
+        popup={popup}
+        detail={() => <PlugDescription item={item} label={role} plug={p} />}
+      >
+        <GameImage path={p.icon} />
+        <span>{(p.enhanced ? "Enhanced " : "") + p.name}</span>
+      </PlugButton>
+    );
+  }
   const [changedOnly, showChanged] = useState(false);
   const left = flip ? b : a,
     right = flip ? a : b;
@@ -248,12 +256,12 @@ export function Comparison({
       </div>
       {socketRows.map((s) => (
         <div key={s.key} className="pair-row" data-same={s.same || undefined}>
-          <Plug plug={s.a} />
+          {plug(left, s.role, s.a)}
           <small>
             {s.role}
             {s.same ? " · Same" : ""}
           </small>
-          <Plug plug={s.b} />
+          {plug(right, s.role, s.b)}
         </div>
       ))}
       {!socketRows.length && (

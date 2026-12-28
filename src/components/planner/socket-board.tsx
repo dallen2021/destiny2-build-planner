@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, useRef } from "react";
+import { useState, type KeyboardEvent } from "react";
 import { Check, ChevronDown, Search } from "lucide-react";
 import type {
   NormalizedPlug as Plug,
@@ -12,6 +12,7 @@ import {
   replaceChoice,
 } from "@/lib/planner/gear";
 import { selectedOption, type Item, type Mod } from "@/lib/planner/model";
+import { PlugButton, usePlugPopover } from "./plug-popover";
 import { GameImage, StatIcon } from "./parts";
 
 // Several sockets share the "Mod" role. An empty one names its real purpose.
@@ -167,7 +168,7 @@ function move(e: KeyboardEvent<HTMLElement>) {
   )[e.key];
   if (!dx || !(e.target instanceof HTMLButtonElement)) return;
   const choices = Array.from(
-    e.currentTarget.querySelectorAll<HTMLButtonElement>("button"),
+    e.currentTarget.querySelectorAll<HTMLButtonElement>(".plug"),
   );
   const index = choices.indexOf(e.target);
   if (index < 0) return;
@@ -190,8 +191,6 @@ function Face({ plug, round }: { plug: Plug; round?: boolean }) {
 }
 
 type Highlight = { index: number; hash: number };
-// The sockets and the effect panel share a selection but sit in different parts
-// of the page. The panel keeps its size, so choices never move under the pointer.
 export function useSocketBoard({
   item,
   mods,
@@ -203,7 +202,7 @@ export function useSocketBoard({
 }) {
   const catalog = item.location === "catalog";
   const sockets = item.sockets.filter((s) => s.isVisible);
-  const panel = useRef<HTMLElement>(null);
+  const popup = usePlugPopover();
   // Two traits need two names.
   const label = (s: Socket) => {
     const twins = sockets.filter((o) => socketTitle(o) === socketTitle(s));
@@ -215,7 +214,6 @@ export function useSocketBoard({
     );
   };
   const [selection, pin] = useState<Highlight>();
-  const [hover, peek] = useState<Highlight>();
   const [filter, narrow] = useState("");
   const [expanded, open] = useState<number | undefined>(
     sockets.find(
@@ -223,48 +221,53 @@ export function useSocketBoard({
     )?.index,
   );
   const intrinsic = sockets.filter((s) => socketGroup(s) === "Intrinsic");
-  const main = intrinsic[0] ?? sockets[0];
-  if (!main)
-    return {
-      board: <p className="quiet">No visible sockets reported.</p>,
-      effect: null,
-    };
-
-  function resolve(h?: Highlight) {
-    const s = sockets.find((s) => s.index === h?.index);
-    const p = s && options(s).find((p) => p.plugHash === h?.hash);
-    return s && p ? { s, p } : undefined;
-  }
-  const { s, p } = resolve(hover) ??
-    resolve(selection) ?? { s: main, p: choice(main, mods) };
-  const active = choice(s, mods);
-  const next = replaceChoice(mods, s, p);
-  const why = reason(item, s, p, next);
-  const isActive = active.plugHash === p.plugHash;
+  if (!sockets.length)
+    return <p className="quiet">No visible sockets reported.</p>;
   const original = catalog ? "Default" : "Installed";
-
-  function watch(slot: Socket, plug: Plug) {
-    const target = { index: slot.index, hash: plug.plugHash };
-    return {
-      onPointerEnter: (e: React.PointerEvent) => {
-        if (e.pointerType === "mouse") peek(target);
-      },
-      onPointerLeave: () => peek(undefined),
-      onFocus: () => peek(target),
-      onBlur: () => peek(undefined),
-      target,
-    };
+  function detail(s: Socket, p: Plug) {
+    const active = choice(s, mods);
+    const next = replaceChoice(mods, s, p);
+    const why = reason(item, s, p, next);
+    const isActive = active.plugHash === p.plugHash;
+    return (
+      <>
+        <PlugDescription item={item} label={label(s)} plug={p} />
+        <div className="effect-action">
+          {why ? (
+            <span className="effect-why">{why}</span>
+          ) : isActive ? (
+            <span className="effect-state">
+              <Check size={14} aria-hidden="true" />
+              {p === s ? original : "In preview"}
+            </span>
+          ) : (
+            <button
+              className="primary"
+              aria-label={(p === s ? "Restore " : "Preview ") + title(p)}
+              onClick={() => {
+                change(next);
+                pin({ index: s.index, hash: p.plugHash });
+              }}
+            >
+              {p === s ? "Restore" : "Preview"}
+            </button>
+          )}
+          {!isActive && active.plugHash !== 0 && (
+            <small>Replaces {title(active)}</small>
+          )}
+        </div>
+      </>
+    );
   }
   function socketCell(slot: Socket) {
     const plug = choice(slot, mods);
     const role = label(slot);
     const many = options(slot).length > 1;
     const isOpen = many && expanded === slot.index;
-    // Keyboard focus on a socket keeps the pinned choice, so Tab can still
-    // reach its Preview button in the effect panel.
-    const { target, onPointerEnter, onPointerLeave } = watch(slot, plug);
     return (
-      <button
+      <PlugButton
+        popup={popup}
+        detail={() => detail(slot, plug)}
         key={slot.index}
         className="socket-cell"
         data-open={isOpen || undefined}
@@ -279,11 +282,8 @@ export function useSocketBoard({
         ]
           .filter(Boolean)
           .join(" · ")}
-        onPointerEnter={onPointerEnter}
-        onPointerLeave={onPointerLeave}
         onClick={() => {
-          pin(target);
-          peek(undefined);
+          pin({ index: slot.index, hash: plug.plugHash });
           narrow("");
           if (many) open(isOpen ? undefined : slot.index);
         }}
@@ -296,7 +296,7 @@ export function useSocketBoard({
           </strong>
         </span>
         {many && <ChevronDown size={15} aria-hidden="true" />}
-      </button>
+      </PlugButton>
     );
   }
   function alternatives(slot: Socket) {
@@ -337,7 +337,6 @@ export function useSocketBoard({
         </div>
         <div className="plug-list" onKeyDown={move}>
           {shown.map((plug) => {
-            const { target, ...events } = watch(slot, plug);
             const blocked = reason(
               item,
               slot,
@@ -345,9 +344,6 @@ export function useSocketBoard({
               replaceChoice(mods, slot, plug),
             );
             const isPicked = plug.plugHash === picked;
-            const studied =
-              selection?.index === slot.index &&
-              selection.hash === plug.plugHash;
             const tag =
               plug === slot && plug.plugHash
                 ? original
@@ -359,13 +355,14 @@ export function useSocketBoard({
               .map((i) => brief(i.name) + " " + formatDelta(i.n))
               .join(", ");
             return (
-              <button
+              <PlugButton
+                popup={popup}
+                detail={() => detail(slot, plug)}
                 key={plug.plugHash}
                 className="plug"
                 tabIndex={plug === stop ? 0 : -1}
                 data-picked={isPicked || undefined}
                 data-preview={(isPicked && plug !== slot) || undefined}
-                data-studied={studied || undefined}
                 data-blocked={!!blocked || undefined}
                 aria-pressed={isPicked}
                 aria-label={[
@@ -377,10 +374,8 @@ export function useSocketBoard({
                 ]
                   .filter(Boolean)
                   .join(" · ")}
-                {...events}
                 onClick={() => {
-                  pin(target);
-                  peek(undefined);
+                  pin({ index: slot.index, hash: plug.plugHash });
                 }}
               >
                 <Face plug={plug} />
@@ -403,7 +398,7 @@ export function useSocketBoard({
                     {tag}
                   </span>
                 )}
-              </button>
+              </PlugButton>
             );
           })}
         </div>
@@ -412,27 +407,23 @@ export function useSocketBoard({
     );
   }
 
-  const board = (
+  return (
     <section className="sockets" aria-label="Perks and mods">
       {intrinsic.map((slot) => {
         const plug = choice(slot, mods);
-        const { target, ...events } = watch(slot, plug);
         return (
-          <button
+          <PlugButton
+            popup={popup}
+            detail={() => detail(slot, plug)}
             key={slot.index}
             className="intrinsic"
-            {...events}
-            onClick={() => {
-              pin(target);
-              peek(undefined);
-            }}
           >
             <Face plug={plug} />
             <span className="socket-text">
               <small>Intrinsic</small>
               <strong>{plug.name}</strong>
             </span>
-          </button>
+          </PlugButton>
         );
       })}
       {groups.map((name) => {
@@ -457,21 +448,25 @@ export function useSocketBoard({
       })}
     </section>
   );
+}
 
+export function PlugDescription({
+  item,
+  label,
+  plug: p,
+}: {
+  item: Item;
+  label: string;
+  plug: Plug;
+}) {
   const effects = impacts(item, p);
-  const effect = (
-    <section
-      ref={panel}
-      tabIndex={-1}
-      className="effect"
-      aria-label="Selected perk or mod"
-      aria-live="polite"
-    >
+  return (
+    <>
       <div className="effect-title">
         <GameImage path={p.icon} />
         <div>
           <small>
-            {label(s)}
+            {label}
             {p.cost != null ? " · " + p.cost + " energy" : ""}
           </small>
           <strong>{p.plugHash ? title(p) : "No selection"}</strong>
@@ -497,34 +492,6 @@ export function useSocketBoard({
           </ul>
         )}
       </div>
-      <div className="effect-action">
-        {why ? (
-          <span className="effect-why">{why}</span>
-        ) : isActive ? (
-          <span className="effect-state">
-            <Check size={14} aria-hidden="true" />
-            {p === s ? original : "In preview"}
-          </span>
-        ) : (
-          <button
-            className="primary"
-            aria-label={(p === s ? "Restore " : "Preview ") + title(p)}
-            onClick={() => {
-              change(next);
-              pin({ index: s.index, hash: p.plugHash });
-              peek(undefined);
-              // This button is about to go. Keep focus where the result shows.
-              panel.current?.focus({ preventScroll: true });
-            }}
-          >
-            {p === s ? "Restore" : "Preview"}
-          </button>
-        )}
-        {!isActive && active.plugHash !== 0 && (
-          <small>Replaces {title(active)}</small>
-        )}
-      </div>
-    </section>
+    </>
   );
-  return { board, effect };
 }

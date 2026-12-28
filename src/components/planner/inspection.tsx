@@ -314,7 +314,7 @@ export function Inspector({
     pairWith("");
     chooser.current?.focus();
   }
-  const { board, effect } = useSocketBoard({ item, mods, change });
+  const board = useSocketBoard({ item, mods, change });
   const copies = all.filter((i) => i.itemHash === item.itemHash);
   const matching = copies.filter((i) =>
     mods.every((m) =>
@@ -483,7 +483,6 @@ export function Inspector({
                 ) : null}
               </div>
               <div className="inspect-side">
-                {effect}
                 <Details
                   item={item}
                   gear={gear}
