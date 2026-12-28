@@ -8,23 +8,23 @@ The public entry point is `@/lib/planner/abilities`. Importing it on demand keep
 
 ```ts
 type AbilityPlan = {
-  version: 1
-  manifestVersion: string
-  classType: 0 | 1 | 2
-  subclassHash: number
-  sockets: Record<number, number> // manifest socket index -> plug hash
-  artifact?: { artifactHash: number, perkHashes: number[] }
-}
+  version: 1;
+  manifestVersion: string;
+  classType: 0 | 1 | 2;
+  subclassHash: number;
+  sockets: Record<number, number>; // manifest socket index -> plug hash
+  artifact?: { artifactHash: number; perkHashes: number[] };
+};
 ```
 
-| Operation | Consumer behavior |
-| --- | --- |
-| `abilityCatalog` | Look up `subclasses`, `plugs`, `artifacts` or the three reviewed `exotics` by public definition hash. Handle absent hashes. Use `asset(def.icon)` and the Bungie name and description. |
-| `createPlan(subclassHash)` | Choose a known subclass of the correct class first. Explicit manifest defaults seed a hypothetical draft. Missing defaults stay unset. Unknown hashes throw. |
-| `readEquippedSubclass(item, manifestVersion)` | Seed from the active character only. Returns null on incomplete, incompatible or disabled selections. Offer manual planning when unavailable. |
-| `editPlan(plan, edit)` | Preview an immutable change. Use `{kind:"socket",index,plugHash}`, with null to clear, or `{kind:"artifact",perkHash,selected}` after choosing an artifact. Keep the previous draft for undo. |
-| `evaluatePlan(plan, context)` | Read `issues`, `selected`, `fragments`, `stats`, `artifact` and `recommendations`. Recompute after each edit, gear change or roll change. If identity validation fails, resolved views are null. |
-| `suggestFragments(plan, {totals, targets, priority, priorities}, context)` | Preview the returned `edits`, `delta` and remaining `gaps` as one change. Null means there is no safe improvement from supported additions. |
+| Operation                                                                  | Consumer behavior                                                                                                                                                                                |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `abilityCatalog`                                                           | Look up `subclasses`, `plugs`, `artifacts` or the three reviewed `exotics` by public definition hash. Handle absent hashes. Use `asset(def.icon)` and the Bungie name and description.           |
+| `createPlan(subclassHash)`                                                 | Choose a known subclass of the correct class first. Explicit manifest defaults seed a hypothetical draft. Missing defaults stay unset. Unknown hashes throw.                                     |
+| `readEquippedSubclass(item, manifestVersion)`                              | Seed from the active character only. Returns null on incomplete, incompatible or disabled selections. Offer manual planning when unavailable.                                                    |
+| `editPlan(plan, edit)`                                                     | Preview an immutable change. Use `{kind:"socket",index,plugHash}`, with null to clear, or `{kind:"artifact",perkHash,selected}` after choosing an artifact. Keep the previous draft for undo.    |
+| `evaluatePlan(plan, context)`                                              | Read `issues`, `selected`, `fragments`, `stats`, `artifact` and `recommendations`. Recompute after each edit, gear change or roll change. If identity validation fails, resolved views are null. |
+| `suggestFragments(plan, {totals, targets, priority, priorities}, context)` | Preview the returned `edits`, `delta` and remaining `gaps` as one change. Null means there is no safe improvement from supported additions.                                                      |
 
 Pass the guardian's `characterClass`, only the draft's selected `gear: Item[]`, and `mods: draft.mods`. Optional `equipped: {item, manifestVersion}` must refer to the original same-character subclass item from the same inventory refresh. The engine recognizes choices already installed in a visible, enabled socket even after the alternative disappears from the pool. Supply `artifactPoints` as the **total** simulated budget, or pass validated `artifactProgress` from the adapter below. Progress takes precedence. A missing budget stays unknown.
 
@@ -33,6 +33,11 @@ Pass the guardian's `characterClass`, only the draft's selected `gear: Item[]`, 
 Use the following calls from the lazy editor. The lightweight storage helpers are also available from `@/lib/planner/abilities/records` without loading the catalog.
 
 1. `openAbilityDraft(localStorage, data, character.id)` provides a per-membership and per-character working copy. Read `initial` once. Its status is `none`, `stored` with a cloned `value`, or `unreadable`. Save after explicit edits with `store.save({ plan, artifactPoints })` and clear with `store.clear()`. Use the same handle until switching scope. On a storage event for `store.key` or a failed write, preserve unsaved choices and offer a reload. Opening and inventory refreshes never write. Keep legacy and sample accounts separate.
+
+   When a user explicitly replaces an unreadable copy or chooses their own plan after a conflict, call `store.replace(next)` on the handle for the **version they chose to replace**. This checks the schema, class and last observed storage bytes, then calls `setItem` once. Never clear before replacing. A failed write leaves the previous bytes intact and the handle usable for retry. Reserve `clear()` for a removal. These are optimistic checks. Web Storage cannot guarantee exclusion between tabs writing at the same instant.
+
+   Use `abilityDraftFailure(error)` in the catch block for open, save, replace or clear. It returns `changed` for a stale handle, `unreadable` for a routine save over damaged or unsupported bytes, `invalid` for an invalid draft or Guardian, `full` for a browser quota error and `unavailable` for other failures such as denied storage access. No additional read is needed to classify the failure. Keep unsaved edits in memory. On `changed`, show the new conflict before offering another replacement.
+
 2. `withAbilityDraft(draft, { plan, artifactPoints })` returns a new gear draft. Pass it through the same history, reconciliation and snapshot calls as a gear edit. Only include a player-entered simulation budget. Send `null` as the second argument to explicitly detach. An omitted selection cannot silently replace a previously attached plan. Handle `checkBuildSave(...).abilityError` when present.
 3. For saved builds use `readAbilityDraft(entry.draft)` with the same three statuses. Keep unsupported data for recovery. Prefer the build's own plan to any working copy, and never bind an unrelated working copy to an older gear build. Re-evaluate stored choices after sync. A readable plan can still have issues or stale hashes.
 4. Use `character.artifactProgress` from the current inventory in the evaluation context. Omission means unknown. Never persist this field, token data or the equipped item. Only seed active picks on explicit request or initial creation. Keep an edited plan during refresh.

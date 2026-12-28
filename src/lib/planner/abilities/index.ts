@@ -2,6 +2,8 @@ export type * from "./types";
 export { abilitySearchStatus, type AbilitySource } from "./search-status";
 export { abilitySource } from "./optimizer";
 export {
+  abilityDraftFailure,
+  type AbilityDraftFailure,
   openAbilityDraft,
   readAbilityDraft,
   withAbilityDraft,

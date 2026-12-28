@@ -1,6 +1,6 @@
 # Armor optimizer integration
 
-The engine and read-only API are ready for UI integration. The existing editor still uses a single priority until the controls below are connected. The signed-in route needs a real account smoke test. All solver results are plans. Nothing here equips, moves, buys, unlocks or dismantles an item.
+The engine supports ranked stat goals and an optional required Exotic. Older builds keep their single priority until the player chooses ranks. The signed-in Collections route needs a real account smoke test. All solver results are plans. Nothing here equips, moves, buys, unlocks or dismantles an item.
 
 ## Controls for the planner
 
@@ -15,11 +15,11 @@ The engine and read-only API are ready for UI integration. The existing editor s
 
 `Draft.priorities?: number[]` uses the existing storage order, **Weapons, Health, Class, Grenade, Super, Melee**. Each entry is an integer from 0 to 6. Retain the existing `priority` integer from 0 to 5, which is a stat index. Absent or all-zero ranks retain the old optimizer behavior. Positive ranks supersede that index. `Draft.exoticHash?: number` is a positive unsigned 32-bit armor definition hash. Omit it for no restriction.
 
-| Player intent | targets | priorities |
-| --- | --- | --- |
-| Balance Weapons, Health and Grenade as high as possible | `[0,0,0,0,0,0]` | `[1,1,0,1,0,0]` |
-| Reach Weapons 200 first, then balance Health and Grenade | `[200,200,0,200,0,0]` | `[1,2,0,2,0,0]` |
-| Get Health to 90, then maximize Super, then work on Class 60 | `[0,90,60,0,0,0]` | `[0,1,3,0,2,0]` |
+| Player intent                                                | targets               | priorities      |
+| ------------------------------------------------------------ | --------------------- | --------------- |
+| Balance Weapons, Health and Grenade as high as possible      | `[0,0,0,0,0,0]`       | `[1,1,0,1,0,0]` |
+| Reach Weapons 200 first, then balance Health and Grenade     | `[200,200,0,200,0,0]` | `[1,2,0,2,0,0]` |
+| Get Health to 90, then maximize Super, then work on Class 60 | `[0,90,60,0,0,0]`     | `[0,1,3,0,2,0]` |
 
 Within each rank the solver reduces the largest remaining gap first, then the next largest. Maximization uses 200 as the effective cap. With three equal maxima, 180/180/180 beats 195/190/160. For unequal targets the gaps are measured in points against the individual goals. Unranked positive targets form the last tier. Unranked zeroes have no target. The fragment suggester follows the same order. The existing ranking options for edits and energy break ties after ranked objectives. For equivalent outcomes the solver prefers owned armor and then Legendary or Exotic quality over leveling gear, before overflow and ordinary edit costs. A lower rarity can still win on requested stats, explicit ranking, pinning or limited availability.
 
