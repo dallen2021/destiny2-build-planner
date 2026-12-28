@@ -104,7 +104,7 @@ of the picker's own in `guardian.css`.
 The rules come from the engine in [ability planning](ability-planning.md). `ability-view.ts` turns its results into words, and nothing in the interface repeats a rule.
 
 - `abilities.tsx` and the catalog load as one separate chunk after the page. If the download fails, the band asks for a page reload, because the bundler keeps a failed chunk. "What's missing" still opens the stat evidence.
-- The draft holds the plan, and saving the build saves it. An unsaved plan is also kept on the device for each Guardian and comes back after a reload. The setups of other subclasses a player looked at stay in memory until the plan is reset.
+- The draft holds the plan, and saving the build saves it. An unsaved plan is also kept on the device for each Guardian and comes back after a reload. If another tab changed it, or an old copy can't be read, the player chooses which plan to keep. That choice is one write, so the stored plan survives when it fails, and a newer edit from another tab is asked about again instead of being written over. The setups of other subclasses a player looked at stay in memory until the plan is reset.
 - With no edit, the plan follows the equipped subclass through each sync. After the first edit it stays as planned.
 - Every socket is marked Equipped, Planned, Default or Fixed in text. Default means that Bungie did not report the equipped plug.
 - Every choice shows its effect before it is applied: slots, stats, fragment points, links gained or lost and new problems. Undo covers each step, and typing a point total counts as one.

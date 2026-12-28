@@ -90,7 +90,8 @@ export function useAbilityCopies(
   }
   function write(id: string, next: AbilityDraft | null) {
     try {
-      let copy = held.current.get(id)?.copy;
+      const old = held.current.get(id);
+      let copy = old?.copy;
       if (!copy) {
         if (!next) return;
         // Storage was blocked before. Don't write over a plan nobody has seen.
@@ -100,7 +101,7 @@ export function useAbilityCopies(
       }
       if (next) copy.save(next);
       // Bytes nobody could read stay until the player replaces them.
-      else if (copy.initial.status !== "unreadable") copy.clear();
+      else if (old?.value || copy.initial.status !== "unreadable") copy.clear();
       hold(id, copy, next);
       settle(id);
     } catch (error) {

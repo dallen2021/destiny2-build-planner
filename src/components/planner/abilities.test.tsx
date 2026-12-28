@@ -987,6 +987,9 @@ describe("keeping a plan", () => {
     await press("Replace it");
     expect(kept().plan.subclassHash).toBe(gunslinger);
     expect(find("Replace it")).toBeUndefined();
+    // The copy is this tab’s now, so removing the plan removes it.
+    await press("Undo");
+    expect(localStorage.getItem(copyKey)).toBeNull();
   });
   it("tries again after a plan could not be stored", async () => {
     await start(worn());
