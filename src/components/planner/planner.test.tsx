@@ -44,12 +44,19 @@ function button(name: string | RegExp) {
   if (!found) throw Error("No button " + name);
   return found;
 }
-// A real press also moves focus.
+// A real press also moves focus. Closing a dialog can go through the browser's
+// history, which answers later. Wait for it, or it closes what opens next.
 const press = (name: string | RegExp) =>
   act(async () => {
+    const back = vi.spyOn(window.history, "back");
+    const popped = new Promise((done) =>
+      window.addEventListener("popstate", done, { once: true }),
+    );
     const target = button(name);
     target.focus();
     target.click();
+    if (back.mock.calls.length) await popped;
+    back.mockRestore();
   });
 const text = (selector: string) =>
   document.querySelector(selector)?.textContent?.replace(/\s+/g, " ");
@@ -699,6 +706,24 @@ it("keeps a build saved here open when another tab deletes a different one", asy
   expect(find("Update build")).toBeUndefined();
 });
 
+it("goes back once when Done is pressed twice", async () => {
+  await open(entry("a"));
+  await press(/^Helmet · Celestial Nighthawk/);
+  const back = vi.spyOn(window.history, "back");
+  const done = button("Done");
+  await act(async () => {
+    done.click();
+    done.click();
+  });
+  while (document.querySelector("dialog")) await wait();
+  expect(back).toHaveBeenCalledOnce();
+  back.mockRestore();
+  // The next page closes as usual.
+  await press(/^Helmet · Celestial Nighthawk/);
+  await press("Done");
+  expect(document.querySelector("dialog")).toBeNull();
+});
+
 it("keeps an item's draft mod when it is pinned after a refresh", async () => {
   const mods = options(nighthawk, true).find((o) => o.mods.length)!.mods;
   await open(entry("a", { mods: { [nighthawk.id]: mods } }));
@@ -706,7 +731,6 @@ it("keeps an item's draft mod when it is pinned after a refresh", async () => {
   // The same gear, but new objects, as after a real refresh.
   await refresh(structuredClone(SAMPLE.items));
   await press("Pin");
-  await press("Done");
   button(/^Helmet · Celestial Nighthawk.*Pinned/);
   expect(button(/^Compare build/).ariaLabel).toContain("1 changed");
 });
