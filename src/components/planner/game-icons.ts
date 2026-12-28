@@ -1,6 +1,6 @@
 // Bungie's own white silhouettes, from the "Gunsmith Order" bounties in
 // DestinyInventoryItemDefinition. Each image is 96 px with a faint framed
-// backdrop, which .type-icon crops and hides. Keyed by the item type name.
+// backdrop, which the page crops and hides. Keyed by the item type name.
 const icons = "/common/destiny2_content/icons/";
 export const weaponIcons: Record<string, string> = {
   "Auto Rifle": icons + "4233901b04fd524757000e1f889e845e.png",

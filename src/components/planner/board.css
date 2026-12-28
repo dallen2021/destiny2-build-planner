@@ -424,7 +424,7 @@
 }
 /* Bungie's silhouettes sit in a faint grey frame. The crop loses the frame, and
    the contrast turns the grey black, which "screen" then hides. */
-.planner .type-icon {
+.planner .family-icon {
   display: block;
   width: 88%;
   aspect-ratio: 1.3;
@@ -432,10 +432,10 @@
   isolation: isolate;
   background: #111823;
 }
-.planner .tile-family[aria-expanded="false"] .type-icon {
+.planner .tile-family[aria-expanded="false"] .family-icon {
   background: #1d2634;
 }
-.planner .type-icon img {
+.planner .family-icon img {
   display: block;
   width: 100%;
   margin-top: -11.5%;

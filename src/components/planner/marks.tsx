@@ -128,7 +128,7 @@ export function GroupMark({
     case "type":
     case "ammo":
       return art ? (
-        <span className="type-icon">
+        <span className="family-icon">
           <GameImage path={art} fallback={text} />
         </span>
       ) : (
