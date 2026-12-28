@@ -1010,6 +1010,13 @@ it("shows a dash and a partial total for a missing reading", async () => {
   await click(tile(piece.id));
   expect(readings(popup()!, ".pop-stats > div")).toContain("Grenade—");
   expect(readings(popup()!, ".pop-total")).toEqual(["5 of 6 stats" + sum]);
+  await click(button("Full details"));
+  expect(
+    readings(document.body, ".armor-measure").some((r) =>
+      r.startsWith("Grenade—"),
+    ),
+  ).toBe(true);
+  expect(text(".measure-total")).toMatch(new RegExp("^5 of 6 stats.*" + sum));
 });
 
 it("doesn’t add up armor without any reading", async () => {

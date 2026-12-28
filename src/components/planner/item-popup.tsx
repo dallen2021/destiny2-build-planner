@@ -31,14 +31,8 @@ import type {
 import type { GearActionTarget } from "@/lib/destiny/item-actions";
 import { failure } from "@/lib/destiny/action-contract";
 import { ITEM_TAGS, type ItemTag } from "@/lib/destiny/tags";
-import { armorHashes, choice, order, replaceChoice } from "@/lib/planner/gear";
-import {
-  reportedStat,
-  selectedOption,
-  STATS,
-  type Item,
-  type Mod,
-} from "@/lib/planner/model";
+import { choice, replaceChoice } from "@/lib/planner/gear";
+import { selectedOption, type Item, type Mod } from "@/lib/planner/model";
 import { addPicks, overlay, sameMods, touched } from "./draft-changes";
 import { Delta, rows } from "./item-stats";
 import {
@@ -127,29 +121,10 @@ function Stats({ item, mods }: { item: Item; mods: Mod[] }) {
   const after = rows(item, mods);
   // "Masterworked: Range" says which bar the masterwork raises.
   const raised = item.masterwork?.name.match(/^Masterworked: (.+)$/)?.[1];
-  const read = after.flatMap((s, i) =>
+  const shown = after.flatMap((s, i) =>
     rate.test(s.name) ? [] : [{ ...s, was: before[i].value }],
   );
   const armor = item.kind === "armor";
-  // Armor always has six stats. One without a reading says so.
-  const shown = armor
-    ? order.map((i) => {
-        const s = read.find((s) => s.name === STATS[i]);
-        return s && reportedStat(item, i) !== null
-          ? s
-          : {
-              hash: armorHashes[i] as number,
-              name: STATS[i],
-              icon: null,
-              base: undefined,
-              maximum: undefined,
-              display: undefined,
-              value: 0,
-              was: 0,
-              unsupported: true,
-            };
-      })
-    : read;
   if (!shown.length) return null;
   const total = pieceTotal(shown.map((s) => (s.unsupported ? null : s.value)));
   return (

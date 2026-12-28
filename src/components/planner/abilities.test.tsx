@@ -912,6 +912,94 @@ describe("keeping a plan", () => {
     expect(kept().plan.subclassHash).toBe(gunslinger);
     expect(find("Replace it")).toBeUndefined();
   });
+  // Storage that refuses to write the plan copy, and nothing else.
+  const refuse = (name: string) => {
+    const write = Storage.prototype.setItem;
+    return vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      if (key === copyKey) throw new DOMException("No", name);
+      write.call(this, key, value);
+    });
+  };
+  const elsewhere = async (raw: string, tell = true) => {
+    localStorage.setItem(copyKey, raw);
+    if (tell)
+      await act(async () =>
+        window.dispatchEvent(new StorageEvent("storage", { key: copyKey })),
+      );
+  };
+  it.each([
+    ["QuotaExceededError", "storage is full"],
+    ["SecurityError", "storage isn’t available"],
+  ])(
+    "keeps the other tab’s bytes when Keep mine meets %s",
+    async (name, why) => {
+      await start(worn());
+      await choose(/^Grenade/, "Healing Grenade");
+      await back();
+      const mine = kept();
+      const raw = JSON.stringify(plan(), null, 1);
+      await elsewhere(raw);
+      const refused = refuse(name);
+      await press("Keep mine");
+      expect(localStorage.getItem(copyKey)).toBe(raw);
+      expect(text(".notice")).toContain(why);
+      expect(text(".notice")).toContain("other tab’s plan is still stored");
+      expect(find(/^Subclass · Gunslinger · Planned/)).toBeDefined();
+      // Something newer that nobody was told about is not written over.
+      refused.mockRestore();
+      const newer = JSON.stringify(plan(), null, 2);
+      await elsewhere(newer, false);
+      await press("Keep mine");
+      expect(localStorage.getItem(copyKey)).toBe(newer);
+      expect(text(".notice")).toContain("Another tab changed");
+      await press("Keep mine");
+      expect(kept()).toEqual(mine);
+      expect(find("Keep mine")).toBeUndefined();
+    },
+  );
+  it("can still use the other tab’s plan after a failed Keep mine", async () => {
+    await start(worn());
+    await choose(/^Grenade/, "Healing Grenade");
+    await back();
+    await elsewhere(JSON.stringify(plan()));
+    const refused = refuse("QuotaExceededError");
+    await press("Keep mine");
+    refused.mockRestore();
+    await press("Use the other tab’s plan");
+    expect(find(/^Subclass · Prismatic Hunter · Planned/)).toBeDefined();
+    expect(kept()).toEqual(plan());
+  });
+  it("keeps unreadable bytes when Replace it fails", async () => {
+    localStorage.setItem(copyKey, "{broken");
+    await start(worn());
+    await choose(/^Grenade/, "Healing Grenade");
+    await back();
+    const refused = refuse("QuotaExceededError");
+    await press("Replace it");
+    expect(localStorage.getItem(copyKey)).toBe("{broken");
+    expect(text(".notice")).toContain("storage is full");
+    expect(text(".notice")).toContain("older plan is still stored");
+    refused.mockRestore();
+    await press("Replace it");
+    expect(kept().plan.subclassHash).toBe(gunslinger);
+    expect(find("Replace it")).toBeUndefined();
+  });
+  it("tries again after a plan could not be stored", async () => {
+    await start(worn());
+    const refused = refuse("QuotaExceededError");
+    await choose(/^Grenade/, "Healing Grenade");
+    await back();
+    expect(kept()).toBeNull();
+    expect(text(".notice")).toContain("storage is full");
+    refused.mockRestore();
+    await press("Try again");
+    expect(kept().plan.subclassHash).toBe(gunslinger);
+    expect(find("Try again")).toBeUndefined();
+  });
   it("searches with the same draft and the original offset", async () => {
     const look = async () => {
       asked = undefined;

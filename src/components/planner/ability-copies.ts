@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { DestinyInventoryApiPayload } from "@/lib/destiny/inventory";
 import type { AbilityDraft } from "@/lib/planner/abilities";
 import {
+  abilityDraftFailure,
   openAbilityDraft,
   readAbilityDraft,
 } from "@/lib/planner/abilities/records";
@@ -11,7 +12,22 @@ type Account = Pick<
   DestinyInventoryApiPayload,
   "membershipType" | "membershipId" | "characters"
 >;
-export type Trouble = "changed" | "unreadable" | "full";
+type Copy = ReturnType<typeof openAbilityDraft>;
+type Kind = ReturnType<typeof abilityDraftFailure>;
+export type Trouble = {
+  kind: Kind;
+  // What is stored in place of this tab's plan, if anything.
+  other?: "changed" | "unreadable";
+};
+
+const same = (a: AbilityDraft | null, b: AbilityDraft | null) =>
+  JSON.stringify(a) === JSON.stringify(b);
+const mine = (from: Draft) => {
+  const read = readAbilityDraft(from);
+  return read.status === "stored" ? read.value : null;
+};
+const stored = ({ initial }: Copy) =>
+  initial.status === "stored" ? initial.value : null;
 
 // Planned abilities that aren't in a saved build yet, one copy per Guardian on
 // this device. Only an edit writes. Opening a page or a sync never does.
@@ -20,64 +36,92 @@ export function useAbilityCopies(
   guardian: string,
   draft: Draft,
 ) {
-  const open = useRef(new Map<string, ReturnType<typeof openAbilityDraft>>());
-  const [trouble, report] = useState<{ id: string; kind: Trouble }>();
-  function reopen(id: string) {
-    const copy = openAbilityDraft(localStorage, account, id);
-    open.current.set(id, copy);
-    return copy;
+  // The copy each Guardian writes to, and the plan this tab last knew in it.
+  const held = useRef(
+    new Map<string, { copy: Copy; value: AbilityDraft | null }>(),
+  );
+  // What was stored when the player was told about a problem. Replacing it
+  // fails if something newer has arrived since, so that is never lost unseen.
+  const noticed = useRef(new Map<string, Copy>());
+  const [trouble, report] = useState<Trouble & { id: string }>();
+  const fresh = (id: string) => openAbilityDraft(localStorage, account, id);
+  function hold(id: string, copy: Copy, value: AbilityDraft | null) {
+    held.current.set(id, { copy, value });
   }
+  function settle(id: string) {
+    noticed.current.delete(id);
+    report((now) => (now?.id === id ? undefined : now));
+  }
+  function notice(id: string, kind: Kind) {
+    try {
+      const now = fresh(id);
+      noticed.current.set(id, now);
+      const plan = stored(now);
+      report({
+        id,
+        kind,
+        other:
+          now.initial.status === "unreadable"
+            ? "unreadable"
+            : plan && !same(plan, held.current.get(id)?.value ?? null)
+              ? "changed"
+              : undefined,
+      });
+    } catch {
+      // Storage can't even be read. What the player was told still holds.
+      report((now) => ({
+        id,
+        kind: "unavailable",
+        other: now?.id === id ? now.other : undefined,
+      }));
+    }
+  }
+  const fail = (id: string, error: unknown) =>
+    notice(id, abilityDraftFailure(error));
   // What was left for a Guardian. Call it once, before their first edit.
   function recall(id: string): AbilityDraft | undefined {
     try {
-      const { initial } = reopen(id);
-      return initial.status === "stored" ? initial.value : undefined;
+      const copy = fresh(id);
+      hold(id, copy, stored(copy));
+      return stored(copy) ?? undefined;
     } catch {
-      // Storage is blocked. Planning works without it.
+      // Storage is blocked. The first edit says so.
     }
   }
   function write(id: string, next: AbilityDraft | null) {
-    const copy = open.current.get(id);
     try {
-      if (next) (copy ?? reopen(id)).save(next);
-      // Bytes nobody could read stay until the user replaces them.
-      else if (copy && copy.initial.status !== "unreadable") copy.clear();
-      report((now) => (now?.id === id ? undefined : now));
-    } catch (error) {
-      try {
-        const { status } = openAbilityDraft(localStorage, account, id).initial;
-        report({
-          id,
-          kind:
-            status === "unreadable"
-              ? status
-              : error instanceof DOMException
-                ? "full"
-                : "changed",
-        });
-      } catch {
-        // Storage is blocked.
+      let copy = held.current.get(id)?.copy;
+      if (!copy) {
+        if (!next) return;
+        // Storage was blocked before. Don't write over a plan nobody has seen.
+        copy = fresh(id);
+        if (stored(copy) && !same(stored(copy), next))
+          return notice(id, "changed");
       }
+      if (next) copy.save(next);
+      // Bytes nobody could read stay until the player replaces them.
+      else if (copy.initial.status !== "unreadable") copy.clear();
+      hold(id, copy, next);
+      settle(id);
+    } catch (error) {
+      fail(id, error);
     }
   }
-  const mine = (from: Draft) => {
-    const read = readAbilityDraft(from);
-    return read.status === "stored" ? read.value : null;
-  };
   const changed = useEffectEvent((e: StorageEvent) => {
-    const copy = open.current.get(guardian);
-    if (!copy || (e.key && e.key !== copy.key)) return;
+    const old = held.current.get(guardian);
+    if (!old || (e.key && e.key !== old.copy.key)) return;
     try {
-      const { initial } = openAbilityDraft(localStorage, account, guardian);
-      if (
-        initial.status === "none" ||
-        (initial.status === "stored" &&
-          JSON.stringify(initial.value) === JSON.stringify(mine(draft)))
-      )
-        reopen(guardian);
-      else report({ id: guardian, kind: "changed" });
+      const now = fresh(guardian);
+      const plan = stored(now);
+      if (plan && same(plan, mine(draft))) {
+        hold(guardian, now, plan);
+        settle(guardian);
+      } else if (now.initial.status === "none") {
+        hold(guardian, now, null);
+        if (trouble?.id === guardian) notice(guardian, trouble.kind);
+      } else notice(guardian, "changed");
     } catch {
-      // Storage is blocked.
+      // Nothing was written, so nothing is lost. The next edit reports it.
     }
   });
   useEffect(() => {
@@ -90,21 +134,34 @@ export function useAbilityCopies(
     // Follows the abilities of a draft. Without a plan the copy goes.
     keep: (id: string, from: Draft) => write(id, mine(from)),
     drop: (id: string) => write(id, null),
-    trouble: trouble?.id === guardian ? trouble.kind : undefined,
-    // Puts this tab's plan in place of whatever is stored now.
+    trouble: trouble?.id === guardian ? trouble : undefined,
+    // Puts this tab's plan in place of the one the player was told about. It is
+    // a single write, so what is stored survives when that fails.
     replace() {
+      const next = mine(draft);
+      const copy = noticed.current.get(guardian);
+      if (!copy) return write(guardian, next);
       try {
-        const copy = reopen(guardian);
-        copy.clear();
-        reopen(guardian);
-      } catch {
-        // The write below reports it.
+        if (next) copy.replace(next);
+        else copy.clear();
+        hold(guardian, copy, next);
+        settle(guardian);
+      } catch (error) {
+        fail(guardian, error);
       }
-      write(guardian, mine(draft));
     },
+    // The stored plan, for this tab to use from now on.
     take() {
-      report(undefined);
-      return recall(guardian);
+      try {
+        const copy = fresh(guardian);
+        const plan = stored(copy);
+        if (!plan) return notice(guardian, "changed");
+        hold(guardian, copy, plan);
+        settle(guardian);
+        return plan;
+      } catch (error) {
+        fail(guardian, error);
+      }
     },
     dismiss: () => report(undefined),
   };

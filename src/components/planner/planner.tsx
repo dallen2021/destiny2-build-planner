@@ -106,7 +106,7 @@ import {
 import { SavedBuilds } from "./saved-builds";
 import { libraryFile } from "./library-file";
 import { useAbilityChunk } from "./use-abilities";
-import { useAbilityCopies } from "./ability-copies";
+import { useAbilityCopies, type Trouble } from "./ability-copies";
 import {
   attach,
   attached,
@@ -194,6 +194,26 @@ const authErrors: Record<string, string> = {
   exchange: "Bungie couldn’t finish sign-in. Please reconnect.",
   membership: "No Destiny profile was found for this Bungie account.",
 };
+
+// Why planned abilities won't be there on the next visit.
+function abilityTrouble({ kind, other }: Trouble) {
+  if (kind === "changed")
+    return "Another tab changed the planned abilities for this Guardian. Yours are still here, but not kept for your next visit.";
+  if (kind === "unreadable")
+    return "An older ability plan on this device can’t be read, so this one isn’t kept for your next visit.";
+  return [
+    kind === "full"
+      ? "This browser’s storage is full, so your planned abilities aren’t kept for your next visit."
+      : kind === "invalid"
+        ? "This ability plan can’t be stored, so it isn’t kept for your next visit."
+        : "This browser’s storage isn’t available, so your planned abilities aren’t kept for your next visit.",
+    other === "changed" && "The other tab’s plan is still stored.",
+    other === "unreadable" && "The older plan is still stored.",
+    kind === "full" && "Delete a saved build to make room.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
 
 export function Planner(account: Account) {
   const [live, setLive] = useState<Data>();
@@ -1884,14 +1904,8 @@ function Workbench({
           {view === "planner" && abilityCopies.trouble && (
             <div className="notice" role="status">
               <CircleAlert size={17} aria-hidden="true" />
-              <span>
-                {abilityCopies.trouble === "changed"
-                  ? "Another tab changed the planned abilities for this Guardian. Yours are still here, but not kept for your next visit."
-                  : abilityCopies.trouble === "unreadable"
-                    ? "An older ability plan on this device can’t be read, so this one isn’t kept for your next visit."
-                    : "This browser’s storage is full, so your planned abilities aren’t kept for your next visit. Delete a saved build to make room."}
-              </span>
-              {abilityCopies.trouble === "changed" && (
+              <span>{abilityTrouble(abilityCopies.trouble)}</span>
+              {abilityCopies.trouble.other === "changed" && (
                 <button
                   onClick={() => {
                     const other = abilityCopies.take();
@@ -1901,11 +1915,14 @@ function Workbench({
                   Use the other tab’s plan
                 </button>
               )}
-              {abilityCopies.trouble !== "full" && (
+              {abilityCopies.trouble.kind !== "invalid" && (
                 <button onClick={abilityCopies.replace}>
-                  {abilityCopies.trouble === "changed"
-                    ? "Keep mine"
-                    : "Replace it"}
+                  {abilityCopies.trouble.other === "unreadable"
+                    ? "Replace it"
+                    : abilityCopies.trouble.other === "changed" ||
+                        abilityCopies.trouble.kind === "changed"
+                      ? "Keep mine"
+                      : "Try again"}
                 </button>
               )}
               <button onClick={abilityCopies.dismiss}>Dismiss</button>

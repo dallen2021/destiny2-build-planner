@@ -6,6 +6,7 @@ import {
   formatDelta,
 } from "@/lib/planner/gear";
 import {
+  reportedStat,
   selectedOption,
   STATS,
   type Item,
@@ -13,7 +14,7 @@ import {
   type Draft,
 } from "@/lib/planner/model";
 import { Icon, StatIcon, GameImage, statesBeyond } from "./parts";
-import { shownStat, type StatRows } from "./stat-check";
+import { pieceTotal, shownStat, type StatRows } from "./stat-check";
 import { PlugButton, usePlugPopover } from "./plug-popover";
 import { PlugDescription, pairSockets, title } from "./socket-board";
 import type { NormalizedPlug, NormalizedStat } from "@/lib/destiny/inventory";
@@ -23,11 +24,25 @@ export function rows(item: Item, mods: Mod[]): Row[] {
   if (item.kind === "weapon")
     return projectWeapon(item, mods, item.location === "catalog");
   const adjusted = selectedOption(item, mods)?.stats;
-  return order.flatMap((i) => {
+  return order.flatMap((i): Row[] => {
     const s = item.stats.find(
       (s) => s.hash === armorHashes[i] || s.name === STATS[i],
     );
-    return s ? [{ ...s, value: adjusted?.[i] ?? s.value }] : [];
+    if (s && reportedStat(item, i) !== null)
+      return [{ ...s, value: adjusted?.[i] ?? s.value }];
+    // A copy always has all six, so a missing one is unknown and not zero.
+    if (item.location === "catalog") return [];
+    return [
+      {
+        hash: armorHashes[i],
+        name: STATS[i],
+        icon: s?.icon ?? null,
+        value: 0,
+        display: "bar",
+        sortOrder: i,
+        unsupported: true,
+      },
+    ];
   });
 }
 const share = (n: number, max: number) =>
@@ -143,6 +158,7 @@ export function ItemStats({
           : "No stat values available for this definition."}
       </p>
     );
+  const total = pieceTotal(bars.map((s) => (s.unsupported ? null : s.value)));
   const unknown = [...bars, ...figures].some((s) => s.unsupported);
   const parts = armor
     ? new Map(item.stats.map((s) => [s.hash, bonusOf(item, s)]))
@@ -197,8 +213,11 @@ export function ItemStats({
       </div>
       {armor && (
         <div className="measure-total">
-          <span>Total{boosted ? " with mods and masterwork" : ""}</span>
-          <b>{bars.reduce((a, s) => a + s.value, 0)}</b>
+          <span>
+            {total.label}
+            {boosted && " with mods and masterwork"}
+          </span>
+          <b>{total.value}</b>
         </div>
       )}
       {figures.length > 0 && (
@@ -220,7 +239,9 @@ export function ItemStats({
       )}
       {unknown && (
         <p className="quiet">
-          — Value unavailable for this roll. Nonlinear or capped stat.
+          {armor
+            ? "— Bungie didn’t send this stat for this copy."
+            : "— Value unavailable for this roll. Nonlinear or capped stat."}
         </p>
       )}
     </section>
