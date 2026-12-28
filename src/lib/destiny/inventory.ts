@@ -1,3 +1,5 @@
+import type { ItemActionsState } from "./action-contract";
+import type { ItemSpace } from "./item-space";
 import { characterIds, enabledData } from "./profile-coverage";
 
 export type DestinyClassType = 0 | 1 | 2 | 3;
@@ -219,6 +221,7 @@ export type DestinyProfileResponse = {
       >;
     };
   };
+  responseMintedTimestamp?: string;
   profileCurrencies?: {
     data?: {
       items?: DestinyInventoryItem[];
@@ -332,8 +335,10 @@ export type NormalizedItemState = {
   adept: boolean;
   canEquip: boolean;
   canTransfer: boolean;
+  transferStatus?: number;
   crafted: boolean;
   enhanced: boolean;
+  canLock?: boolean;
   locked: boolean;
   masterworked: boolean;
   tracked: boolean;
@@ -474,7 +479,9 @@ export type DestinyInventoryApiPayload = NormalizedDestinyInventory & {
   membershipDisplayName?: string;
   membershipId: string;
   membershipType: number;
-  requiresMoveEquipReauth: boolean;
+  itemActions: ItemActionsState;
+  mintedAt: string | null;
+  itemSpace?: ItemSpace;
   partial?: boolean;
 };
 
@@ -1080,8 +1087,10 @@ function normalizeItemState({
     canTransfer:
       item.transferStatus == null ||
       item.transferStatus === TRANSFER_STATUS_CAN_TRANSFER,
+    transferStatus: item.transferStatus,
     crafted: hasStateBit(item.state, ITEM_STATE_CRAFTED),
     enhanced: hasStateBit(item.state, ITEM_STATE_ENHANCED),
+    canLock: item.lockable,
     locked: hasStateBit(item.state, ITEM_STATE_LOCKED),
     masterworked: hasStateBit(item.state, ITEM_STATE_MASTERWORK),
     tracked: hasStateBit(item.state, ITEM_STATE_TRACKED),
@@ -1090,11 +1099,13 @@ function normalizeItemState({
 
 function getItemLocation({
   bucket,
+  bucketLocation,
   isEquipped,
   item,
   source,
 }: {
   bucket: NormalizedBucket;
+  bucketLocation?: number;
   isEquipped: boolean;
   item: DestinyInventoryItem;
   source: "character" | "profile";
@@ -1105,6 +1116,7 @@ function getItemLocation({
 
   if (
     item.location === ITEM_LOCATION_POSTMASTER ||
+    bucketLocation === ITEM_LOCATION_POSTMASTER ||
     bucket.name.toLowerCase().includes("postmaster")
   ) {
     return "postmaster";
@@ -1277,7 +1289,13 @@ function normalizeItem({
   if (kind === "armor") {
     applyArmorStatBases({ definitions, sockets, stats });
   }
-  const location = getItemLocation({ bucket, isEquipped, item, source });
+  const location = getItemLocation({
+    bucket,
+    bucketLocation: getByHash(definitions.buckets, bucketHash)?.location,
+    isEquipped,
+    item,
+    source,
+  });
   const classType = definition.classType ?? null;
   const gearTier = instance?.gearTier ?? null;
   const rarity = definition.inventory?.tierTypeName ?? null;

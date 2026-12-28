@@ -433,5 +433,6 @@ export const PREVIEW_COMMAND_PAYLOAD: DestinyInventoryApiPayload = {
   membershipDisplayName: "Guardian#3137",
   membershipId: "preview",
   membershipType: 3,
-  requiresMoveEquipReauth: false,
+  itemActions: "off",
+  mintedAt: null,
 };

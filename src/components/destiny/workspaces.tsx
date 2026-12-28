@@ -278,7 +278,7 @@ function ManifestStatus({ data }: { data: DestinyInventoryApiPayload }) {
 }
 
 function ReauthBanner({ data }: { data: DestinyInventoryApiPayload }) {
-  if (!data.requiresMoveEquipReauth) {
+  if (data.itemActions !== "reauth") {
     return null;
   }
 
@@ -514,7 +514,8 @@ function ItemActionButtons({
   onAction: (actions: ItemActionRequest[], label: string) => void;
   targetCharacterId?: string | null;
 }) {
-  const disabled = data.requiresMoveEquipReauth;
+  // Legacy controls do not implement the account-bound popup protocol.
+  const disabled = true;
   const itemCharacterId = item.characterId ?? targetCharacterId ?? data.characters[0]?.id;
   const equipCharacterId = targetCharacterId ?? item.characterId ?? data.characters[0]?.id;
 
@@ -804,7 +805,7 @@ export function InventoryWorkspace() {
       item.location === "postmaster" &&
       (!selectedCharacter || item.characterId === selectedCharacter.id),
   );
-  const disabledDrag = Boolean(data?.requiresMoveEquipReauth);
+  const disabledDrag = true; // Drag and drop is outside the item popup rollout.
 
   const onDragEnd = (event: DragEndEvent) => {
     if (!data) {
