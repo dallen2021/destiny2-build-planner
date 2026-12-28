@@ -1311,12 +1311,9 @@ function Workbench({
         id="planner-content"
         tabIndex={-1}
       >
-        <div
-          className={view === "planner" ? "observatory" : "desk"}
-          // The Database has a title of its own.
-          hidden={view === "catalog"}
-        >
-          <div className="title-row">
+        <div className={view === "planner" ? "observatory" : "desk"}>
+          {/* The Database has a title of its own. */}
+          <div className="title-row" hidden={view === "catalog"}>
             <div className="title-block">
               <div className="meta">
                 {view !== "library" && (

@@ -158,18 +158,24 @@ function impacts(item: Item, p: Plug) {
 }
 const brief = (stat: string) =>
   stat.replace(" Direction", "").replace(" Effectiveness", "");
+// Golden Tricorn has the word at the end.
+const plain = (p: Plug) => p.name.replace(/^Enhanced | Enhanced$/, "");
+// Shaped weapons list two masterworks per stat under one name.
+const tiered = (p: Plug) =>
+  p.name.startsWith("Masterworked: ") &&
+  !!p.description?.includes("equal to the weapon's tier");
 // A frame keeps one name everywhere. Its card says when it is enhanced.
 export const title = (p: Plug) =>
   p.category?.includes("intrinsic")
-    ? p.name.replace(/^Enhanced /, "")
-    : (p.enhanced && !p.name.startsWith("Enhanced ") ? "Enhanced " : "") +
-      p.name;
+    ? plain(p)
+    : (p.enhanced && plain(p) === p.name ? "Enhanced " : "") +
+      p.name +
+      (tiered(p) ? " (tiered)" : "");
 export const options = (s: Socket): Plug[] => [
   s,
   ...s.reusablePlugs.filter((a) => a.plugHash !== s.plugHash && a.isVisible),
 ];
 
-const plain = (p: Plug) => p.name.replace(/^Enhanced /, "");
 const blank = (p: Plug) =>
   !p.plugHash || /^Empty .+ Socket$|^Random Masterwork$/.test(p.name);
 // The enhanced copy of a perk in the same pool. A definition lists both.
@@ -201,9 +207,9 @@ function faces(item: Item, s: Socket, mods: Mod[] = []) {
       if (p.enhanced && item.location === "catalog") continue;
       if (mw && !fits(item, p)) continue;
     }
-    const key = mw
-      ? p.name
-      : [title(p), p.description, JSON.stringify(p.investments)].join("|");
+    const key = [title(p), p.description, JSON.stringify(p.investments)].join(
+      "|",
+    );
     if (!known.has(key) || p === active) known.set(key, p);
   }
   return Array.from(known.values());
@@ -383,7 +389,7 @@ export function useSocketBoard({
         onClick={() => pick(slot, plug)}
       >
         <Face plug={plug} round={round} />
-        {plug.enhanced && (
+        {(plug.enhanced || tiered(plug)) && (
           <ChevronsUp className="perk-enhanced" size={13} aria-hidden="true" />
         )}
         {picked && (

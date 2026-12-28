@@ -8,8 +8,8 @@ import {
   type ReactNode,
 } from "react";
 
-// Sibling markup keeps Preview next in the tab order and inside the native
-// dialog. Share the open ID across both columns or across the entire board.
+// The card is a sibling, so it stays inside the native dialog. Share the open ID
+// across both columns or across the entire board.
 export function usePlugPopover() {
   const [active, setActive] = useState<string>();
   return { active, setActive };
@@ -30,23 +30,12 @@ export function PlugButton({
   const open = active === id;
   const anchor = useRef<HTMLButtonElement>(null);
   const card = useRef<HTMLElement>(null);
-  const leave = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const cancel = () => clearTimeout(leave.current);
-  const show = () => {
-    cancel();
-    setActive(id);
-  };
+  const over = useRef(false);
+  const [touch, setTouch] = useState(false);
+  const show = () => setActive(id);
   const hide = useCallback(() => {
     setActive((current) => (current === id ? undefined : current));
   }, [id, setActive]);
-  function depart(e: React.PointerEvent) {
-    if (!open || e.pointerType === "touch") return;
-    cancel();
-    // Allow crossing the small gap to the action, even diagonally.
-    leave.current = setTimeout(() => {
-      if (!card.current?.contains(document.activeElement)) hide();
-    }, 150);
-  }
   useLayoutEffect(() => {
     if (!open) return;
     const target = anchor.current!;
@@ -69,8 +58,27 @@ export function PlugButton({
       const above = rect.top - start - 12;
       const below = end - rect.bottom - 12;
       const height = Math.max(box.offsetHeight, box.scrollHeight + 2);
+      const fits = Math.max(above, below) >= height;
       const over = above >= height || above >= below;
       const space = over ? above : below;
+      // A mouse cannot scroll the card. On a low screen it goes beside instead,
+      // first on the side away from the art.
+      const width = box.offsetWidth;
+      const beside = [rect.left - 8 - width, rect.right + 8].find(
+        (x) => x >= left + 8 && x + width <= right - 8,
+      );
+      if (!fits && beside != null) {
+        const room = end - start - 16;
+        box.style.maxHeight = Math.max(1, room) + "px";
+        box.style.left = beside + "px";
+        box.style.top =
+          Math.max(
+            start + 8,
+            Math.min(rect.top, end - 8 - Math.min(height, room)),
+          ) + "px";
+        box.dataset.side = "beside";
+        return;
+      }
       box.style.maxHeight = Math.max(1, space) + "px";
       box.style.left =
         Math.max(
@@ -113,7 +121,6 @@ export function PlugButton({
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("focusin", outside, true);
     return () => {
-      cancel();
       observer?.disconnect();
       scroller?.removeEventListener("scroll", place);
       window.removeEventListener("resize", place);
@@ -132,10 +139,19 @@ export function PlugButton({
         aria-describedby={open ? id : undefined}
         data-studied={open || undefined}
         onFocus={show}
-        onPointerEnter={(e) => {
-          if (e.pointerType !== "touch") show();
+        onPointerDown={(e) => setTouch(e.pointerType === "touch")}
+        // A page can open or scroll under a pointer that is not moving.
+        onPointerMove={(e) => {
+          if (e.pointerType === "touch" || over.current) return;
+          if (!e.movementX && !e.movementY) return;
+          over.current = true;
+          setTouch(false);
+          show();
         }}
-        onPointerLeave={depart}
+        onPointerLeave={(e) => {
+          over.current = false;
+          if (e.pointerType !== "touch") hide();
+        }}
         onClick={(e) => {
           show();
           onClick?.(e);
@@ -149,13 +165,10 @@ export function PlugButton({
           id={id}
           className="effect"
           aria-label="Perk or mod details"
-          onPointerEnter={cancel}
-          onPointerLeave={depart}
-          onFocus={cancel}
-          onClick={(e) => {
-            if ((e.target as Element).closest("button"))
-              anchor.current?.focus({ preventScroll: true });
-          }}
+          // Only touch can reach the card, to scroll it or to tap it away. A
+          // mouse goes through it to the choices underneath.
+          data-touch={touch || undefined}
+          onClick={hide}
         >
           {detail()}
         </section>

@@ -8,11 +8,13 @@ import {
   details,
   noFilters,
   plan,
+  rarities,
   read,
   request,
   searches,
   Store,
   toggled,
+  types,
 } from "./database-data";
 import { frameOf } from "./marks";
 import { Planner } from "./planner";
@@ -26,6 +28,8 @@ const ODDS = 2194955522;
 let root: Root;
 let wide: boolean;
 let offline: boolean;
+let broken: string;
+let delay: number;
 let calls: URLSearchParams[];
 const text = (selector: string) =>
   document.querySelector(selector)?.textContent?.replace(/\s+/g, " ") ?? "";
@@ -90,6 +94,8 @@ const searchCalls = () => calls.filter((c) => !c.has("hash"));
 beforeEach(() => {
   wide = true;
   offline = false;
+  broken = "";
+  delay = 1;
   calls = [];
   searches.clear();
   details.clear();
@@ -108,9 +114,10 @@ beforeEach(() => {
     const params = new URL(url, "http://localhost").searchParams;
     if (!url.includes("/catalog")) return Response.json({}, { status: 401 });
     calls.push(params);
-    await new Promise((done) => setTimeout(done, 1));
+    await new Promise((done) => setTimeout(done, delay));
     if (init?.signal?.aborted) throw new DOMException("", "AbortError");
-    if (offline) return Response.json({}, { status: 500 });
+    if (offline || (broken && params.get("offset") === broken))
+      return Response.json({}, { status: 500 });
     const hash = params.get("hash");
     return Response.json(
       hash
@@ -263,6 +270,119 @@ describe("Database list", () => {
   });
 });
 
+describe("Database list, on a bad day", () => {
+  it("offers the rest of a page again when a later part fails", async () => {
+    await open();
+    broken = "80";
+    await fill("Items per page", "120");
+    await until(() => document.querySelector(".entries-rest"));
+    const list = document.querySelector<HTMLElement>(".entries")!;
+    expect(rows()).toHaveLength(80);
+    expect(list.style.getPropertyValue("--missing")).toBe("0");
+    expect(text(".browser-foot")).toContain("1–80 of 8,237");
+    broken = "";
+    delay = 20;
+    await press(/^Retry/);
+    expect(list.getAttribute("aria-busy")).toBe("true");
+    await until(() => rows().length === 120);
+    expect(document.querySelector(".entries-rest")).toBeNull();
+    expect(list.getAttribute("aria-busy")).toBe("false");
+  });
+
+  it("opens the first match when Enter comes before the answer", async () => {
+    await open();
+    delay = 20;
+    await act(async () => button(/^Void$/).focus());
+    await key("/");
+    await fill("Search Database", "sunshot");
+    await key("Enter");
+    expect(location.search).toBe("?view=catalog");
+    await until(() => text(".item-screen h1") === "Sunshot");
+  });
+
+  it("keeps an Enter in the search box from pressing Back", async () => {
+    await open();
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      document
+        .querySelector('[aria-label="Search Database"]')!
+        .dispatchEvent(enter);
+    });
+    expect(location.search).toContain("item=" + rows()[0].dataset.hash);
+    expect(enter.defaultPrevented).toBe(true);
+  });
+
+  it("forgets that Enter once the search changes", async () => {
+    await open();
+    delay = 40;
+    await act(async () => button(/^Void$/).focus());
+    await key("/");
+    await fill("Search Database", "sunshot");
+    await key("Enter");
+    await fill("Search Database", "fatebringer");
+    await until(() => text(".entry strong") === "Fatebringer");
+    await wait(60);
+    expect(document.querySelector(".item-screen")).toBeNull();
+  });
+
+  it("keeps focus near a filter that was removed", async () => {
+    await open();
+    await press(/^Solar$/);
+    await press(/^Primary$/);
+    const chip = button(/^Remove Element/);
+    await act(async () => {
+      chip.focus();
+      chip.click();
+    });
+    expect(document.activeElement).toBe(button(/^Remove Ammo/));
+    await act(async () => button(/^Remove Ammo/).click());
+    expect(document.activeElement!.getAttribute("aria-label")).toBe(
+      "Search Database",
+    );
+    await press(/^Solar$/);
+    await act(async () => {
+      button(/^Clear filters/).focus();
+      button(/^Clear filters/).click();
+    });
+    expect(document.activeElement!.getAttribute("aria-label")).toBe(
+      "Search Database",
+    );
+  });
+
+  it("goes back once for two presses", async () => {
+    await open();
+    const row = rows()[0];
+    await act(async () => row.click());
+    await until(() => document.querySelector(".item-screen"));
+    const back = vi.spyOn(history, "back");
+    await act(async () => {
+      button(/^Close item details/).click();
+      button(/^Close item details/).click();
+    });
+    expect(back).toHaveBeenCalledTimes(1);
+    await until(() => !document.querySelector(".item-screen"));
+    await act(async () => row.click());
+    await until(() => document.querySelector(".item-screen"));
+    await press(/^Close item details/);
+    await until(() => !document.querySelector(".item-screen"));
+  });
+
+  it("names every weapon type in the filters", async () => {
+    await open();
+    await press(/^Filters/);
+    expect(
+      Array.from(
+        document.querySelectorAll('[data-group="type"] button'),
+        (b) => b.textContent,
+      ),
+    ).toEqual(types);
+  });
+});
+
 describe("Database requests", () => {
   const slow = () => {
     const signals: AbortSignal[] = [];
@@ -329,6 +449,24 @@ describe("Database requests", () => {
   });
 });
 
+describe("Database filters", () => {
+  it.each([
+    ...types.map((v) => ["type", v] as const),
+    ...rarities.map((v) => ["rarity", v] as const),
+  ])("find only their own %s: %s", (group, value) => {
+    const { key, keep } = request({ ...noFilters, [group]: value });
+    const params = new URLSearchParams(key);
+    const found = new Set<string>();
+    for (let offset = 0, count = 1; offset < count; offset += 40) {
+      const page = catalogSearch(params.get("q")!, [], "", offset);
+      count = page.count;
+      for (const row of page.results)
+        if (!keep || keep(row)) found.add(row[group]);
+    }
+    expect([...found]).toEqual([value]);
+  });
+});
+
 describe("Database item page", () => {
   const column = (name: string) =>
     Array.from(document.querySelectorAll(".perk-column")).find((c) =>
@@ -381,6 +519,30 @@ describe("Database item page", () => {
     expect(masterworks.length).toBeGreaterThan(3);
     expect(new Set(masterworks).size).toBe(masterworks.length);
     expect(names.some((n) => /^Tier \d/.test(n))).toBe(false);
+  });
+
+  it("keeps the masterwork that adds stats by tier apart", async () => {
+    await open("&item=" + ODDS);
+    await until(() => document.querySelector(".mod-row"));
+    const name = "Masterworked: Stability";
+    await act(async () => button(RegExp("^" + name + " · ")).focus());
+    expect(text(".effect")).not.toContain("weapon's tier");
+    const other = button(RegExp("^" + name + " \\(tiered\\) · "));
+    await act(async () => other.click());
+    expect(text(".effect")).toContain("equal to the weapon's tier");
+    expect(other.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("pairs Golden Tricorn with its enhanced version", async () => {
+    const plugs = catalogDetail(2198166292)!.item.sockets.flatMap(
+      (s) => s.reusablePlugs,
+    );
+    const enhanced = plugs.find((p) => p.plugHash === 4290541820)!;
+    expect(title(enhanced)).toBe("Golden Tricorn Enhanced");
+    await open("&item=2198166292");
+    await until(() => document.querySelector(".perk-column"));
+    await act(async () => button(/^Golden Tricorn/).focus());
+    expect(text(".effect-enhanced")).toContain("improved duration");
   });
 
   it("explains the enhanced version in the card of the perk", async () => {

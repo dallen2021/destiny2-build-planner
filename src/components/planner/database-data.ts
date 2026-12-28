@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { catalogDetail, catalogSearch } from "@/lib/planner/catalog";
+import { weaponIcons } from "./game-icons";
 
 // Every Database request goes through this file, so another source can take
 // over without touching the page.
@@ -131,6 +132,13 @@ export function toggled(f: Filters, group: Group, value: string): Filters {
   if (next.kind) next.kind = kind;
   return next;
 }
+export const types = Object.keys(weaponIcons);
+export const rarities = ["Exotic", "Legendary", "Rare", "Uncommon", "Common"];
+const fold = (value: string) => value.toLowerCase().replaceAll(" ", "");
+// The server matches parts of a word, so "fusion rifle" also finds linear
+// fusion rifles, "machine gun" submachine guns and "common" uncommon.
+const loose = (value: string, all: string[]) =>
+  !!value && all.some((o) => o !== value && fold(o).includes(fold(value)));
 type Request = { key: string; keep?: (row: Row) => boolean };
 export function request(f: Filters): Request {
   const parts = tokens
@@ -139,15 +147,14 @@ export function request(f: Filters): Request {
   // The server reads the first 100 characters.
   const q = [...parts, f.text.trim()].filter(Boolean).join(" ").slice(0, 100);
   const key = new URLSearchParams({ q, kind: f.kind, perks: f.perks.trim() });
-  // The server matches parts of a word: "fusion rifle" also finds linear fusion
-  // rifles and "common" finds uncommon. Those two are sorted out here.
-  const loose = f.type === "Fusion Rifle" || f.rarity === "Common";
   return {
     key: key.toString(),
-    keep: loose
-      ? (r) =>
-          (!f.type || r.type === f.type) && (!f.rarity || r.rarity === f.rarity)
-      : undefined,
+    keep:
+      loose(f.type, types) || loose(f.rarity, rarities)
+        ? (r) =>
+            (!f.type || r.type === f.type) &&
+            (!f.rarity || r.rarity === f.rarity)
+        : undefined,
   };
 }
 const chunkKey = (key: string, offset: number) => key + "&offset=" + offset;
@@ -271,9 +278,10 @@ export function useResults(
   return {
     result: now ?? last,
     stale: !now,
-    failed:
-      !now &&
-      needed.split(",").some((o) => searches.failed(chunkKey(req.key, +o))),
+    // With part of the page on hand this can be true while stale is not.
+    failed: needed
+      .split(",")
+      .some((o) => searches.failed(chunkKey(req.key, +o))),
     retry: () => again(attempt + 1),
   };
 }

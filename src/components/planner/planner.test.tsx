@@ -128,6 +128,18 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
+it("shows account messages on the Database too", async () => {
+  partial = true;
+  await open(entry("a"));
+  await press(/^Database/);
+  const notice = document.querySelector(".notice")!;
+  expect(notice.textContent).toContain("Partial inventory");
+  expect(notice.closest("[hidden]")).toBeNull();
+  expect(
+    document.querySelector(".title-row")!.closest("[hidden]"),
+  ).toBeTruthy();
+});
+
 it("does not save a build while one of its weapons is missing", async () => {
   await open(entry("a"));
   expect(text(".draft-state")).toBe("Saved");

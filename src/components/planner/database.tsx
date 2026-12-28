@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -9,6 +10,7 @@ import {
   useSyncExternalStore,
   type CSSProperties,
   type KeyboardEvent,
+  type MouseEvent,
   type PointerEvent,
   type ReactNode,
 } from "react";
@@ -28,8 +30,10 @@ import { parseRoll, rollLink } from "@/lib/planner/roll-link";
 import {
   artPath,
   noFilters,
+  rarities,
   SIZES,
   toggled,
+  types,
   useDetail,
   usePageSize,
   useResults,
@@ -52,7 +56,6 @@ import "./database.css";
 const elements = ["Kinetic", "Arc", "Solar", "Void", "Stasis", "Strand"];
 const slots = ["Helmet", "Gauntlets", "Chest", "Legs", "Class Item"];
 const classes = ["Titan", "Hunter", "Warlock"];
-const rarities = ["Exotic", "Legendary", "Rare", "Uncommon", "Common"];
 const groups: [Group, string][] = [
   ["element", "Element"],
   ["ammo", "Ammo"],
@@ -80,7 +83,7 @@ function Toggles({
   values: string[];
   filters: Filters;
   pick: (group: Group, value: string) => void;
-  // Icon only, so the button takes the value as its name.
+  // Has an icon, so the button takes the value as its name.
   face?: (value: string) => ReactNode;
 }) {
   return (
@@ -444,6 +447,11 @@ export function Database({
   const landing = useRef<DOMRect | undefined>(undefined);
   // Keys scroll rows under a pointer that is not moving.
   const byKey = useRef(false);
+  // Enter was pressed before the answer came.
+  const eager = useRef(false);
+  const leaving = useRef(false);
+  // Which filter chip was just removed.
+  const removed = useRef<{ at: number; byKey: boolean } | undefined>(undefined);
 
   const hash = params?.get("item");
   const { result, stale, failed, retry } = useResults(
@@ -467,6 +475,7 @@ export function Database({
   }, [items]);
 
   const arrive = useCallback((next: URLSearchParams) => {
+    leaving.current = false;
     const art = document.querySelector(".item-screen .art-frame");
     landing.current =
       !next.get("item") && art && matchMedia(wide).matches
@@ -528,7 +537,28 @@ export function Database({
     return () => document.removeEventListener("keydown", slash);
   }, []);
 
+  // The pressed control is gone by now, so focus moves on to the next one. A tap
+  // does not go to the search box, which would open the keyboard.
+  useLayoutEffect(() => {
+    if (!removed.current) return;
+    const { at, byKey } = removed.current;
+    removed.current = undefined;
+    const left = root.current!.querySelectorAll<HTMLElement>(".filter-chip");
+    if (left.length) left[Math.min(at, left.length - 1)].focus();
+    else if (byKey) finder.current?.focus();
+  }, [filters]);
+  const openFirst = useEffectEvent(() => {
+    if (!eager.current || !rows.length) return;
+    eager.current = false;
+    focusRow(0);
+    open(rows[0].hash);
+  });
+  useEffect(() => {
+    if (!stale) openFirst();
+  }, [stale, result]);
+
   function show(next: Filters, typed = false) {
+    eager.current = false;
     change(next);
     type(typed);
     turnTo(0);
@@ -564,8 +594,12 @@ export function Database({
     arrive(new URLSearchParams(location.search));
   }
   function close() {
-    if (history.state?.armory) history.back();
-    else {
+    // Going back takes a moment, and a second press must not go back again.
+    if (leaving.current) return;
+    if (history.state?.armory) {
+      leaving.current = true;
+      history.back();
+    } else {
       history.replaceState({ ...history.state }, "", "/?view=catalog");
       arrive(new URLSearchParams());
     }
@@ -611,7 +645,18 @@ export function Database({
   const chips = groups.filter(([group]) => filters[group]);
   const filtering = chips.length + asked.length;
   const hidden = filtering - (filters.element ? 1 : 0) - (filters.ammo ? 1 : 0);
-  const clear = () => show({ ...noFilters });
+  const gone = (e: MouseEvent<HTMLElement>) => {
+    removed.current = {
+      at: Array.from(
+        root.current!.querySelectorAll<HTMLElement>(".filter-chip"),
+      ).indexOf(e.currentTarget),
+      byKey: !e.detail,
+    };
+  };
+  const clear = (e: MouseEvent<HTMLElement>) => {
+    gone(e);
+    show({ ...noFilters });
+  };
   const armor = filters.kind === "armor";
   const icon = (paths: Record<string, string>) =>
     function Glyph(value: string) {
@@ -621,10 +666,13 @@ export function Database({
         </span>
       );
     };
+  // Part of the page is on hand and the rest failed.
+  const short = failed && !stale;
   // Keeps the length of the list steady while its later parts arrive.
-  const missing = result?.done
-    ? 0
-    : Math.min(size, (result?.count ?? 0) - page * size) - rows.length;
+  const missing =
+    result?.done || short
+      ? 0
+      : Math.min(size, (result?.count ?? 0) - page * size) - rows.length;
   return (
     <section className="database" aria-label="Database" ref={root}>
       <GlyphFilter />
@@ -633,7 +681,7 @@ export function Database({
           <div className="browser-title">
             <h1>Database</h1>
             <span role="status">
-              {result && !failed
+              {result && !(failed && stale)
                 ? result.count.toLocaleString("en") +
                   (result.count === 1 ? " item" : " items")
                 : ""}
@@ -655,10 +703,20 @@ export function Database({
                   e.preventDefault();
                   focusRow(at);
                 }
-                if (e.key === "Enter" && active && !stale) {
+                if (e.key === "Escape") eager.current = false;
+                if (e.key !== "Enter") return;
+                // The same press would go on to the Back button of the page.
+                e.preventDefault();
+                if (stale) {
+                  eager.current = true;
+                  type(false);
+                } else if (active) {
                   focusRow(at);
                   open(active.hash);
                 }
+              }}
+              onBlur={() => {
+                eager.current = false;
               }}
             />
             <kbd aria-hidden="true">/</kbd>
@@ -725,10 +783,15 @@ export function Database({
                 <Toggles
                   group="type"
                   label="Weapon type"
-                  values={Object.keys(weaponIcons)}
+                  values={types}
                   filters={filters}
                   pick={toggle}
-                  face={icon(weaponIcons)}
+                  face={(v) => (
+                    <>
+                      {icon(weaponIcons)(v)}
+                      <small>{v}</small>
+                    </>
+                  )}
                 />
               )}
               {filters.kind !== "weapon" && (
@@ -795,7 +858,10 @@ export function Database({
                   className="filter-chip"
                   key={group}
                   aria-label={"Remove " + label + ": " + filters[group]}
-                  onClick={() => toggle(group, filters[group])}
+                  onClick={(e) => {
+                    gone(e);
+                    toggle(group, filters[group]);
+                  }}
                 >
                   {filters[group]} <X size={12} aria-hidden="true" />
                 </button>
@@ -805,12 +871,13 @@ export function Database({
                   className="filter-chip"
                   key={i + perk}
                   aria-label={"Remove perk: " + perk}
-                  onClick={() =>
+                  onClick={(e) => {
+                    gone(e);
                     show({
                       ...filters,
                       perks: asked.filter((_, n) => n !== i).join(", "),
-                    })
-                  }
+                    });
+                  }}
                 >
                   {perk} <X size={12} aria-hidden="true" />
                 </button>
@@ -821,7 +888,7 @@ export function Database({
             </div>
           )}
         </div>
-        {failed ? (
+        {failed && stale ? (
           <div className="blank" role="alert">
             <h3>Couldn’t load the Database</h3>
             <p>Check your connection and try again.</p>
@@ -842,7 +909,7 @@ export function Database({
             className="entries"
             role="list"
             aria-label="Items"
-            aria-busy={stale}
+            aria-busy={stale || (!result?.done && !failed)}
             ref={list}
             data-stale={(stale && !!result) || undefined}
             style={{ "--missing": Math.max(0, missing) } as CSSProperties}
@@ -885,6 +952,20 @@ export function Database({
                     <span />
                   </li>
                 ))}
+            {short && (
+              <li className="entries-rest">
+                <span role="alert">Couldn’t load the rest of this page.</span>
+                <button
+                  className="ghost"
+                  onClick={() => {
+                    focusRow(rows.length - 1);
+                    retry();
+                  }}
+                >
+                  Retry
+                </button>
+              </li>
+            )}
           </ul>
         )}
         <div className="browser-foot">
@@ -902,7 +983,9 @@ export function Database({
                 ? page * size +
                   1 +
                   "–" +
-                  Math.min((page + 1) * size, result.count) +
+                  (short
+                    ? page * size + rows.length
+                    : Math.min((page + 1) * size, result.count)) +
                   " of " +
                   result.count.toLocaleString("en")
                 : "0 of 0"}

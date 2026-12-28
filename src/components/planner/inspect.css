@@ -82,7 +82,8 @@
 .planner .art-frame {
   position: absolute;
   top: 0;
-  right: 0;
+  /* In some pictures the weapon touches the right edge. */
+  right: 5%;
   z-index: 0;
   width: var(--art);
   aspect-ratio: 16/9;
@@ -96,7 +97,7 @@
   object-fit: cover;
   mask:
     linear-gradient(#0000, #0004 7%, #000c 17%, #000 26% 74%, #0009 85%, #0000),
-    linear-gradient(90deg, #0000 2%, #0004 14%, #000 32% 94%, #0008);
+    linear-gradient(90deg, #0000 2%, #0004 14%, #000 32% 90%, #000c 96%, #0000);
   mask-composite: intersect;
 }
 .planner .no-art {
@@ -571,6 +572,9 @@
   border-top: 2px solid var(--gold);
   background: #131b27;
   animation: page-in 0.08s ease-out;
+}
+.planner .effect:not([data-touch]) {
+  pointer-events: none;
 }
 .planner .effect-title {
   display: flex;
@@ -1119,6 +1123,7 @@
     padding-block: 0 20px;
   }
   .planner .art-frame {
+    right: 0;
     left: 0;
     width: auto;
     height: var(--strip);
