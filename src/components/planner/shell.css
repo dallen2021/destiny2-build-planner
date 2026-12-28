@@ -288,51 +288,54 @@ body:has(.planner) main {
     transform: rotate(360deg);
   }
 }
-.planner .toast {
+/* Messages at the foot of the page, one above the other. */
+.planner .foot-notes {
   position: fixed;
   bottom: calc(var(--tabs) + 20px);
   left: 50%;
   z-index: 20;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: max-content;
   max-width: calc(100vw - 28px);
-  padding: 11px 18px;
   transform: translateX(-50%);
+  pointer-events: none;
+}
+@media (max-width: 1100px) {
+  .planner:has(.quickbar) .foot-notes {
+    bottom: calc(var(--tabs) + 84px);
+  }
+}
+.planner:has(.pair-rail) .foot-notes {
+  bottom: calc(var(--tabs) + 160px);
+}
+.planner .toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 18px;
   border: 1px solid var(--good);
   border-radius: 2px;
   background: var(--raised);
   box-shadow: 0 10px 40px #000b;
-  pointer-events: none;
-}
-@media (max-width: 1100px) {
-  .planner:has(.quickbar) .toast {
-    bottom: calc(var(--tabs) + 84px);
-  }
-}
-.planner:has(.pair-rail) .toast {
-  bottom: calc(var(--tabs) + 140px);
 }
 /* How a move in game went, once its popup is closed. */
 .planner .move-bar .move-note {
-  position: fixed;
-  bottom: calc(var(--tabs) + 20px);
-  left: 50%;
-  z-index: 20;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 16px;
-  width: max-content;
-  max-width: min(560px, calc(100vw - 28px));
+  max-width: 560px;
   padding: 11px 18px;
-  transform: translateX(-50%);
   border: 1px solid var(--line-strong);
   border-radius: 2px;
   background: var(--raised);
+  box-shadow: 0 10px 40px #000b;
+  pointer-events: auto;
 }
-.planner .move-bar p {
+.planner .move-bar .move-note p {
   flex: 0 1 auto;
 }
 .planner .move-bar [data-tone="good"] {
@@ -345,15 +348,6 @@ body:has(.planner) main {
   min-height: 32px;
   color: var(--gold);
   text-decoration: underline;
-}
-.planner:has(.pair-rail) .move-bar .move-note,
-.planner:has(.move-bar .move-note) .toast {
-  bottom: calc(var(--tabs) + 140px);
-}
-@media (max-width: 1100px) {
-  .planner:has(.quickbar) .move-bar .move-note {
-    bottom: calc(var(--tabs) + 84px);
-  }
 }
 @media (pointer: coarse) {
   .planner .move-note :is(button, a) {

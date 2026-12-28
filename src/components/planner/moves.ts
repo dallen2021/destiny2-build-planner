@@ -37,6 +37,8 @@ export type Move = {
   // Steps Bungie said yes to.
   confirmed: number;
   failure?: ItemActionFailure;
+  // Seconds Bungie asked for before the next request, while they pass.
+  wait?: number;
   // "unsure" waits for the user, because the inventory does not show it yet.
   state: "sending" | "checking" | "unsure" | "settled";
 };
@@ -45,6 +47,45 @@ export type Move = {
 export const gap = 100;
 const pause = (ms: number) =>
   new Promise((done) => setTimeout(done, Math.min(ms, 2 ** 31 - 1)));
+
+// How long Bungie asked for calm. It holds back every read and write.
+export function useWait() {
+  const end = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [waiting, wait] = useState(false);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const left = useCallback(() => Math.max(0, end.current - Date.now()), []);
+  const hold = useCallback((ms: number) => {
+    if (!(Date.now() + ms > end.current)) return;
+    end.current = Date.now() + ms;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(
+      function check() {
+        const rest = end.current - Date.now();
+        if (rest > 0) timer.current = setTimeout(check, Math.min(rest, 6e4));
+        else wait(false);
+      },
+      Math.min(ms, 6e4),
+    );
+    wait(true);
+  }, []);
+  return { waiting, left, hold };
+}
+
+// "Titan", or "Titan 550" when there are two of them.
+export function guardianName(characters: CharacterSummary[], id: string) {
+  const me = characters.find((c) => c.id === id);
+  if (!me) return "Guardian";
+  const same = characters.filter((c) => c.className === me.className);
+  if (same.length < 2) return me.className;
+  const tied =
+    me.light == null || same.some((c) => c !== me && c.light === me.light);
+  return (
+    me.className +
+    (me.light == null ? "" : " " + me.light) +
+    (tied ? " (" + (same.indexOf(me) + 1) + ")" : "")
+  );
+}
 
 // Bungie sends more digits than a Date holds, so equal milliseconds compare
 // by the rest of the fraction.
@@ -146,10 +187,9 @@ function did(step: PopupStep, who: string) {
 }
 // What to tell the user, in one or two short sentences.
 export function describe(move: Move, characters: CharacterSummary[]) {
-  const { steps, confirmed, failure, state } = move;
-  const who = (step: PopupStep) =>
-    characters.find((c) => c.id === step.characterId)?.className ?? "Guardian";
-  if (state === "sending") {
+  const { steps, confirmed, failure, state, wait } = move;
+  const who = (step: PopupStep) => guardianName(characters, step.characterId);
+  if (state === "sending" && !wait) {
     const step = steps[Math.min(confirmed, steps.length - 1)];
     return (
       doing[step.action](who(step)) +
@@ -161,18 +201,17 @@ export function describe(move: Move, characters: CharacterSummary[]) {
   }
   const last = steps[confirmed - 1];
   const place = last && did(last, who(last)) + ".";
-  const wait =
-    failure?.retryAfter && state === "checking"
-      ? "Bungie asked for a " + failure.retryAfter + " second wait."
-      : "";
+  // The next step may have moved it on.
+  const lost = failure?.code === "unknown" && state !== "settled";
   return [
-    place,
+    place && lost
+      ? "Last confirmed: " + place[0].toLowerCase() + place.slice(1)
+      : place,
     failure?.message,
-    wait,
-    state === "checking" && !failure && "Refreshing your inventory…",
-    state === "unsure" &&
-      !failure &&
-      "Your inventory here hasn’t caught up yet.",
+    wait
+      ? "Bungie asked for a " + wait + " second wait."
+      : state === "checking" && !failure && "Refreshing your inventory…",
+    state === "unsure" && !lost && "Your inventory here hasn’t caught up yet.",
   ]
     .filter(Boolean)
     .join(" ");
@@ -186,12 +225,11 @@ export type Moves = {
   again: () => void;
   dismiss: () => void;
 };
-// reload returns the inventory it read, or nothing if that failed. hold keeps
-// every reload off for as long as Bungie asked.
+// reload returns the inventory it read, or nothing if that failed.
 export function useMoves(
   data: Snapshot | undefined,
   reload: () => Promise<Snapshot | undefined>,
-  hold: (ms: number) => void,
+  { waiting, left, hold }: ReturnType<typeof useWait>,
   reading: boolean,
 ): Moves {
   const [move, setMove] = useState<Move>();
@@ -213,18 +251,26 @@ export function useMoves(
     return () => window.removeEventListener("beforeunload", warn);
   }, [sending]);
 
-  const check = useCallback(
-    async (done: Move) => {
-      running.current = true;
-      setMove({ ...done, state: "checking" });
-      const latest = await reload();
-      running.current = false;
-      setMove(settle(done, latest));
-    },
-    [reload],
-  );
+  // Shows the wait Bungie asked for, and lets it pass.
+  async function rest(now: Move) {
+    if (!left()) return;
+    setMove({ ...now, wait: Math.ceil(left() / 1000) });
+    while (left()) await pause(left());
+    if (open.current) setMove(now);
+  }
+  async function check(done: Move) {
+    running.current = true;
+    const now: Move = { ...done, state: "checking" };
+    setMove(now);
+    await rest(now);
+    if (!open.current) return;
+    const latest = await reload();
+    running.current = false;
+    setMove(settle(done, latest));
+  }
   async function start(item: Item, target: GearActionTarget) {
-    if (!data || running.current || reading || move?.state === "unsure") return;
+    if (!data || running.current || reading || left()) return;
+    if (move?.state === "unsure") return;
     const plan = planGearAction({ data, itemId: item.id, target });
     if (!plan.ok || !plan.steps.length) return;
     running.current = true;
@@ -237,23 +283,17 @@ export function useMoves(
       state: "sending",
     };
     setMove(now);
-    let delay = 0;
     for (const step of plan.steps) {
-      if (now.confirmed) await pause(Math.max(gap, delay));
+      if (now.confirmed) await Promise.all([pause(gap), rest(now)]);
       if (!open.current) return;
       const reply = await send(step);
-      delay = (reply.retryAfter ?? 0) * 1000;
+      if (reply.retryAfter) hold(reply.retryAfter * 1000);
       if (!reply.ok) {
         now = { ...now, failure: reply };
         break;
       }
       now = { ...now, confirmed: now.confirmed + 1 };
       setMove(now);
-    }
-    if (delay) {
-      hold(delay);
-      setMove({ ...now, state: "checking" });
-      await pause(delay + 50);
     }
     if (open.current) await check(now);
   }
@@ -264,7 +304,9 @@ export function useMoves(
         : "Wait for the current move to finish."
       : reading
         ? "Your inventory is refreshing."
-        : undefined;
+        : waiting
+          ? "Bungie asked for a short wait. Try again soon."
+          : undefined;
   return {
     move,
     busy,

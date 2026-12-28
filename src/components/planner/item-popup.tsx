@@ -31,6 +31,7 @@ import {
   planGearAction,
   type GearActionTarget,
 } from "@/lib/destiny/item-actions";
+import { failure } from "@/lib/destiny/action-contract";
 import { ITEM_TAGS, type ItemTag } from "@/lib/destiny/tags";
 import { choice, replaceChoice } from "@/lib/planner/gear";
 import { selectedOption, type Item, type Mod } from "@/lib/planner/model";
@@ -46,7 +47,13 @@ import {
   Tier,
   whereabouts,
 } from "./marks";
-import { describe, type Move, type Moves, type Snapshot } from "./moves";
+import {
+  describe,
+  guardianName,
+  type Move,
+  type Moves,
+  type Snapshot,
+} from "./moves";
 import { ClassIcon, GameImage, Icon } from "./parts";
 import {
   options,
@@ -158,6 +165,8 @@ function Stats({ item, mods }: { item: Item; mods: Mod[] }) {
   );
 }
 
+const covering =
+  ".planner-modal[open], .item-screen[open], .item-popup[data-sheet]";
 // How the last in-game move went, in the popup or at the foot of the page.
 export function MoveNote({
   moves: { move, again, dismiss },
@@ -168,8 +177,9 @@ export function MoveNote({
   characters: CharacterSummary[];
   named?: boolean;
 }) {
-  // Good news leaves by itself. Anything else waits to be read.
-  const good = move?.state === "settled" && !move.failure;
+  // Good news leaves by itself, once no dialog is in front of it. Anything
+  // else waits to be read.
+  const good = !!move && settledWell(move);
   const leave = useEffectEvent(dismiss);
   // The button pressed is about to go, so focus moves to what holds it.
   function press(e: MouseEvent<HTMLElement>, act: () => void) {
@@ -180,9 +190,11 @@ export function MoveNote({
     act();
   }
   useEffect(() => {
-    if (!good || !named) return;
-    const id = setTimeout(() => leave(), 4000);
-    return () => clearTimeout(id);
+    if (!good) return;
+    const id = setInterval(() => {
+      if (!named || !document.querySelector(covering)) leave();
+    }, 4000);
+    return () => clearInterval(id);
   }, [good, named]);
   if (!move) return null;
   const unsure = move.state === "unsure";
@@ -204,6 +216,7 @@ export function MoveNote({
     </div>
   );
 }
+const settledWell = (move: Move) => move.state === "settled" && !move.failure;
 const tone = ({ state, failure }: Move) =>
   failure || state === "unsure"
     ? "warn"
@@ -222,6 +235,7 @@ export function ItemPopup({
   anchor,
   characters,
   character,
+  active,
   roll,
   inDraft,
   standing,
@@ -243,6 +257,8 @@ export function ItemPopup({
   characters: CharacterSummary[];
   // The class the open build is for.
   character: number | null;
+  // The Guardian picked on the page.
+  active: string;
   // The perks this build already plans for this copy.
   roll: Mod[];
   inDraft: boolean;
@@ -272,8 +288,13 @@ export function ItemPopup({
   const [tip, showTip] = useState<Tip>();
   const [pane, open] = useState<"tags" | "fuel">();
   // Why the move just pressed can't be made.
-  // It goes as soon as the current move gets any further.
-  const [why, explain] = useState<{ text: string; move?: Move }>();
+  // It goes as soon as anything it was based on changes.
+  const [why, explain] = useState<{
+    text: string;
+    move?: Move;
+    busy?: string;
+    data: Snapshot;
+  }>();
   const mods = overlay(roll, picks, item);
   const changed = !sameMods(roll, mods);
   const gear = isGear(item);
@@ -339,7 +360,16 @@ export function ItemPopup({
     }
     place();
     window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
+    // What a move has to say can make it taller.
+    const watch =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(place);
+    watch?.observe(dialog);
+    return () => {
+      window.removeEventListener("resize", place);
+      watch?.disconnect();
+    };
     // A new item object means a sync, which can move the tile.
   }, [anchor, asSheet, pane, item]);
 
@@ -454,18 +484,31 @@ export function ItemPopup({
       </button>
     );
   }
-  const refusal = why && why.move === moves.move ? why.text : "";
-  const off = data.itemActions === "off";
+  const again =
+    data.itemActions === "reauth" ? failure("reauth").message : undefined;
+  const refusal =
+    why &&
+    why.move === moves.move &&
+    why.busy === moves.busy &&
+    why.data === data
+      ? why.text
+      : moves.move && !settledWell(moves.move)
+        ? undefined
+        : again;
+  // The last move is still told after the server switches moves off.
+  const off = data.itemActions === "off" && !moves.move;
   const ownerId = item.location === "vault" ? undefined : item.characterId;
   // The Guardian an action goes through when it isn't about one.
-  const via =
-    ownerId ?? characters.find((c) => c.classType === character)?.id ?? "";
+  const via = ownerId ?? active;
   function obstacle(target: GearActionTarget) {
     const guardian = characters.find((c) => c.id === target.characterId);
+    const name = guardianName(characters, target.characterId);
     const here = ownerId === target.characterId;
+    if (target.location === "lock" && item.missingState)
+      return "Bungie didn’t send the lock state. Refresh to try again.";
     if (target.location === "equipped" || target.location === "carried") {
       if (here && item.isEquipped)
-        return "Already equipped on your " + guardian?.className + ".";
+        return "Already equipped on your " + name + ".";
       if (
         target.location === "equipped" &&
         item.kind === "armor" &&
@@ -480,8 +523,13 @@ export function ItemPopup({
     if (plan.steps.length) return moves.busy ?? "";
     return target.location === "vault"
       ? "Already in the vault."
-      : "Already on your " + guardian?.className + ".";
+      : "Already on your " + name + ".";
   }
+  const lock = item.missingState
+    ? "Lock unknown"
+    : item.state.locked
+      ? "Unlock"
+      : "Lock";
   function move(
     label: string,
     target: GearActionTarget,
@@ -495,10 +543,14 @@ export function ItemPopup({
         disabled={off}
         // Stays reachable, so it can say why and keeps focus during a move.
         aria-disabled={!!issue || undefined}
-        aria-label={label + (issue ? ". " + issue : "")}
+        aria-label={label}
         title={issue || label}
         onClick={() => {
-          explain(issue ? { text: issue, move: moves.move } : undefined);
+          explain(
+            issue
+              ? { text: issue, move: moves.move, busy: moves.busy, data }
+              : undefined,
+          );
           if (!issue) moves.start(item, target);
         }}
       >
@@ -599,11 +651,12 @@ export function ItemPopup({
               </div>
               <div
                 className="pop-moves"
+                data-on={!off || undefined}
                 role="group"
                 aria-label="In-game moves"
               >
                 {move(
-                  item.state.locked ? "Unlock" : "Lock",
+                  lock,
                   {
                     location: "lock",
                     characterId: via,
@@ -615,11 +668,7 @@ export function ItemPopup({
                     ) : (
                       <LockKeyholeOpen size={16} aria-hidden="true" />
                     )}
-                    {item.missingState
-                      ? "Lock unknown"
-                      : item.state.locked
-                        ? "Unlock"
-                        : "Lock"}
+                    {lock}
                   </>,
                 )}
                 {move(
@@ -637,13 +686,19 @@ export function ItemPopup({
                 ).map(([verb, location]) => (
                   <div key={verb}>
                     <span>{verb}</span>
-                    {characters.map((c) =>
-                      move(
-                        verb + " " + c.className,
+                    {characters.map((c) => {
+                      const name = guardianName(characters, c.id);
+                      return move(
+                        verb + " " + name,
                         { location, characterId: c.id },
-                        <ClassIcon cls={c.classType} />,
-                      ),
-                    )}
+                        <>
+                          <ClassIcon cls={c.classType} />
+                          {name !== c.className && (
+                            <small>{name.slice(c.className.length + 1)}</small>
+                          )}
+                        </>,
+                      );
+                    })}
                   </div>
                 ))}
                 {off ? (
@@ -655,6 +710,11 @@ export function ItemPopup({
                   // Always here, so screen readers hear what changes in it.
                   <div role="status" className="move-status">
                     {refusal && <p>{refusal}</p>}
+                    {refusal && refusal === again && (
+                      <a className="move-link" href="/api/auth/login">
+                        Sign in again
+                      </a>
+                    )}
                     {/* A finished move makes way for a newer answer. */}
                     {!(refusal && moves.move?.state === "settled") && (
                       <MoveNote

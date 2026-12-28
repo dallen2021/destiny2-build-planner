@@ -589,6 +589,7 @@ it("marks a planned mod and spends its energy", async () => {
           anchor={document.body}
           characters={SAMPLE.characters}
           character={chest.classType}
+          active=""
           roll={roll}
           inDraft
           buildName="Build"

@@ -9,7 +9,7 @@ import {
 } from "@/lib/destiny/action-contract";
 import { SAMPLE } from "@/lib/planner/sample";
 import type { Item } from "@/lib/planner/model";
-import { newer } from "./moves";
+import { guardianName, newer, settle, type Move } from "./moves";
 import { Planner } from "./planner";
 
 vi.mock("./stage3d", () => ({ Stage3D: () => null }));
@@ -31,6 +31,8 @@ type Reply = {
   // Whether Bungie did it, whatever it answered.
   done?: boolean;
   lost?: boolean;
+  // A newer inventory exists, whether or not anything moved.
+  newer?: boolean;
 };
 let root: Root;
 let server: {
@@ -50,6 +52,10 @@ let server: {
   // Keeps answering with the inventory from before.
   cached?: boolean;
   down?: boolean;
+  // Seconds a 429 on the inventory asks for.
+  limit?: number;
+  // An answer to the next read in place of the current inventory.
+  next?: object;
 };
 const sleep = (ms = 5) =>
   act(async () => new Promise((done) => setTimeout(done, ms)));
@@ -60,8 +66,8 @@ async function until(check: () => unknown, ms = 2500) {
 const popup = () => document.querySelector<HTMLElement>(".item-popup");
 const status = () =>
   (
-    document.querySelector(".pop-moves .move-status") ??
-    document.querySelector(".move-bar")
+    document.querySelector(".pop-moves [role=status]") ??
+    document.querySelector(".move-bar[role=status]")
   )?.textContent?.replace(/\s+/g, " ") ?? "";
 const button = (name: string) => {
   const found = Array.from(document.querySelectorAll("button")).find((b) =>
@@ -104,9 +110,10 @@ function apply(step: PopupStep) {
   });
   if (server.minted != null) server.minted++;
 }
+let people = characters;
 const payload = () => ({
   ...SAMPLE,
-  characters,
+  characters: people,
   items: server.items,
   membershipId: account,
   membershipType: 3,
@@ -171,6 +178,7 @@ async function open() {
 }
 
 beforeEach(() => {
+  people = characters;
   server = {
     items: [],
     minted: 1,
@@ -193,6 +201,17 @@ beforeEach(() => {
     if (!String(url).includes("item-actions")) {
       server.reads++;
       if (server.down) return Response.json({ error: "Down" }, { status: 502 });
+      if (server.limit)
+        return Response.json(
+          { error: "Bungie is busy." },
+          { status: 429, headers: { "Retry-After": "" + server.limit } },
+        );
+      await server.gate;
+      if (server.next) {
+        const next = server.next;
+        server.next = undefined;
+        return Response.json(next);
+      }
       if (!server.cached || !before) before = payload();
       return Response.json(before);
     }
@@ -204,6 +223,7 @@ beforeEach(() => {
     server.open--;
     const reply = server.replies.shift();
     if (!reply || reply.done) apply(step);
+    if (reply?.newer) server.minted!++;
     if (reply?.lost) throw new TypeError("network");
     return Response.json(reply?.body ?? { ok: true }, {
       status: reply?.status ?? 200,
@@ -468,4 +488,220 @@ it("switches everything off again when the server says so", async () => {
   await show();
   expect(button("Lock").disabled).toBe(true);
   expect(popup()!.textContent).toContain("Not switched on yet.");
+});
+
+it("keeps the result in view when moves are switched off halfway", async () => {
+  await show({ location: "carried", characterId: first.id });
+  server.replies = [undefined, refuse("off")];
+  await press(button("Pull to " + second.className));
+  server.actions = "off";
+  await until(() => status().includes("Dismiss"));
+  expect(status()).toContain("In the vault. In-game item actions are off.");
+  expect(blocked("Lock")).toBe(true);
+  await press(button("Dismiss"));
+  expect(popup()!.textContent).toContain("Not switched on yet.");
+});
+
+it.each([
+  ["Pull to " + first.className],
+  ["Equip on " + first.className],
+  ["Lock"],
+])("does not trust a newer inventory without the change: %s", async (name) => {
+  await show(
+    name.startsWith("Equip")
+      ? { location: "carried", characterId: first.id }
+      : {},
+  );
+  server.replies = [{ lost: true, newer: true }];
+  await press(button(name));
+  await until(() => status().includes("Check again"));
+  expect(status()).toContain("Could not confirm the action.");
+  expect(server.steps).toHaveLength(1);
+});
+
+it("confirms a move only from the same account", () => {
+  const data = {
+    ...payload(),
+    items: [{ ...SAMPLE.items[0], id: itemId, location: "vault" as const }],
+  };
+  const move: Move = {
+    id: itemId,
+    name: "Test Rifle",
+    steps: [
+      {
+        action: "transfer-to-vault",
+        membershipId: account,
+        characterId: first.id,
+        itemId,
+      },
+    ] as PopupStep[],
+    since: stamp(0),
+    confirmed: 1,
+    state: "checking",
+  };
+  expect(settle(move, data).state).toBe("settled");
+  expect(settle(move, { ...data, membershipId: "2" }).state).toBe("unsure");
+  expect(settle({ ...move, since: stamp(1) }, data).state).toBe("unsure");
+});
+
+it("stops when the account changes", async () => {
+  await show({ location: "carried", characterId: first.id });
+  server.replies = [undefined, refuse("account")];
+  await press(button("Equip on " + second.className));
+  await until(() => status().includes("Dismiss"));
+  expect(names()).toEqual(["transfer-to-vault", "transfer-to-character"]);
+  expect(status()).toContain("The selected Destiny account changed.");
+});
+
+it("stays blocked after a stopped move the inventory does not show yet", async () => {
+  await show({ location: "carried", characterId: first.id });
+  server.cached = true;
+  server.replies = [undefined, refuse("location")];
+  await press(button("Equip on " + second.className));
+  await until(() => status().includes("Check again"));
+  expect(status()).toContain("Your inventory here hasn’t caught up yet.");
+  expect(blocked("Send to vault")).toBe(true);
+  server.cached = false;
+  await press(button("Check again"));
+  await until(() => !blocked("Lock"));
+  expect(status()).toContain("In the vault. Go to orbit");
+});
+
+it("does not claim where an item is after a lost later answer", async () => {
+  await show({ location: "carried", characterId: first.id });
+  server.cached = true;
+  server.replies = [undefined, { lost: true, done: true }];
+  await press(button("Pull to " + second.className));
+  await until(() => status().includes("Check again"));
+  expect(status()).toContain("Last confirmed: in the vault.");
+});
+
+it("waits between steps and before reading when a success asks for it", async () => {
+  await show();
+  server.replies = [
+    { body: { ok: true, retryAfter: 1 }, done: true },
+    { body: { ok: true, retryAfter: 1 }, done: true },
+  ];
+  await press(button("Equip on " + first.className));
+  await until(() => status().includes("Bungie asked for a 1 second wait."));
+  expect(status()).toContain("On your " + first.className + ".");
+  await until(() => server.steps.length === 2);
+  expect(server.times[1] - server.times[0]).toBeGreaterThan(990);
+  await until(() => server.reads === 2);
+  expect(performance.now() - server.times[1]).toBeGreaterThan(990);
+  await until(() => status().startsWith("Equipped on your "));
+});
+
+it("sends nothing while Bungie asked the inventory to wait", async () => {
+  await show();
+  server.limit = 1;
+  await press(button("Refresh inventory"));
+  await open();
+  await until(() => server.reads === 2 && blocked("Lock"));
+  await press(button("Lock"));
+  expect(status()).toContain("Bungie asked for a short wait.");
+  expect(server.steps).toEqual([]);
+  server.limit = undefined;
+  await until(() => !blocked("Lock"));
+  // The reason is gone with the wait.
+  expect(status()).toBe("");
+});
+
+it("lets the wait pass before checking again", async () => {
+  await show();
+  server.limit = 1;
+  await press(button("Pull to " + first.className));
+  await until(() => status().includes("Check again"));
+  server.limit = undefined;
+  await press(button("Check again"));
+  expect(status()).toContain("Bungie asked for a 1 second wait.");
+  await until(() => status() === "On your " + first.className + ".");
+  expect(server.reads).toBe(3);
+});
+
+it("ignores an older inventory but not what it says about sign-in", async () => {
+  await show();
+  const old = { ...payload(), mintedAt: stamp(0), itemActions: "reauth" };
+  await press(button("Pull to " + first.className));
+  await until(() => status() === "On your " + first.className + ".");
+  server.next = old;
+  await press(button("Refresh inventory"));
+  await open();
+  await until(() => blocked("Lock"));
+  expect(popup()!.textContent).toContain(first.className + " ·");
+  // The way to sign in is there without pressing anything, and stays.
+  const link = () => popup()!.querySelectorAll('a[href="/api/auth/login"]');
+  expect(link()).toHaveLength(1);
+  await press(button("Lock"));
+  expect(link()).toHaveLength(1);
+  expect(server.steps).toHaveLength(1);
+});
+
+it("drops a reason once it stops being true", async () => {
+  await show();
+  let release = () => {};
+  server.gate = new Promise((done) => (release = done));
+  await press(button("Refresh inventory"));
+  await open();
+  await press(button("Lock"));
+  expect(status()).toBe("Your inventory is refreshing.");
+  release();
+  await until(() => !blocked("Lock"));
+  expect(status()).toBe("");
+  expect(server.steps).toEqual([]);
+});
+
+it("collects from the Postmaster on the way", async () => {
+  await show({ location: "postmaster", characterId: first.id });
+  await press(button("Pull to " + second.className));
+  await until(() => status() === "On your " + second.className + ".");
+  expect(server.steps.map((s) => [s.action, s.characterId])).toEqual([
+    ["pull-postmaster", first.id],
+    ["transfer-to-vault", first.id],
+    ["transfer-to-character", second.id],
+  ]);
+});
+
+it("returns focus to the tile where the item now is", async () => {
+  await show({ location: "carried", characterId: first.id });
+  await press(button("Equip on " + first.className));
+  await until(() => status().startsWith("Equipped on your "));
+  await press(button("Close"));
+  const tile = document.activeElement as HTMLElement;
+  expect(tile.dataset.id).toBe(itemId);
+  expect(tile.closest(".worn")).not.toBeNull();
+});
+
+it("lets good news leave by itself", { timeout: 9000 }, async () => {
+  await show();
+  await press(button("Lock"));
+  await press(button("Close"));
+  await until(() => status() === "Test Rifle · Locked.");
+  await until(() => status() === "", 5000);
+});
+
+it("tells two Guardians of one class apart", async () => {
+  people = [
+    first,
+    { ...second, className: first.className, classType: first.classType },
+    ...characters.slice(2),
+  ];
+  await show();
+  const twin = people[1];
+  const label = guardianName(people, twin.id);
+  expect(label).not.toBe(guardianName(people, first.id));
+  // Lock and vault go through the Guardian picked on the page.
+  const pick = Array.from(
+    document.querySelectorAll<HTMLElement>(".guardians button"),
+  )[1];
+  await press(pick);
+  await open();
+  await press(button("Lock"));
+  await until(() => status() === "Locked.");
+  expect(server.steps[0].characterId).toBe(twin.id);
+  await press(button("Pull to " + label));
+  await until(() => status() === "On your " + label + ".");
+  expect(server.steps[1].characterId).toBe(twin.id);
+  const tied = people.map((c) => ({ ...c, light: 200 }));
+  expect(guardianName(tied, twin.id)).toBe(first.className + " 200 (2)");
 });

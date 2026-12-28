@@ -52,8 +52,10 @@ These replace `planner.css`, `arsenal.css` and `inspection.css`. `horizon.css` r
 - A button that can't work stays reachable and says why. When a needed stop is full, nothing is sent.
 - Tiles never move ahead of Bungie. After the last step the inventory is read once, later if Bungie asked for a wait. The move is finished only when a snapshot with a newer `mintedAt` for the same account shows the item where it should be. Otherwise other moves stay blocked until **Check again** finds it or the user picks **Carry on**.
 - A lost answer counts as unknown, not as failed.
-- An inventory older than the one on screen is ignored.
-- The popup reports progress. Once it is closed, a bar at the foot of the page does. Leaving the page while a step is being sent asks first.
+- An inventory older than the one on screen is ignored, except for `itemActions`, which comes from our own server.
+- A wait Bungie asks for, on a move or on the inventory, holds back every read and move until it passes.
+- Two Guardians of one class are told apart by Power. Lock and Vault go through the item’s Guardian, or the one picked on the page.
+- The popup reports progress. Once it is closed, a bar at the foot of the page does, after any dialog in front of it closes. Leaving the page while a step is being sent asks first.
 
 ## Draft safety
 
