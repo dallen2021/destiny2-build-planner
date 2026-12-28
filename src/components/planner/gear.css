@@ -1,4 +1,4 @@
-/* Inventory, planner tray, Vault Clean and Armory. */
+/* Inventory, planner tray, and Vault Clean. */
 .planner .arsenal {
   scroll-margin-top: 8px;
 }
@@ -15,9 +15,7 @@
   background: none;
 }
 @media (min-width: 1001px) and (min-height: 700px) {
-  .planner
-    .arsenal:not([data-tray], .catalog, [data-filtering])
-    .browser-tools {
+  .planner .arsenal:not([data-tray], [data-filtering]) .browser-tools {
     position: sticky;
     top: 0;
   }
@@ -409,47 +407,6 @@
   vertical-align: -2px;
 }
 
-/* Armory */
-.planner .catalog .browser-tools {
-  margin-bottom: 14px;
-}
-.planner .catalog-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr));
-  gap: 8px;
-}
-.planner .catalog-grid > button {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  text-align: left;
-}
-.planner .catalog-grid > button:hover {
-  border-color: var(--gold);
-  background: var(--raised);
-}
-.planner .catalog-grid strong {
-  font-size: 15px;
-}
-.planner .catalog-grid small img {
-  display: inline;
-  width: 14px;
-  height: 14px;
-  margin-right: 5px;
-  vertical-align: -2px;
-}
-.planner .pages {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  margin-top: 24px;
-  color: var(--soft);
-}
 .planner .searching {
   display: flex;
   flex-direction: column;
@@ -493,9 +450,6 @@
     grid-column: span 5;
   }
   .planner .search-row > .planner-select + .ghost:not(.square) {
-    grid-column: 1/-1;
-  }
-  .planner .catalog .search-row > .planner-select {
     grid-column: 1/-1;
   }
   .planner .slot-list {

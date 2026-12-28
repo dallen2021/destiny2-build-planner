@@ -1,5 +1,5 @@
-import { useState, type KeyboardEvent } from "react";
-import { Check, ChevronDown, Search } from "lucide-react";
+import { useState, type CSSProperties, type KeyboardEvent } from "react";
+import { Check, ChevronDown, ChevronsUp, Search } from "lucide-react";
 import type {
   NormalizedPlug as Plug,
   NormalizedSocket as Socket,
@@ -46,6 +46,8 @@ const purposes: [RegExp, string][] = [
   ],
   // The second one is a combat flair, unlike v540.weapon.mod_confetti.
   [/^(weapon_tiering_kill_vfx|v900weapon\.mod_confetti$)/, "Kill effect"],
+  // Shaped weapons keep theirs in a socket that is only called "Mod".
+  [/\.masterworks\.stat\./, "Masterwork"],
   // "mod_magazine" holds Backup Mag, which is a mod and not a magazine perk.
   [/^v\d{3}\.weapon\.mod_/, "Mod"],
   [/^weapon_tiering\.plugs/, "Tier upgrade"],
@@ -124,12 +126,16 @@ export function socketGroup(s: Socket) {
     return "Mods & upgrades";
   return "Perks";
 }
-const groups = [
-  "Perks",
-  "Mods & upgrades",
-  "Trackers & mementos",
-  "Appearance",
-];
+type Area = "frame" | "perks" | "masterwork" | "mods" | "more";
+function area(s: Socket): Area {
+  const title = socketTitle(s);
+  // Some shaped Exotics choose between intrinsics, so those get a column.
+  if (title === "Intrinsic") return options(s).length > 1 ? "perks" : "frame";
+  if (socketGroup(s) === "Perks") return "perks";
+  if (/^(Masterwork|Catalyst)$/.test(title)) return "masterwork";
+  if (/^crafting\./.test(s.category ?? "")) return "more";
+  return /mod$|^Artifice|^Tuning$/i.test(title) ? "mods" : "more";
+}
 
 export function reason(item: Item, s: Socket, p: Plug, next: Mod[]) {
   if (!s.isEnabled || !p.isEnabled) return "Inactive socket or perk";
@@ -152,11 +158,79 @@ function impacts(item: Item, p: Plug) {
 }
 const brief = (stat: string) =>
   stat.replace(" Direction", "").replace(" Effectiveness", "");
-export const title = (p: Plug) => (p.enhanced ? "Enhanced " : "") + p.name;
+// A frame keeps one name everywhere. Its card says when it is enhanced.
+export const title = (p: Plug) =>
+  p.category?.includes("intrinsic")
+    ? p.name.replace(/^Enhanced /, "")
+    : (p.enhanced && !p.name.startsWith("Enhanced ") ? "Enhanced " : "") +
+      p.name;
 export const options = (s: Socket): Plug[] => [
   s,
   ...s.reusablePlugs.filter((a) => a.plugHash !== s.plugHash && a.isVisible),
 ];
+
+const plain = (p: Plug) => p.name.replace(/^Enhanced /, "");
+const blank = (p: Plug) =>
+  !p.plugHash || /^Empty .+ Socket$|^Random Masterwork$/.test(p.name);
+// The enhanced copy of a perk in the same pool. A definition lists both.
+function twinOf(s: Socket, p: Plug) {
+  return p.enhanced
+    ? undefined
+    : options(s).find((o) => o.enhanced && plain(o) === plain(p));
+}
+// Tiers 1 to 9 lead to the same masterwork, and a shaped weapon also lists
+// masterworks for stats it does not have.
+function fits(item: Item, p: Plug) {
+  const stat = p.name.match(/^Masterworked: (.+)$/)?.[1];
+  const known = Object.keys(p.investments ?? {});
+  return (
+    !!stat &&
+    (item.stats.some((s) => s.name === stat) ||
+      (known.length > 0 &&
+        known.every((h) => item.stats.some((s) => s.hash === +h))))
+  );
+}
+// The choices worth a circle or a square of their own.
+function faces(item: Item, s: Socket, mods: Mod[] = []) {
+  const active = choice(s, mods);
+  const mw = socketTitle(s) === "Masterwork";
+  const known = new Map<string, Plug>();
+  for (const p of options(s)) {
+    if (p !== s && p !== active) {
+      if (blank(p)) continue;
+      if (p.enhanced && item.location === "catalog") continue;
+      if (mw && !fits(item, p)) continue;
+    }
+    const key = mw
+      ? p.name
+      : [title(p), p.description, JSON.stringify(p.investments)].join("|");
+    if (!known.has(key) || p === active) known.set(key, p);
+  }
+  return Array.from(known.values());
+}
+export type PerkColumn = { slot: Socket; label: string; plugs: Plug[] };
+// One column per perk socket, in the order the game shows them.
+export function perkColumns(item: Item, mods: Mod[] = []): PerkColumn[] {
+  const slots = item.sockets.filter((s) => s.isVisible && area(s) === "perks");
+  return slots.map((slot) => ({
+    slot,
+    label: labelIn(slots, slot),
+    plugs: faces(item, slot, mods),
+  }));
+}
+// Two traits need two names.
+function labelIn(sockets: Socket[], s: Socket) {
+  const twins = sockets.filter((o) => socketTitle(o) === socketTitle(s));
+  return (
+    socketTitle(s) +
+    (twins.length > 1 && socketTitle(s) !== "Intrinsic"
+      ? " " + (twins.indexOf(s) + 1)
+      : "")
+  );
+}
+
+const reveal = (list: HTMLElement | null) =>
+  list?.scrollIntoView?.({ block: "nearest" });
 
 // Arrow keys move within a set of choices. Tab goes on to the next control.
 function move(e: KeyboardEvent<HTMLElement>) {
@@ -168,14 +242,27 @@ function move(e: KeyboardEvent<HTMLElement>) {
   )[e.key];
   if (!dx || !(e.target instanceof HTMLButtonElement)) return;
   const choices = Array.from(
-    e.currentTarget.querySelectorAll<HTMLButtonElement>(".plug"),
+    e.currentTarget.querySelectorAll<HTMLButtonElement>("[data-choice]"),
   );
   const index = choices.indexOf(e.target);
   if (index < 0) return;
   e.preventDefault();
   choices[(index + dx + choices.length) % choices.length].focus();
 }
-function Face({ plug, round }: { plug: Plug; round?: boolean }) {
+// In the columns, left and right go to the next slot instead.
+function moveAcross(e: KeyboardEvent<HTMLElement>) {
+  const dx = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+  const column = (e.target as Element).closest?.(".perk-column");
+  if (!dx || !column) return;
+  const columns = Array.from(e.currentTarget.children);
+  const next = columns[columns.indexOf(column) + dx];
+  e.preventDefault();
+  e.stopPropagation();
+  next
+    ?.querySelector<HTMLButtonElement>('[data-choice][tabindex="0"]')
+    ?.focus();
+}
+export function Face({ plug, round }: { plug: Plug; round?: boolean }) {
   return (
     <span className="plug-face" data-round={round || undefined}>
       <GameImage
@@ -190,7 +277,10 @@ function Face({ plug, round }: { plug: Plug; round?: boolean }) {
   );
 }
 
-type Highlight = { index: number; hash: number };
+// Longer pools wrap into a second row of circles beside the first.
+const TALL = 6;
+const SHORT = 8;
+
 export function useSocketBoard({
   item,
   mods,
@@ -203,65 +293,119 @@ export function useSocketBoard({
   const catalog = item.location === "catalog";
   const sockets = item.sockets.filter((s) => s.isVisible);
   const popup = usePlugPopover();
-  // Two traits need two names.
-  const label = (s: Socket) => {
-    const twins = sockets.filter((o) => socketTitle(o) === socketTitle(s));
-    return (
-      socketTitle(s) +
-      (twins.length > 1 && socketTitle(s) !== "Intrinsic"
-        ? " " + (twins.indexOf(s) + 1)
-        : "")
-    );
-  };
-  const [selection, pin] = useState<Highlight>();
   const [filter, narrow] = useState("");
-  const [expanded, open] = useState<number | undefined>(
-    sockets.find(
-      (s) => s.reusablePlugs.length && socketGroup(s) !== "Appearance",
-    )?.index,
-  );
-  const intrinsic = sockets.filter((s) => socketGroup(s) === "Intrinsic");
-  if (!sockets.length)
-    return <p className="quiet">No visible sockets reported.</p>;
+  const [expanded, open] = useState<number>();
   const original = catalog ? "Default" : "Installed";
+  const inArea = (name: Area) => sockets.filter((s) => area(s) === name);
+  const label = (s: Socket) => labelIn(sockets, s);
+  const blockedBy = (s: Socket, p: Plug) =>
+    reason(item, s, p, replaceChoice(mods, s, p));
+  function pick(s: Socket, p: Plug) {
+    if (choice(s, mods).plugHash === p.plugHash || blockedBy(s, p)) return;
+    change(replaceChoice(mods, s, p));
+  }
+  function expand(s?: Socket) {
+    narrow("");
+    open(s && s.index !== expanded ? s.index : undefined);
+  }
   function detail(s: Socket, p: Plug) {
     const active = choice(s, mods);
-    const next = replaceChoice(mods, s, p);
-    const why = reason(item, s, p, next);
+    const why = blockedBy(s, p);
     const isActive = active.plugHash === p.plugHash;
     return (
       <>
-        <PlugDescription item={item} label={label(s)} plug={p} />
-        <div className="effect-action">
+        <PlugDescription
+          item={item}
+          label={label(s)}
+          plug={p}
+          twin={twinOf(s, p)}
+        />
+        <p className="effect-action">
           {why ? (
             <span className="effect-why">{why}</span>
           ) : isActive ? (
-            <span className="effect-state">
+            <>
               <Check size={14} aria-hidden="true" />
               {p === s ? original : "In preview"}
-            </span>
+              {p !== s && s.plugHash !== 0 && (
+                <small>Replaces {title(s)}</small>
+              )}
+            </>
+          ) : p === s ? (
+            original + ". Select to restore."
           ) : (
-            <button
-              className="primary"
-              aria-label={(p === s ? "Restore " : "Preview ") + title(p)}
-              onClick={() => {
-                change(next);
-                pin({ index: s.index, hash: p.plugHash });
-              }}
-            >
-              {p === s ? "Restore" : "Preview"}
-            </button>
+            "Select to preview"
           )}
-          {!isActive && active.plugHash !== 0 && (
-            <small>Replaces {title(active)}</small>
-          )}
-        </div>
+        </p>
       </>
     );
   }
-  function socketCell(slot: Socket) {
+  // What a choice says about itself besides its name.
+  function facts(slot: Socket, plug: Plug) {
+    const picked = choice(slot, mods).plugHash === plug.plugHash;
+    const blocked = blockedBy(slot, plug);
+    const effect = impacts(item, plug)
+      .slice(0, 3)
+      .map((i) => brief(i.name) + " " + formatDelta(i.n))
+      .join(", ");
+    const tag =
+      plug === slot && plug.plugHash
+        ? original
+        : picked && plug !== slot
+          ? "Preview"
+          : "";
+    return { picked, blocked, effect, tag };
+  }
+  // One circle or square that is a choice by itself.
+  function face(slot: Socket, plug: Plug, stop: boolean, round: boolean) {
+    const { picked, blocked, effect, tag } = facts(slot, plug);
+    return (
+      <PlugButton
+        popup={popup}
+        detail={() => detail(slot, plug)}
+        key={plug.plugHash}
+        className={round ? "perk" : "mod-square"}
+        tabIndex={stop ? 0 : -1}
+        data-choice=""
+        data-picked={picked || undefined}
+        data-original={plug === slot || undefined}
+        data-preview={(picked && plug !== slot) || undefined}
+        data-blocked={!!blocked || undefined}
+        aria-pressed={picked}
+        aria-label={[
+          plug.plugHash ? title(plug) : "No " + label(slot).toLowerCase(),
+          effect,
+          tag,
+          blocked,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        onClick={() => pick(slot, plug)}
+      >
+        <Face plug={plug} round={round} />
+        {plug.enhanced && (
+          <ChevronsUp className="perk-enhanced" size={13} aria-hidden="true" />
+        )}
+        {picked && (
+          <Check
+            className="perk-check"
+            size={11}
+            strokeWidth={3.5}
+            aria-hidden="true"
+          />
+        )}
+      </PlugButton>
+    );
+  }
+  // The stop for Tab is the choice in use.
+  function set(slot: Socket, plugs: Plug[], round: boolean) {
+    const picked = choice(slot, mods).plugHash;
+    const stop = plugs.find((p) => p.plugHash === picked) ?? plugs[0];
+    return plugs.map((p) => face(slot, p, p === stop, round));
+  }
+  // A socket that shows only what it holds. More than one choice opens a list.
+  function cell(slot: Socket, square: boolean) {
     const plug = choice(slot, mods);
-    const role = label(slot);
     const many = options(slot).length > 1;
     const isOpen = many && expanded === slot.index;
     return (
@@ -269,38 +413,54 @@ export function useSocketBoard({
         popup={popup}
         detail={() => detail(slot, plug)}
         key={slot.index}
-        className="socket-cell"
+        className={square ? "mod-square" : "socket-cell"}
         data-open={isOpen || undefined}
         data-preview={plug !== slot || undefined}
+        data-empty={blank(plug) || undefined}
         aria-expanded={many ? isOpen : undefined}
         aria-label={[
-          role,
+          label(slot),
           plug.plugHash ? title(plug) : "Empty",
+          plug.cost != null ? plug.cost + " energy" : "",
           plug !== slot ? "Preview" : "",
           !slot.isEnabled ? "Inactive" : "",
           many ? options(slot).length + " choices" : "",
         ]
           .filter(Boolean)
           .join(" · ")}
-        onClick={() => {
-          pin({ index: slot.index, hash: plug.plugHash });
-          narrow("");
-          if (many) open(isOpen ? undefined : slot.index);
-        }}
+        onClick={() => many && expand(slot)}
       >
-        <Face plug={plug} round />
-        <span className="socket-text">
-          <small>{role}</small>
-          <strong>
-            {plug.plugHash ? title(plug) : many ? "Choose" : "Empty"}
-          </strong>
-        </span>
-        {many && <ChevronDown size={15} aria-hidden="true" />}
+        <Face plug={plug} />
+        {square ? (
+          <>
+            {!!plug.cost && <b className="mod-cost">{plug.cost}</b>}
+            {many && (
+              <ChevronDown
+                className="mod-open"
+                size={12}
+                strokeWidth={3}
+                aria-hidden="true"
+              />
+            )}
+          </>
+        ) : (
+          <>
+            <span className="socket-text">
+              <small>{label(slot)}</small>
+              <strong>
+                {plug.plugHash ? title(plug) : many ? "Choose" : "Empty"}
+              </strong>
+            </span>
+            {many && <ChevronDown size={15} aria-hidden="true" />}
+          </>
+        )}
       </PlugButton>
     );
   }
   function alternatives(slot: Socket) {
-    const all = options(slot);
+    const all = options(slot).filter(
+      (p) => p === slot || socketTitle(slot) !== "Masterwork" || !blank(p),
+    );
     const picked = choice(slot, mods).plugHash;
     const text = filter.trim().toLowerCase();
     const shown = all.filter(
@@ -308,14 +468,9 @@ export function useSocketBoard({
         !text ||
         (title(p) + " " + (p.description ?? "")).toLowerCase().includes(text),
     );
-    const stop =
-      shown.find(
-        (p) => selection?.index === slot.index && p.plugHash === selection.hash,
-      ) ??
-      shown.find((p) => p.plugHash === picked) ??
-      shown[0];
+    const stop = shown.find((p) => p.plugHash === picked) ?? shown[0];
     return (
-      <div className="alternatives">
+      <div className="alternatives" ref={reveal} key={slot.index}>
         <div className="alternatives-head">
           <h4>{label(slot)} choices</h4>
           <span role="status">
@@ -337,23 +492,7 @@ export function useSocketBoard({
         </div>
         <div className="plug-list" onKeyDown={move}>
           {shown.map((plug) => {
-            const blocked = reason(
-              item,
-              slot,
-              plug,
-              replaceChoice(mods, slot, plug),
-            );
-            const isPicked = plug.plugHash === picked;
-            const tag =
-              plug === slot && plug.plugHash
-                ? original
-                : isPicked && plug !== slot
-                  ? "Preview"
-                  : "";
-            const effect = impacts(item, plug)
-              .slice(0, 3)
-              .map((i) => brief(i.name) + " " + formatDelta(i.n))
-              .join(", ");
+            const { picked, blocked, effect, tag } = facts(slot, plug);
             return (
               <PlugButton
                 popup={popup}
@@ -361,10 +500,11 @@ export function useSocketBoard({
                 key={plug.plugHash}
                 className="plug"
                 tabIndex={plug === stop ? 0 : -1}
-                data-picked={isPicked || undefined}
-                data-preview={(isPicked && plug !== slot) || undefined}
+                data-choice=""
+                data-picked={picked || undefined}
+                data-preview={(picked && plug !== slot) || undefined}
                 data-blocked={!!blocked || undefined}
-                aria-pressed={isPicked}
+                aria-pressed={picked}
                 aria-label={[
                   plug.plugHash ? title(plug) : "No selection",
                   plug.cost != null ? plug.cost + " energy" : "",
@@ -374,9 +514,7 @@ export function useSocketBoard({
                 ]
                   .filter(Boolean)
                   .join(" · ")}
-                onClick={() => {
-                  pin({ index: slot.index, hash: plug.plugHash });
-                }}
+                onClick={() => pick(slot, plug)}
               >
                 <Face plug={plug} />
                 <span className="plug-text">
@@ -394,7 +532,7 @@ export function useSocketBoard({
                 </span>
                 {tag && (
                   <span className="plug-tag">
-                    {isPicked && <Check size={12} strokeWidth={3} />}
+                    {picked && <Check size={12} strokeWidth={3} />}
                     {tag}
                   </span>
                 )}
@@ -406,92 +544,241 @@ export function useSocketBoard({
       </div>
     );
   }
-
-  return (
-    <section className="sockets" aria-label="Perks and mods">
-      {intrinsic.map((slot) => {
-        const plug = choice(slot, mods);
-        return (
-          <PlugButton
-            popup={popup}
-            detail={() => detail(slot, plug)}
-            key={slot.index}
-            className="intrinsic"
-          >
-            <Face plug={plug} />
-            <span className="socket-text">
-              <small>Intrinsic</small>
-              <strong>{plug.name}</strong>
+  // The open list goes under the row its socket is in.
+  const listFor = (slots: Socket[]) => {
+    const slot = slots.find((s) => s.index === expanded);
+    return slot && options(slot).length > 1 ? alternatives(slot) : null;
+  };
+  const chosen = (s: Socket) => {
+    const plug = choice(s, mods);
+    if (blank(plug)) return "None";
+    return title(plug).replace(/^Masterworked: /, "");
+  };
+  // One socket shows its choices in a row, several show what each one holds.
+  function squares(name: string, slots: Socket[]) {
+    if (!slots.length) return null;
+    const single = slots.length === 1 ? slots[0] : undefined;
+    const all = single ? faces(item, single, mods) : [];
+    const picked = single && choice(single, mods).plugHash;
+    const long = all.length > SHORT + 1;
+    const shown = long ? all.slice(0, SHORT) : all;
+    if (!shown.some((p) => p.plugHash === picked))
+      shown.splice(-1, 1, ...all.filter((p) => p.plugHash === picked));
+    return (
+      <div className="socket-group rise">
+        <div className="rule">
+          <h3>{name}</h3>
+          {single ? (
+            <span data-preview={choice(single, mods) !== single || undefined}>
+              {chosen(single)}
             </span>
-          </PlugButton>
-        );
-      })}
-      {groups.map((name) => {
-        const list = sockets.filter((s) => socketGroup(s) === name);
-        const current = list.find((s) => s.index === expanded);
-        return (
-          list.length > 0 && (
-            <div className="socket-group" key={name}>
-              <div className="rule">
-                <h3>{name}</h3>
-                <span>
-                  {list.some((s) => choice(s, mods) !== s)
-                    ? "Preview"
-                    : original}
-                </span>
-              </div>
-              <div className="socket-cells">{list.map(socketCell)}</div>
-              {current && options(current).length > 1 && alternatives(current)}
-            </div>
-          )
-        );
-      })}
-    </section>
+          ) : (
+            slots.some((s) => choice(s, mods) !== s) && (
+              <span data-preview="">Preview</span>
+            )
+          )}
+        </div>
+        {single ? (
+          <div
+            className="mod-row"
+            role="group"
+            aria-label={name}
+            onKeyDown={move}
+          >
+            {set(single, shown, false)}
+            {long && (
+              <button
+                className="mod-more"
+                aria-expanded={expanded === single.index}
+                aria-label={
+                  expanded === single.index
+                    ? "Close " + name.toLowerCase() + " list"
+                    : "Show all " + name.toLowerCase() + " choices"
+                }
+                onClick={() => expand(single)}
+              >
+                {expanded === single.index
+                  ? "Less"
+                  : "+" + (all.length - shown.length)}
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="mod-row" role="group" aria-label={name}>
+            {slots.map((s) => cell(s, true))}
+          </div>
+        )}
+        {listFor(slots)}
+      </div>
+    );
+  }
+  const frames = inArea("frame");
+  const columns = perkColumns(item, mods);
+  const more = inArea("more");
+  const frameButton = (slot: Socket, className: string) => (
+    <PlugButton
+      popup={popup}
+      detail={() => (
+        <PlugDescription item={item} label={label(slot)} plug={slot} />
+      )}
+      key={slot.index}
+      className={className}
+    >
+      <GameImage path={slot.icon} />
+      <span>{title(slot)}</span>
+    </PlugButton>
   );
+  return {
+    // Weapons name their frame beside the title.
+    frame:
+      item.kind === "weapon"
+        ? frames.map((s) => frameButton(s, "spec frame"))
+        : null,
+    board: sockets.length ? (
+      <section className="sockets" aria-label="Perks and mods">
+        {item.kind === "armor" &&
+          frames.map((s) => (
+            <div className="intrinsic rise" key={s.index}>
+              <Face plug={s} />
+              <div>
+                <strong>{title(s)}</strong>
+                {s.description && <p>{s.description}</p>}
+              </div>
+            </div>
+          ))}
+        {columns.length > 0 && (
+          <div className="socket-group rise">
+            <div className="rule">
+              <h3>Perks</h3>
+              {columns.some((c) => choice(c.slot, mods) !== c.slot) ? (
+                <span data-preview="">Preview</span>
+              ) : (
+                <span>{original}</span>
+              )}
+            </div>
+            <div className="perk-columns" onKeyDown={moveAcross}>
+              {columns.map(({ slot, label, plugs }) => {
+                const wide = Math.ceil(plugs.length / TALL);
+                return (
+                  <div
+                    className="perk-column"
+                    role="group"
+                    aria-label={label}
+                    key={slot.index}
+                    onKeyDown={move}
+                    style={
+                      {
+                        "--wide": wide,
+                        "--tall": Math.ceil(plugs.length / wide),
+                      } as CSSProperties
+                    }
+                  >
+                    <small aria-hidden="true">{label}</small>
+                    <div>{set(slot, plugs, true)}</div>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="roll-line">
+              {columns
+                .filter((c) => !blank(choice(c.slot, mods)))
+                .map(({ slot }) => {
+                  const plug = choice(slot, mods);
+                  return (
+                    <span
+                      key={slot.index}
+                      data-preview={plug !== slot || undefined}
+                    >
+                      {title(plug)}
+                    </span>
+                  );
+                })}
+            </p>
+          </div>
+        )}
+        {squares("Masterwork", inArea("masterwork"))}
+        {squares("Mods", inArea("mods"))}
+        {more.length > 0 && (
+          <details className="fold rise">
+            <summary>
+              More sockets <small>{more.length}</small>
+            </summary>
+            <div className="socket-cells">
+              {more.map((s) => cell(s, false))}
+            </div>
+            {listFor(more)}
+          </details>
+        )}
+      </section>
+    ) : (
+      <p className="quiet">No visible sockets reported.</p>
+    ),
+  };
 }
 
 export function PlugDescription({
   item,
   label,
   plug: p,
+  twin,
 }: {
   item: Item;
   label: string;
   plug: Plug;
+  twin?: Plug;
 }) {
   const effects = impacts(item, p);
+  const better = twin && impacts(item, twin);
   return (
     <>
       <div className="effect-title">
         <GameImage path={p.icon} />
         <div>
+          <strong>{p.plugHash ? title(p) : "No selection"}</strong>
           <small>
             {label}
             {p.cost != null ? " · " + p.cost + " energy" : ""}
+            {p.enhanced ? " · Enhanced" : ""}
           </small>
-          <strong>{p.plugHash ? title(p) : "No selection"}</strong>
         </div>
       </div>
       <div className="effect-body">
         <p>
           {p.description ||
             (!p.plugHash
-              ? "Choose an option to see what it does."
+              ? "Nothing selected in this socket."
               : effects.length
                 ? ""
                 : "No additional effect reported.")}
         </p>
-        {effects.length > 0 && (
-          <ul className="impacts" role="list">
-            {effects.map(({ hash, n, name }) => (
-              <li key={hash}>
-                <StatIcon hash={hash} />
-                {name} <b>{formatDelta(n)}</b>
-              </li>
-            ))}
-          </ul>
-        )}
+        <Impacts list={effects} />
       </div>
+      {twin && better && (
+        <div className="effect-enhanced">
+          <strong>
+            <ChevronsUp size={14} aria-hidden="true" /> Enhanced
+          </strong>
+          {twin.description && twin.description !== p.description && (
+            <p>{twin.description}</p>
+          )}
+          <Impacts list={better} />
+          {twin.description === p.description && !better.length && (
+            <p>No difference reported.</p>
+          )}
+        </div>
+      )}
     </>
   );
+}
+function Impacts({ list }: { list: ReturnType<typeof impacts> }) {
+  return list.length ? (
+    <ul className="impacts" role="list">
+      {list.map(({ hash, n, name }) => (
+        <li key={hash} data-loss={n < 0 || undefined}>
+          <StatIcon hash={hash} />
+          {name} <b>{formatDelta(n)}</b>
+        </li>
+      ))}
+    </ul>
+  ) : null;
 }

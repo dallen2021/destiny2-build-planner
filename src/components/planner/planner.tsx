@@ -91,7 +91,7 @@ import {
   unproven,
 } from "./stat-check";
 import { SavedBuilds } from "./saved-builds";
-import { Armory } from "./armory";
+import { Database } from "./database";
 import { readLocal } from "@/lib/planner/storage";
 import { order } from "@/lib/planner/gear";
 import { BuildDiff, Goals, Results } from "./optimize";
@@ -283,7 +283,7 @@ export function Planner(account: Account) {
 const views = [
   ["planner", "Planner", "Planner"],
   ["inventory", "Inventory", "Gear"],
-  ["catalog", "Armory", "Armory"],
+  ["catalog", "Database", "Data"],
   ["library", "Saved builds", "Builds"],
   ["vault-clean", "Vault Clean", "Clean"],
 ];
@@ -1311,7 +1311,11 @@ function Workbench({
         id="planner-content"
         tabIndex={-1}
       >
-        <div className={view === "planner" ? "observatory" : "desk"}>
+        <div
+          className={view === "planner" ? "observatory" : "desk"}
+          // The Database has a title of its own.
+          hidden={view === "catalog"}
+        >
           <div className="title-row">
             <div className="title-block">
               <div className="meta">
@@ -1604,7 +1608,7 @@ function Workbench({
           )}
         </div>
         {view === "catalog" ? (
-          <Armory
+          <Database
             key={catalogQuery}
             draft={draft}
             gear={checked}

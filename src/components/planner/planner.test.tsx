@@ -310,19 +310,15 @@ describe("weapon perks that are planned and already in game", () => {
   const only = (mod: { index: number; hash: number }) => ({
     [weapon.id]: [mod],
   });
-  async function choosePerk(slot: RegExp, plug: string) {
-    if (button(slot).getAttribute("aria-expanded") !== "true")
-      await press(slot);
-    await press(new RegExp("^" + plug));
-    if (find(/^(Preview|Restore)/)) await press(/^(Preview|Restore)/);
-  }
+  // Every perk is in its slot's column. One press previews or restores it.
+  const choosePerk = (plug: string) => press(new RegExp("^" + plug));
   const details = () => press(/^Energy Weapons · CALUS/);
 
   it("stay when another perk of the same weapon changes", async () => {
     items = inserted;
     await open(entry("a", { mods: only(done) }));
     await details();
-    await choosePerk(/^Trait 1/, "Threat Detector");
+    await choosePerk("Threat Detector");
     await press("Apply preview");
     expect(await saved()).toEqual(plan);
   });
@@ -332,7 +328,7 @@ describe("weapon perks that are planned and already in game", () => {
     await open(entry("a", { mods: only(done) }));
     await details();
     await refresh(SAMPLE.items);
-    await choosePerk(/^Trait 1/, "Threat Detector");
+    await choosePerk("Threat Detector");
     await press("Apply preview");
     expect(await saved()).toEqual(plan);
   });
@@ -353,7 +349,7 @@ describe("weapon perks that are planned and already in game", () => {
     items = choices(inserted);
     await open(entry("a", { mods: only(done) }));
     await details();
-    await choosePerk(/^Magazine/, magazine.name);
+    await choosePerk(magazine.name);
     await press("Apply preview");
     expect(text(".draft-state")).toBe("Unsaved draft");
     await details();
@@ -366,13 +362,13 @@ describe("weapon perks that are planned and already in game", () => {
   it("stay when another choice is tried and the installed one restored", async () => {
     await open(entry("a"));
     await details();
-    await choosePerk(/^Magazine/, "Extended Mag");
+    await choosePerk("Extended Mag");
     await press("Apply preview");
     await refresh(choices(inserted));
     await details();
-    await choosePerk(/^Magazine/, magazine.name);
-    await choosePerk(/^Magazine/, "Extended Mag");
-    await choosePerk(/^Trait 1/, "Threat Detector");
+    await choosePerk(magazine.name);
+    await choosePerk("Extended Mag");
+    await choosePerk("Threat Detector");
     await press("Apply preview");
     expect(await saved()).toEqual(plan);
   });
@@ -381,8 +377,8 @@ describe("weapon perks that are planned and already in game", () => {
     items = choices(SAMPLE.items);
     await open(entry("a"));
     await details();
-    await choosePerk(/^Magazine/, "Extended Mag");
-    await choosePerk(/^Magazine/, magazine.name);
+    await choosePerk("Extended Mag");
+    await choosePerk(magazine.name);
     await refresh(choices(inserted));
     expect(find("Apply preview")).toBeUndefined();
     await press("Done");
@@ -395,7 +391,7 @@ describe("weapon perks that are planned and already in game", () => {
   it("leave no preview to discard once a sync installs the previewed perk", async () => {
     await open(entry("a"));
     await details();
-    await choosePerk(/^Magazine/, "Extended Mag");
+    await choosePerk("Extended Mag");
     await refresh(inserted);
     await press("Done");
     // Leaving goes through the browser's history, which answers later.
@@ -432,7 +428,7 @@ describe("weapon perks that are planned and already in game", () => {
       draft: { ...draft, name: "Other" },
     });
     await details();
-    await choosePerk(/^Magazine/, "Extended Mag");
+    await choosePerk("Extended Mag");
     await press("Apply preview");
     await refresh(inserted);
     expect(text(".draft-state")).toBe("Unsaved draft");
@@ -447,7 +443,7 @@ describe("weapon perks that are planned and already in game", () => {
     await press("Reset build");
     await press("Reset draft");
     await details();
-    await choosePerk(/^Magazine/, "Extended Mag");
+    await choosePerk("Extended Mag");
     await press("Apply preview");
     expect(text(".draft-state")).toBe("Unsaved draft");
     await refresh(inserted);
