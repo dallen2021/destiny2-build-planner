@@ -29,7 +29,7 @@ Problems 1, 5, 6 and 7 were reproduced against the current code. The rest come f
 - **No optimistic moves.** A tile moves after Bungie confirms the step.
 - **No blind retries.** After a timeout the result is unknown, so reload the inventory before offering another try.
 - **One reload after the last step.** Ignore a profile whose `responseMintedTimestamp` is not newer than the one on screen. Bungie's 2018 FAQ says character data can be cached for up to 30 seconds and that a successful write clears it.
-- **Nothing else moves without the player seeing it.** If the destination is full, stop and say so. The first release does not move other gear aside.
+- **Nothing else moves without the player seeing it.** If the destination is full, stop and say so. The first release does not move other gear aside. The owner chose this over DIM's approach of making room.
 - **Equipped items.** Vault and Pull are unavailable until the player equips something else in that slot.
 - **Exotics.** If equipping would break the one-Exotic rule, name the Exotic in the way and stop.
 - **Vault Clean stays advisory.** It gets no action buttons.
