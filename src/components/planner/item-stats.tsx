@@ -2,7 +2,6 @@ import { useState } from "react";
 import {
   armorHashes,
   order,
-  game,
   projectWeapon,
   formatDelta,
 } from "@/lib/planner/gear";
@@ -15,7 +14,8 @@ import {
 } from "@/lib/planner/model";
 import { Icon, StatIcon, GameImage, statesBeyond } from "./parts";
 import { shownStat, type StatRows } from "./stat-check";
-import { pairSockets } from "./socket-board";
+import { PlugButton, usePlugPopover } from "./plug-popover";
+import { PlugDescription, pairSockets, title } from "./socket-board";
 import type { NormalizedPlug, NormalizedStat } from "@/lib/destiny/inventory";
 
 type Row = NormalizedStat & { unsupported?: boolean };
@@ -30,24 +30,91 @@ export function rows(item: Item, mods: Mod[]): Row[] {
     return s ? [{ ...s, value: adjusted?.[i] ?? s.value }] : [];
   });
 }
-function Bar({ stat, baseline }: { stat: Row; baseline?: number }) {
+const share = (n: number, max: number) =>
+  Math.max(0, Math.min(1, Math.round((n * 1000) / max) / 1000));
+// Two layers from the same edge. The longer one shows as the gain or loss.
+export function Bar({
+  stat,
+  baseline = stat.value,
+  split,
+}: {
+  stat: Row;
+  baseline?: number;
+  // Where the base value ends and the bonuses begin.
+  split?: number;
+}) {
   const max = stat.maximum;
   if (stat.display === "number" || !max || stat.unsupported) return <span />;
-  const value = Math.max(0, Math.min(100, (stat.value * 100) / max));
-  const before =
-    baseline == null
-      ? value
-      : Math.max(0, Math.min(100, (baseline * 100) / max));
+  const value = share(stat.value, max);
+  const before = share(baseline, max);
+  const grow = (n: number) => ({ transform: `scaleX(${n})` });
   return (
     <span className="gauge">
-      <span style={{ width: Math.min(value, before) + "%" }} />
       <i
         className={before > value ? "loss" : "gain"}
-        style={{ width: Math.abs(value - before) + "%" }}
+        style={grow(Math.max(value, before))}
       />
+      <span style={grow(Math.min(value, before))} />
+      {split != null && split < stat.value && (
+        <i
+          className="bonus"
+          style={{
+            left: share(split, max) * 100 + "%",
+            width:
+              Math.max(
+                0,
+                Math.min(value, before) * 100 - share(split, max) * 100,
+              ) + "%",
+          }}
+        />
+      )}
     </span>
   );
 }
+// How far and to which side a weapon kicks. The item popup draws the same arc.
+export function Recoil({ value }: { value: number }) {
+  const lean = Math.sin(((value + 5) * Math.PI) / 10) * (100 - value);
+  const angle = (lean * 0.8 * Math.PI) / 180;
+  const half = Math.max(0.05, ((100 - value) / 100) * (Math.PI / 2));
+  const point = (a: number) => Math.sin(a) + 1 + " " + (1 - Math.cos(a));
+  return (
+    <svg className="recoil" viewBox="0 0 2 1" aria-hidden="true">
+      <path d="M0 1a1 1 0 0 1 2 0z" />
+      <path
+        d={
+          "M1 1L" +
+          point(Math.max(-Math.PI / 2, angle - half)) +
+          "A1 1 0 0 1 " +
+          point(Math.min(Math.PI / 2, angle + half)) +
+          "z"
+        }
+      />
+    </svg>
+  );
+}
+const isFigure = (s: Row) =>
+  s.display === "number" || s.name === "Recoil Direction";
+// The stats a weapon shows as bars, and those it shows as plain numbers.
+export function weaponRows(item: Item, mods: Mod[]) {
+  const before = rows(item, []);
+  const all = rows(item, mods).map((s, i) => ({ ...s, was: before[i].value }));
+  return {
+    bars: all.filter((s) => !isFigure(s)),
+    figures: all.filter(isFigure),
+  };
+}
+// What the mods and the masterwork on an armor piece add to one stat.
+function bonusOf(item: Item, s: Row) {
+  if (s.base == null) return;
+  const mods = item.sockets
+    .filter(
+      (k) =>
+        k.isVisible && k.isEnabled && /^enhancements\./.test(k.category ?? ""),
+    )
+    .reduce((n, k) => n + (k.investments?.[s.hash] ?? 0), 0);
+  return { base: s.base, mods, rest: s.value - s.base - mods };
+}
+
 export function Delta({ amount }: { amount?: number }) {
   return (
     <small className={amount ? (amount > 0 ? "positive" : "negative") : ""}>
@@ -66,15 +133,22 @@ export function ItemStats({
   totals?: number[];
   proof?: StatRows;
 }) {
-  const before = rows(item, []),
-    after = rows(item, mods);
   const armor = item.kind === "armor";
-  if (!after.length)
+  const { bars, figures } = weaponRows(item, mods);
+  if (!bars.length && !figures.length)
     return (
       <p className="quiet">
-        No {armor ? "armor roll" : "stat values"} available for this definition.
+        {armor
+          ? "Stats differ on every copy, so a definition has none."
+          : "No stat values available for this definition."}
       </p>
     );
+  const unknown = [...bars, ...figures].some((s) => s.unsupported);
+  const parts = armor
+    ? new Map(item.stats.map((s) => [s.hash, bonusOf(item, s)]))
+    : undefined;
+  const boosted =
+    parts && Array.from(parts.values()).some((p) => p && (p.mods || p.rest));
   return (
     <section className="detail-stats">
       <div className="rule">
@@ -87,44 +161,61 @@ export function ItemStats({
               ? "Definition"
               : item.id.startsWith("sample-")
                 ? "Sample"
-                : "Instance"}
+                : "This copy"}
             {mods.length ? " + preview" : ""}
           </span>
         )}
       </div>
-      {after.map((s, i) => {
-        const diff = s.value - before[i].value;
-        const index = STATS.findIndex((n) => n === s.name);
-        return (
-          <div
-            className={"measure" + (armor ? " armor-measure" : "")}
-            key={s.hash}
-            title={[
-              game.stats[s.hash]?.description,
-              s.base != null ? "Base " + s.base : "",
-              s.unsupported ? "Unknown conversion for this change" : "",
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          >
-            <StatIcon hash={s.hash} icon={s.icon} />
-            <span>{s.name}</span>
-            <Bar stat={s} baseline={before[i].value} />
-            <b>{s.unsupported ? "—" : s.value}</b>
-            <Delta amount={diff} />
-            {armor && totals && (
-              <strong>{shownStat(totals[index], proof, index)}</strong>
-            )}
-          </div>
-        );
-      })}
+      <div className="measures">
+        {bars.map((s) => {
+          const index = STATS.findIndex((n) => n === s.name);
+          const part = parts?.get(s.hash);
+          return (
+            <div
+              className={"measure" + (armor ? " armor-measure" : "")}
+              key={s.hash}
+            >
+              {armor && <StatIcon hash={s.hash} icon={s.icon} />}
+              <span>{s.name}</span>
+              <Bar stat={s} baseline={s.was} split={part?.base} />
+              <b>{s.unsupported ? "—" : s.value}</b>
+              <Delta amount={s.unsupported ? 0 : s.value - s.was} />
+              {armor && totals && (
+                <strong>{shownStat(totals[index], proof, index)}</strong>
+              )}
+              {part && (part.mods !== 0 || part.rest !== 0) && (
+                <small className="split">
+                  {part.base} base
+                  {part.mods !== 0 && ", " + formatDelta(part.mods) + " mods"}
+                  {part.rest !== 0 &&
+                    ", " + formatDelta(part.rest) + " masterwork"}
+                </small>
+              )}
+            </div>
+          );
+        })}
+      </div>
       {armor && (
         <div className="measure-total">
-          <span>Total</span>
-          <b>{after.reduce((a, s) => a + s.value, 0)}</b>
+          <span>Total{boosted ? " with mods and masterwork" : ""}</span>
+          <b>{bars.reduce((a, s) => a + s.value, 0)}</b>
         </div>
       )}
-      {after.some((s) => s.unsupported) && (
+      {figures.length > 0 && (
+        <dl className="figures">
+          {figures.map((s) => (
+            <div key={s.hash}>
+              <dt>{s.name}</dt>
+              <dd>
+                {s.name === "Recoil Direction" && <Recoil value={s.value} />}
+                {s.unsupported ? "—" : s.value}
+                <Delta amount={s.unsupported ? 0 : s.value - s.was} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {unknown && (
         <p className="quiet">
           — Value unavailable for this roll. Nonlinear or capped stat.
         </p>
@@ -133,14 +224,6 @@ export function ItemStats({
   );
 }
 
-function Plug({ plug }: { plug?: NormalizedPlug }) {
-  return (
-    <div className="pair-plug" title={plug?.description ?? ""}>
-      <GameImage path={plug?.icon} />
-      <span>{plug ? (plug.enhanced ? "Enhanced " : "") + plug.name : "—"}</span>
-    </div>
-  );
-}
 export function Comparison({
   a,
   b,
@@ -156,6 +239,21 @@ export function Comparison({
   identify: (i: Item) => string;
   flip: boolean;
 }) {
+  const popup = usePlugPopover();
+  function plug(item: Item, role: string, p?: NormalizedPlug) {
+    if (!p) return <div className="pair-plug">—</div>;
+    return (
+      <PlugButton
+        key={item.id + ":" + p.plugHash}
+        className="pair-plug"
+        popup={popup}
+        detail={() => <PlugDescription item={item} label={role} plug={p} />}
+      >
+        <GameImage path={p.icon} />
+        <span>{title(p)}</span>
+      </PlugButton>
+    );
+  }
   const [changedOnly, showChanged] = useState(false);
   const left = flip ? b : a,
     right = flip ? a : b;
@@ -248,12 +346,12 @@ export function Comparison({
       </div>
       {socketRows.map((s) => (
         <div key={s.key} className="pair-row" data-same={s.same || undefined}>
-          <Plug plug={s.a} />
+          {plug(left, s.role, s.a)}
           <small>
             {s.role}
             {s.same ? " · Same" : ""}
           </small>
-          <Plug plug={s.b} />
+          {plug(right, s.role, s.b)}
         </div>
       ))}
       {!socketRows.length && (

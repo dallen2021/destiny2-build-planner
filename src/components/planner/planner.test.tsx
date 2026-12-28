@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Item } from "@/lib/planner/model";
 import { baseDraft, options, SLOTS, STATS } from "@/lib/planner/model";
 import { snapshot } from "@/lib/planner/library";
+import { MAX_FILE } from "./library-file";
 import { SAMPLE } from "@/lib/planner/sample";
 import { search, type Request } from "@/lib/planner/search";
 import { activeSubclass } from "./build-check";
@@ -49,14 +50,18 @@ function button(name: string | RegExp) {
 const press = (name: string | RegExp) =>
   act(async () => {
     const back = vi.spyOn(window.history, "back");
-    const popped = new Promise((done) =>
-      window.addEventListener("popstate", done, { once: true }),
-    );
-    const target = button(name);
-    target.focus();
-    target.click();
-    if (back.mock.calls.length) await popped;
-    back.mockRestore();
+    let popped = () => {};
+    const pop = new Promise<void>((done) => (popped = done));
+    window.addEventListener("popstate", popped);
+    try {
+      const target = button(name);
+      target.focus();
+      target.click();
+      if (back.mock.calls.length) await pop;
+    } finally {
+      window.removeEventListener("popstate", popped);
+      back.mockRestore();
+    }
   });
 // A slot opens the item popup, and that the full page.
 async function details(name: RegExp) {
@@ -138,6 +143,18 @@ afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
   window.history.replaceState(null, "", "/");
+});
+
+it("shows account messages on the Database too", async () => {
+  partial = true;
+  await open(entry("a"));
+  await press(/^Database/);
+  const notice = document.querySelector(".notice")!;
+  expect(notice.textContent).toContain("Partial inventory");
+  expect(notice.closest("[hidden]")).toBeNull();
+  expect(
+    document.querySelector(".title-row")!.closest("[hidden]"),
+  ).toBeTruthy();
 });
 
 it("does not save a build while one of its weapons is missing", async () => {
@@ -322,19 +339,15 @@ describe("weapon perks that are planned and already in game", () => {
   const only = (mod: { index: number; hash: number }) => ({
     [weapon.id]: [mod],
   });
-  async function choosePerk(slot: RegExp, plug: string) {
-    if (button(slot).getAttribute("aria-expanded") !== "true")
-      await press(slot);
-    await press(new RegExp("^" + plug));
-    if (find(/^(Preview|Restore)/)) await press(/^(Preview|Restore)/);
-  }
+  // Every perk is in its slot's column. One press previews or restores it.
+  const choosePerk = (plug: string) => press(new RegExp("^" + plug));
   const energy = () => details(/^Energy Weapons · CALUS/);
 
   it("stay when another perk of the same weapon changes", async () => {
     items = inserted;
     await open(entry("a", { mods: only(done) }));
     await energy();
-    await choosePerk(/^Trait 1/, "Threat Detector");
+    await choosePerk("Threat Detector");
     await press("Apply preview");
     expect(await saved()).toEqual(plan);
   });
@@ -344,7 +357,7 @@ describe("weapon perks that are planned and already in game", () => {
     await open(entry("a", { mods: only(done) }));
     await energy();
     await refresh(SAMPLE.items);
-    await choosePerk(/^Trait 1/, "Threat Detector");
+    await choosePerk("Threat Detector");
     await press("Apply preview");
     expect(await saved()).toEqual(plan);
   });
@@ -365,7 +378,7 @@ describe("weapon perks that are planned and already in game", () => {
     items = choices(inserted);
     await open(entry("a", { mods: only(done) }));
     await energy();
-    await choosePerk(/^Magazine/, magazine.name);
+    await choosePerk(magazine.name);
     await press("Apply preview");
     expect(text(".draft-state")).toBe("Unsaved draft");
     await energy();
@@ -378,13 +391,13 @@ describe("weapon perks that are planned and already in game", () => {
   it("stay when another choice is tried and the installed one restored", async () => {
     await open(entry("a"));
     await energy();
-    await choosePerk(/^Magazine/, "Extended Mag");
+    await choosePerk("Extended Mag");
     await press("Apply preview");
     await refresh(choices(inserted));
     await energy();
-    await choosePerk(/^Magazine/, magazine.name);
-    await choosePerk(/^Magazine/, "Extended Mag");
-    await choosePerk(/^Trait 1/, "Threat Detector");
+    await choosePerk(magazine.name);
+    await choosePerk("Extended Mag");
+    await choosePerk("Threat Detector");
     await press("Apply preview");
     expect(await saved()).toEqual(plan);
   });
@@ -393,8 +406,8 @@ describe("weapon perks that are planned and already in game", () => {
     items = choices(SAMPLE.items);
     await open(entry("a"));
     await energy();
-    await choosePerk(/^Magazine/, "Extended Mag");
-    await choosePerk(/^Magazine/, magazine.name);
+    await choosePerk("Extended Mag");
+    await choosePerk(magazine.name);
     await refresh(choices(inserted));
     expect(find("Apply preview")).toBeUndefined();
     await press("Done");
@@ -407,7 +420,7 @@ describe("weapon perks that are planned and already in game", () => {
   it("leave no preview to discard once a sync installs the previewed perk", async () => {
     await open(entry("a"));
     await energy();
-    await choosePerk(/^Magazine/, "Extended Mag");
+    await choosePerk("Extended Mag");
     await refresh(inserted);
     await press("Done");
     // Leaving goes through the browser's history, which answers later.
@@ -444,7 +457,7 @@ describe("weapon perks that are planned and already in game", () => {
       draft: { ...draft, name: "Other" },
     });
     await energy();
-    await choosePerk(/^Magazine/, "Extended Mag");
+    await choosePerk("Extended Mag");
     await press("Apply preview");
     await refresh(inserted);
     expect(text(".draft-state")).toBe("Unsaved draft");
@@ -459,7 +472,7 @@ describe("weapon perks that are planned and already in game", () => {
     await press("Reset build");
     await press("Reset draft");
     await energy();
-    await choosePerk(/^Magazine/, "Extended Mag");
+    await choosePerk("Extended Mag");
     await press("Apply preview");
     expect(text(".draft-state")).toBe("Unsaved draft");
     await refresh(inserted);
@@ -702,6 +715,24 @@ it("keeps a build saved here open when another tab deletes a different one", asy
   expect(text(".draft-state")).not.toBe("Saved");
   await press(/^Save build/);
   expect(find("Update build")).toBeUndefined();
+});
+
+it("goes back once when Done is pressed twice", async () => {
+  await open(entry("a"));
+  await details(/^Helmet · Celestial Nighthawk/);
+  const back = vi.spyOn(window.history, "back");
+  const done = button("Done");
+  await act(async () => {
+    done.click();
+    done.click();
+  });
+  while (document.querySelector("dialog")) await wait();
+  expect(back).toHaveBeenCalledOnce();
+  back.mockRestore();
+  // The next page closes as usual.
+  await details(/^Helmet · Celestial Nighthawk/);
+  await press("Done");
+  expect(document.querySelector("dialog")).toBeNull();
 });
 
 it("keeps an item's draft mod when it is pinned after a refresh", async () => {
@@ -1682,5 +1713,254 @@ describe("the item popup on the planner", () => {
     await act(async () => other.click());
     expect(popup()).toBeNull();
     expect(text("dialog.item-screen")).toContain("Celestial Nighthawk");
+  });
+});
+
+describe("importing builds", () => {
+  const saved = (id: string, name: string) => entry(id, { name });
+  // Choosing a file, as the browser's own dialog would.
+  async function choose(value: unknown, name = "backup.json", size = 0) {
+    const input = document.querySelector<HTMLInputElement>("input[type=file]")!;
+    const body =
+      typeof value === "string" || value instanceof Promise
+        ? value
+        : JSON.stringify(value);
+    const file = new File([], name);
+    const text = vi.fn(async () => body);
+    Object.defineProperty(file, "text", { value: text });
+    Object.defineProperty(file, "size", { value: size });
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [file],
+    });
+    await act(async () => {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await wait();
+    return text;
+  }
+  async function start() {
+    await open(entry("a"));
+    await press(/^Saved builds/);
+    button("Import").focus();
+  }
+  const pickFor = (name: string, value: string) =>
+    act(async () => {
+      const select = document.querySelector<HTMLSelectElement>(
+        `select[aria-label="What to do with ${name}"]`,
+      )!;
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+  it("adds the chosen builds and keeps the draft", async () => {
+    await start();
+    await choose([entry("a"), saved("b", "Second"), saved("c", "Third")]);
+    expect(text("dialog")).toContain("3 builds in backup.json");
+    expect(text("dialog")).toContain("Already saved.");
+    expect(library()).toHaveLength(1);
+    await act(async () =>
+      document
+        .querySelector<HTMLInputElement>('[aria-label="Import Third"]')!
+        .click(),
+    );
+    await press("Import 1 build");
+    expect(library().map((e: { id: string }) => e.id)).toEqual(["b", "a"]);
+    expect(text(".toast")).toBe("1 build imported");
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(document.activeElement).toBe(button("Import"));
+    await press(/^Planner/);
+    expect(text(".draft-state")).toBe("Saved");
+  });
+
+  it("replaces a saved build only when asked, and lets go of it", async () => {
+    await start();
+    await choose(entry("a", { targets: [9, 0, 0, 0, 0, 0] }));
+    expect(button("No builds selected").disabled).toBe(true);
+    await pickFor("Mine", "replace");
+    await press("Import 1 build");
+    expect(library()).toHaveLength(1);
+    expect(library()[0].draft.targets[0]).toBe(9);
+    await press(/^Planner/);
+    // Update build would undo the import.
+    await press(/^Save build/);
+    expect(find("Update build")).toBeUndefined();
+  });
+
+  it("asks again when the file or the library changes", async () => {
+    await start();
+    const edited = (n: number) => entry("a", { targets: [n, 0, 0, 0, 0, 0] });
+    await choose(edited(9));
+    await pickFor("Mine", "replace");
+    await choose(edited(8));
+    expect(find("No builds selected")).toBeDefined();
+    await pickFor("Mine", "replace");
+    localStorage.setItem(key, JSON.stringify([edited(7)]));
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    });
+    expect(find("No builds selected")).toBeDefined();
+    expect(library()[0].draft.targets[0]).toBe(7);
+  });
+
+  it("explains a file it can't use and recovers with another", async () => {
+    await start();
+    await choose("not a build");
+    expect(text("dialog [role=alert]")).toContain("isn’t a build file");
+    await choose([saved("b", "Second"), { id: "broken" }]);
+    expect(text("dialog [role=alert]")).toContain("1 damaged build");
+    await press("Import 1 build");
+    expect(library()).toHaveLength(2);
+  });
+
+  it("keeps saving on when the storage is full", async () => {
+    await start();
+    await choose(saved("b", "Second"));
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    await press("Import 1 build");
+    expect(text(".notice")).toContain("storage is full");
+    expect(library()).toHaveLength(1);
+    expect(find("Open Second")).toBeUndefined();
+    vi.mocked(Storage.prototype.setItem).mockRestore();
+    await choose(saved("b", "Second"));
+    await press("Import 1 build");
+    expect(library()).toHaveLength(2);
+    expect(text(".notice") ?? "").not.toContain("storage is full");
+  });
+
+  it("does not let Undo tie an old draft to a build that came back", async () => {
+    await open(entry("a"));
+    await press("Reset build");
+    await press("Reset draft");
+    await press(/^Saved builds/);
+    await press("Delete Mine");
+    await press("Delete copy");
+    await choose(entry("a", { targets: [9, 0, 0, 0, 0, 0] }));
+    await press("Import 1 build");
+    await press(/^Planner/);
+    await press("Undo");
+    await press(/^Save build/);
+    expect(find("Update build")).toBeUndefined();
+  });
+
+  it("keeps an empty slot empty after its build was replaced", async () => {
+    const selected = { ...draft.selected };
+    delete selected["Kinetic Weapons"];
+    await open(entry("a", { selected }));
+    await press(/^Saved builds/);
+    await choose(entry("a", { selected, targets: [9, 0, 0, 0, 0, 0] }));
+    await pickFor("Mine", "replace");
+    await press("Import 1 build");
+    await refresh([...items]);
+    await press(/^Planner/);
+    await press(/^Compare build/);
+    expect(text("dialog")).toContain("incomplete");
+  });
+
+  it("does not bring back a build that was turned down", async () => {
+    await start();
+    await choose([saved("b", "Second"), saved("c", "Third")]);
+    const third = () =>
+      document.querySelector<HTMLInputElement>('[aria-label="Import Third"]')!;
+    await act(async () => third().click());
+    localStorage.setItem(key, JSON.stringify([entry("a"), saved("d", "New")]));
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    });
+    expect(third().checked).toBe(false);
+    expect(find("Import 1 build")).toBeDefined();
+    // Another file is a new question.
+    await choose([saved("e", "Fifth"), saved("c", "Third")]);
+    expect(third().checked).toBe(true);
+  });
+
+  it("ignores a slow file once another was chosen or the dialog closed", async () => {
+    await start();
+    let finish!: (body: string) => void;
+    const slow = () => new Promise<string>((done) => (finish = done));
+    const third = JSON.stringify(saved("c", "Third"));
+    await choose(slow(), "slow.json");
+    expect(text("dialog")).toContain("Reading slow.json…");
+    await choose(saved("b", "Second"), "fast.json");
+    await act(async () => finish(third));
+    expect(text("dialog")).toContain("1 build in fast.json");
+    await choose(slow(), "slow.json");
+    await press("Close");
+    await act(async () => finish(third));
+    expect(document.querySelector("dialog")).toBeNull();
+  });
+
+  it("describes each control by the details of its build", async () => {
+    await start();
+    const lost = saved("b", "Second");
+    lost.draft.selected.Helmet = "999";
+    lost.names["999"] = "Knucklehead Radar";
+    lost.hashes["999"] = 5;
+    await choose([
+      lost,
+      { ...entry("a", { targets: [9, 0, 0, 0, 0, 0] }), saved: "?" },
+    ]);
+    const described = (selector: string) =>
+      document.getElementById(
+        document.querySelector(selector)!.getAttribute("aria-describedby")!,
+      )!.textContent;
+    expect(described('[aria-label="Import Second"]')).toContain(
+      "Not in your latest inventory: Knucklehead Radar.",
+    );
+    expect(described("dialog select")).toMatch(/this one from an unknown date/);
+  });
+
+  it("moves focus to the library when an import can't be stored", async () => {
+    await start();
+    await choose(saved("b", "Second"));
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw Error("blocked");
+    });
+    await press("Import 1 build");
+    expect(button("Import").disabled).toBe(true);
+    expect(document.activeElement?.textContent).toBe("Account library");
+  });
+
+  it("exports a library that imports again", async () => {
+    await open(entry("a"), saved("b", "Second"));
+    await press(/^Saved builds/);
+    const blobs: Blob[] = [];
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, {
+        createObjectURL: (b: Blob) => (blobs.push(b), "blob:x"),
+        revokeObjectURL: () => {},
+      }),
+    );
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    await press("Export all");
+    expect(click).toHaveBeenCalledOnce();
+    const reader = new FileReader();
+    const body = await new Promise<string>((done) => {
+      reader.onload = () => done(reader.result as string);
+      reader.readAsText(blobs[0]);
+    });
+    expect(JSON.parse(body)).toEqual(library());
+    // Spaces for reading could take a full library past what Import accepts.
+    expect(body).toBe(JSON.stringify(JSON.parse(body)));
+    await press("Delete Second");
+    await press("Delete copy");
+    await choose(body, "all.json", blobs[0].size);
+    await press("Import 1 build");
+    expect(library().map((e: { id: string }) => e.id)).toEqual(["b", "a"]);
+  });
+  it("reads no file that is larger than a full library", async () => {
+    await open(entry("a"));
+    await press(/^Saved builds/);
+    const at = await choose([saved("b", "Second")], "full.json", MAX_FILE);
+    expect(at).toHaveBeenCalledOnce();
+    expect(find("Import 1 build")).toBeDefined();
+    const over = await choose([saved("b", "Second")], "x.json", MAX_FILE + 1);
+    expect(over).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("too large");
   });
 });

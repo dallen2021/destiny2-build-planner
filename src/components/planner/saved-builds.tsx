@@ -6,6 +6,7 @@ import {
   CircleQuestionMark,
   Download,
   Eye,
+  FileUp,
   Search,
   Trash2,
   RefreshCw,
@@ -36,6 +37,8 @@ import {
   type Gear,
   type GearState,
 } from "./build-check";
+import { ImportBuilds, type ImportFile } from "./import-builds";
+import { MAX_FILE, readBuilds, type BuildFile } from "./library-file";
 import styles from "./saved-builds.module.css";
 
 // Phones type curly apostrophes; item names use straight ones.
@@ -487,10 +490,14 @@ export function SavedBuilds({
   onOpen,
   onDelete,
   onExport,
+  onExportAll,
+  onImport,
   onPlanner,
 }: SavedBuildsProps) {
   const [query, setQuery] = useState("");
   const [previewId, setPreview] = useState("");
+  const [file, setFile] = useState<ImportFile>();
+  const picker = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -498,13 +505,11 @@ export function SavedBuilds({
   // The build behind an open preview or "Replace your draft?" dialog.
   const previewing = useRef<{ id: string; index: number } | null>(null);
 
+  const inventory = useMemo(
+    () => ({ items, characters, partial, manifestMissingDefinitionCount }),
+    [items, characters, partial, manifestMissingDefinitionCount],
+  );
   const builds = useMemo(() => {
-    const inventory = {
-      items,
-      characters,
-      partial,
-      manifestMissingDefinitionCount,
-    };
     return entries.map((entry) => {
       const build = checkBuild(entry, inventory, manifestVersion);
       const { character, gear } = build;
@@ -523,14 +528,7 @@ export function SavedBuilds({
         ),
       };
     });
-  }, [
-    entries,
-    items,
-    characters,
-    partial,
-    manifestMissingDefinitionCount,
-    manifestVersion,
-  ]);
+  }, [entries, inventory, manifestVersion]);
   const terms = searchable(query).split(/\s+/).filter(Boolean);
   const preview = builds.find((b) => b.entry.id === previewId);
   const shown = builds.filter((b) => terms.every((t) => b.text.includes(t)));
@@ -561,6 +559,25 @@ export function SavedBuilds({
     next?.focus();
   });
 
+  async function read(picked: File) {
+    // A slow file must not come back over a newer one or a closed dialog.
+    const pending: ImportFile = { name: picked.name };
+    setFile(pending);
+    let builds: BuildFile | string | null;
+    try {
+      builds =
+        picked.size > MAX_FILE
+          ? "This file is too large to be a build backup."
+          : readBuilds(await picked.text());
+    } catch {
+      builds = "This file couldn’t be opened. Try choosing it again.";
+    }
+    builds ??=
+      "This isn’t a build file, or it’s damaged. Choose a .json file exported from Saved builds.";
+    const done = { ...pending, builds };
+    setFile((now) => (now === pending ? done : now));
+  }
+
   return (
     <section className={styles.library} ref={root} aria-label="Saved builds">
       <div className={styles.top}>
@@ -569,6 +586,39 @@ export function SavedBuilds({
             {sample ? "Sample library" : "Account library"}
           </h2>
           <p>Saved on this device only. Your in-game loadouts don’t change.</p>
+        </div>
+        <div className={styles.files}>
+          <input
+            ref={picker}
+            type="file"
+            hidden
+            accept=".json,application/json"
+            onChange={(e) => {
+              const picked = e.target.files?.[0];
+              if (picked) void read(picked);
+              // Lets the same file be chosen again.
+              e.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            className={styles.preview}
+            disabled={readOnly}
+            onClick={() => picker.current?.click()}
+          >
+            <FileUp size={16} aria-hidden="true" />
+            Import
+          </button>
+          {entries.length > 0 && (
+            <button
+              type="button"
+              className={styles.preview}
+              onClick={onExportAll}
+            >
+              <Download size={16} aria-hidden="true" />
+              Export all
+            </button>
+          )}
         </div>
         {entries.length > 0 && (
           <div className={styles.find}>
@@ -650,12 +700,30 @@ export function SavedBuilds({
           <p>
             {readOnly
               ? "This device’s library can’t be read or changed right now. You can keep planning without saving."
-              : "Save a draft in the planner to keep its gear and targets here."}
+              : "Save a draft in the planner to keep its gear and targets here, or import builds you exported before."}
           </p>
           <button type="button" className={styles.open} onClick={onPlanner}>
             Back to planner
           </button>
         </div>
+      )}
+      {file && !readOnly && (
+        <ImportBuilds
+          file={file}
+          library={entries}
+          inventory={inventory}
+          version={manifestVersion}
+          sample={sample}
+          onChoose={() => picker.current?.click()}
+          onImport={(result) => {
+            // Import turns off when storage fails. Focus the heading then.
+            previewing.current = { id: "", index: -1 };
+            setFile(undefined);
+            setQuery("");
+            onImport(result);
+          }}
+          close={() => setFile(undefined)}
+        />
       )}
       {preview && (
         <Preview

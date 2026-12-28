@@ -304,6 +304,13 @@ body:has(.planner) main {
   pointer-events: none;
 }
 @media (max-width: 1100px) {
+  .planner .planner-top nav button {
+    padding: 0 9px;
+    white-space: nowrap;
+  }
+  .planner .planner-top nav button[aria-current]::after {
+    inset-inline: 9px;
+  }
   .planner:has(.quickbar) .foot-notes {
     bottom: calc(var(--tabs) + 84px);
   }
@@ -372,6 +379,14 @@ body:has(.planner) main {
   font-size: 12.5px;
 }
 
+@media (min-width: 1001px) and (max-width: 1100px) {
+  .planner .planner-top nav svg {
+    display: none;
+  }
+  .planner .player {
+    max-width: 84px;
+  }
+}
 @media (max-width: 1000px) {
   .planner .top-row {
     height: 54px;

@@ -151,6 +151,9 @@
 .planner .piece-list small.ice {
   color: var(--ice);
 }
+.planner .piece-list small.gold {
+  color: var(--gold);
+}
 .planner .piece-list small.negative {
   color: var(--bad);
 }

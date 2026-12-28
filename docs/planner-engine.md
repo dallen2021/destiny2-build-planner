@@ -1,10 +1,10 @@
 # Planner engine
 
-The Armory, item inspector, solver and saved library use the existing planner interfaces. This work requires no new client storage key, Bungie permission or deployment setting.
+The Database, item inspector, solver and saved library use the existing planner interfaces. This work requires no new client storage key, Bungie permission or deployment setting.
 
 ## Finding a roll
 
-Pass ordinary text or field filters in the existing Armory search box. Capitalization, punctuation and diacritics are optional. Terms can match different fields in any order. Exact names and hashes come first. The fields are `name`, `type`, `slot`, `element`, `ammo`, `class`, `rarity` and `hash`. Use a hyphen to keep a multiword value in one filter.
+Pass ordinary text or field filters in the existing Database search box. Capitalization, punctuation and diacritics are optional. Terms can match different fields in any order. Exact names and hashes come first. The fields are `name`, `type`, `slot`, `element`, `ammo`, `class`, `rarity` and `hash`. Use a hyphen to keep a multiword value in one filter.
 
 | Search | Perk filter | What to check |
 | --- | --- | --- |
