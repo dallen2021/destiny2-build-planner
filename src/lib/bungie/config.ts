@@ -9,6 +9,11 @@ const bungieConfigSchema = z.object({
 
 export type BungieConfig = z.infer<typeof bungieConfigSchema>;
 
+// Server-only. An absent flag, a typo or a truthy string must stay off.
+export function gameActionsEnabled() {
+  return process.env.ENABLE_GAME_ACTIONS === "true";
+}
+
 export function getBungieConfig(): BungieConfig {
   return bungieConfigSchema.parse({
     apiKey: process.env.BUNGIE_API_KEY,

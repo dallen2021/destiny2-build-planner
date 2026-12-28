@@ -228,7 +228,7 @@ function CommandError({
 }
 
 function CommandReauthBanner({ data }: { data: DestinyInventoryApiPayload }) {
-  if (!data.requiresMoveEquipReauth) {
+  if (data.itemActions !== "reauth") {
     return null;
   }
 

@@ -1,4 +1,7 @@
+import type { ItemActionsState } from "./action-contract";
+import type { ItemSpace } from "./item-space";
 import { characterIds, enabledData } from "./profile-coverage";
+import type { ArtifactProgress } from "../planner/abilities/types";
 
 export type DestinyClassType = 0 | 1 | 2 | 3;
 
@@ -137,6 +140,7 @@ export type DestinyDefinitionBundle = {
 
 type DestinyItemInstanceComponent = {
   canEquip?: boolean;
+  cannotEquipReason?: number;
   damageType?: number;
   damageTypeHash?: number;
   energy?: {
@@ -165,6 +169,14 @@ type DestinyItemReusablePlugComponent = {
 };
 
 export type DestinyProfileResponse = {
+  profileProgression?: {
+    disabled?: boolean;
+    data?: { seasonalArtifact?: unknown };
+  };
+  characterProgressions?: {
+    disabled?: boolean;
+    data?: Record<string, { seasonalArtifact?: unknown }>;
+  };
   characterLoadouts?: {
     data?:Record<string,{loadouts?:{items?:{itemInstanceId?:string}[]}[]}>;
   };
@@ -219,6 +231,7 @@ export type DestinyProfileResponse = {
       >;
     };
   };
+  responseMintedTimestamp?: string;
   profileCurrencies?: {
     data?: {
       items?: DestinyInventoryItem[];
@@ -245,6 +258,8 @@ export type NormalizedStat = {
 };
 
 export type CharacterSummary = {
+  /** Only present when both Bungie components agree with the catalog. */
+  artifactProgress?: ArtifactProgress;
   genderType?: number;
   className: string;
   classType: DestinyClassType | null;
@@ -331,9 +346,12 @@ export type NormalizedSetData = {
 export type NormalizedItemState = {
   adept: boolean;
   canEquip: boolean;
+  cannotEquipReason?: number;
   canTransfer: boolean;
+  transferStatus?: number;
   crafted: boolean;
   enhanced: boolean;
+  canLock?: boolean;
   locked: boolean;
   masterworked: boolean;
   tracked: boolean;
@@ -474,7 +492,9 @@ export type DestinyInventoryApiPayload = NormalizedDestinyInventory & {
   membershipDisplayName?: string;
   membershipId: string;
   membershipType: number;
-  requiresMoveEquipReauth: boolean;
+  itemActions: ItemActionsState;
+  mintedAt: string | null;
+  itemSpace?: ItemSpace;
   partial?: boolean;
 };
 
@@ -936,17 +956,20 @@ function normalizeSockets({
   definitions,
   itemInstanceId,
   profile,
+  isSubclass,
 }: {
   definitions: DestinyDefinitionBundle;
   itemInstanceId: string | undefined;
   profile: DestinyProfileResponse;
+  isSubclass: boolean;
 }): NormalizedSocket[] {
   if (!itemInstanceId) {
     return [];
   }
 
+  const socketData = profile.itemComponents?.sockets;
   const socketComponent =
-    profile.itemComponents?.sockets?.data?.[itemInstanceId]?.sockets ?? [];
+    (isSubclass ? enabledData(socketData) : socketData?.data)?.[itemInstanceId]?.sockets ?? [];
   const reusablePlugGroups =
     profile.itemComponents?.reusablePlugs?.data?.[itemInstanceId]?.plugs ?? {};
 
@@ -962,6 +985,8 @@ function normalizeSockets({
 
     return {
       ...normalizePlug(definitions, socket.plugHash ?? 0, index, socket),
+      // Only an explicit enabled flag proves an equipped fragment is active.
+      ...(isSubclass ? { isEnabled: socket.isEnabled === true } : {}),
       ...(socket.plugHash == null ? {name:"Empty socket"} : {}),
       reusablePlugHashes,
       reusablePlugs: candidates.flatMap(plug => plug.plugItemHash == null ? [] : [{
@@ -1077,11 +1102,16 @@ function normalizeItemState({
   return {
     adept: Boolean(definition.isAdept),
     canEquip: instance?.canEquip ?? Boolean(definition.equippingBlock),
+    ...(instance?.canEquip === false && instance.cannotEquipReason != null
+      ? { cannotEquipReason: instance.cannotEquipReason }
+      : {}),
     canTransfer:
       item.transferStatus == null ||
       item.transferStatus === TRANSFER_STATUS_CAN_TRANSFER,
+    transferStatus: item.transferStatus,
     crafted: hasStateBit(item.state, ITEM_STATE_CRAFTED),
     enhanced: hasStateBit(item.state, ITEM_STATE_ENHANCED),
+    canLock: item.lockable,
     locked: hasStateBit(item.state, ITEM_STATE_LOCKED),
     masterworked: hasStateBit(item.state, ITEM_STATE_MASTERWORK),
     tracked: hasStateBit(item.state, ITEM_STATE_TRACKED),
@@ -1090,11 +1120,13 @@ function normalizeItemState({
 
 function getItemLocation({
   bucket,
+  bucketLocation,
   isEquipped,
   item,
   source,
 }: {
   bucket: NormalizedBucket;
+  bucketLocation?: number;
   isEquipped: boolean;
   item: DestinyInventoryItem;
   source: "character" | "profile";
@@ -1105,6 +1137,7 @@ function getItemLocation({
 
   if (
     item.location === ITEM_LOCATION_POSTMASTER ||
+    bucketLocation === ITEM_LOCATION_POSTMASTER ||
     bucket.name.toLowerCase().includes("postmaster")
   ) {
     return "postmaster";
@@ -1259,7 +1292,9 @@ function normalizeItem({
   const instance = itemInstanceId
     ? profile.itemComponents?.instances?.data?.[itemInstanceId]
     : undefined;
-  const sockets = normalizeSockets({ definitions, itemInstanceId, profile });
+  const sockets = normalizeSockets({
+    definitions, itemInstanceId, profile, isSubclass: bucketHash === 3284755031,
+  });
   const stats = normalizeItemStats({
     definitions,
     isArmor: kind === "armor",
@@ -1277,7 +1312,13 @@ function normalizeItem({
   if (kind === "armor") {
     applyArmorStatBases({ definitions, sockets, stats });
   }
-  const location = getItemLocation({ bucket, isEquipped, item, source });
+  const location = getItemLocation({
+    bucket,
+    bucketLocation: getByHash(definitions.buckets, bucketHash)?.location,
+    isEquipped,
+    item,
+    source,
+  });
   const classType = definition.classType ?? null;
   const gearTier = instance?.gearTier ?? null;
   const rarity = definition.inventory?.tierTypeName ?? null;

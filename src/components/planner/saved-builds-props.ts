@@ -1,5 +1,6 @@
 import type { CharacterSummary } from "@/lib/destiny/inventory";
 import type { Item, LibraryEntry } from "@/lib/planner/model";
+import type { importBuilds } from "./library-file";
 
 export type SavedBuildsProps = {
   entries: LibraryEntry[];
@@ -16,5 +17,8 @@ export type SavedBuildsProps = {
   onOpen: (entry: LibraryEntry) => void;
   onDelete: (entry: LibraryEntry) => void;
   onExport: (entry: LibraryEntry) => void;
+  onExportAll: () => void;
+  // The library after an import, and the ids of the builds it wrote.
+  onImport: (result: ReturnType<typeof importBuilds>) => void;
   onPlanner: () => void;
 };

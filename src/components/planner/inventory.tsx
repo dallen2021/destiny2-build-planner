@@ -26,6 +26,7 @@ import {
   type Item,
 } from "@/lib/planner/model";
 import { game, selectedRoll } from "@/lib/planner/gear";
+import { champion, champions, type Champion } from "./marks";
 import { GameImage, Icon, Select, statesBeyond } from "./parts";
 
 export const slots = [...WEAPONS, ...SLOTS];
@@ -33,7 +34,7 @@ export const defaults = {
   query: "",
   filters: [] as string[],
   sort: "default",
-  group: "slot",
+  matches: false,
   active: false,
   list: false,
   limit: 80,
@@ -65,6 +66,9 @@ const facetGroups: [string, string[]][] = [
   ["Location", ["equipped", "carried", "vault"]],
   ["Rarity", ["Exotic", "Legendary"]],
   ["Element", elements],
+  ["Ammo", ["Primary", "Special", "Heavy"]],
+  ["Champion", Object.keys(champions)],
+  ["Tier", [5, 4, 3, 2, 1].map((n) => "Tier " + n)],
   ["Tags", [...ITEM_TAGS]],
 ];
 const setPrefix = "Set: ";
@@ -102,6 +106,248 @@ export function perkMatch(item: Item, query: string, installedOnly: boolean) {
             : undefined;
 }
 
+// Names never change on one item, and a search reads every item on each key.
+const texts = new WeakMap<Item, [installed: string, any: string]>();
+function searchText(i: Item) {
+  let found = texts.get(i);
+  if (!found) {
+    const installed = plain(
+      [
+        i.name,
+        i.slotName,
+        i.family,
+        i.className,
+        i.itemHash,
+        i.inspector?.archetype?.name,
+        ...i.sockets.map((s) => s.name),
+      ].join(" "),
+    );
+    const others = i.sockets.flatMap((s) => s.reusablePlugs.map((p) => p.name));
+    found = [installed, installed + " " + plain(others.join(" "))];
+    texts.set(i, found);
+  }
+  return found;
+}
+// What a search or a filter can match on one item.
+export function gearFilter({
+  items,
+  browse: { query, filters, active },
+  tags,
+  draft,
+  used,
+  selected,
+  identify,
+  review,
+}: {
+  items: Item[];
+  browse: Pick<Browse, "query" | "filters" | "active">;
+  tags: ItemTagMap;
+  draft: Draft;
+  used: Set<string>;
+  selected: Set<string>;
+  identify: (i: Item) => string;
+  review?: (i: Item) => string | undefined;
+}) {
+  const needle = plain(query.trim());
+  const copies = new Map<number, number>();
+  for (const i of items)
+    copies.set(i.itemHash, (copies.get(i.itemHash) ?? 0) + 1);
+  return (i: Item) => {
+    const stuns = champion(i);
+    const facets = [
+      i.rarity,
+      i.location,
+      review?.(i),
+      setName(i) && setPrefix + setName(i),
+      ...(tags[i.id] ?? []),
+      used.has(i.id) && "Used",
+      draft.pins.includes(i.id) && "Pinned",
+      draft.excluded.includes(i.id) && "Excluded",
+      i.state.masterworked && "Masterwork",
+      i.state.locked && "Locked",
+      selected.has(i.id) && "Draft",
+      (copies.get(i.itemHash) ?? 0) > 1 && "Duplicates",
+      i.damageType.name,
+      i.inspector?.ammoType,
+      stuns,
+      i.gearTier && "Tier " + i.gearTier,
+    ].filter((f): f is string => !!f);
+    if (!meets(filters, new Set(facets))) return false;
+    if (!needle) return true;
+    const text =
+      plain([identify(i), ...facets].join(" ")) +
+      " " +
+      searchText(i)[active ? 0 : 1];
+    return needle.split(/\s+/).every((q) => text.includes(q));
+  };
+}
+// The results are one Tab stop. Arrow keys follow what is on screen, so they
+// cross sections and work the same in every layout.
+export function moveFocus(
+  e: KeyboardEvent<HTMLElement>,
+  root: HTMLElement | null,
+  selector: string,
+) {
+  const all = Array.from(
+    root?.querySelectorAll<HTMLButtonElement>(selector) ?? [],
+  );
+  // Leaves out tiles in a column that a phone hides.
+  const visible = all.filter((t) => t.getClientRects().length);
+  const tiles = visible.length ? visible : all;
+  const index = tiles.indexOf(e.target as HTMLButtonElement);
+  if (index < 0) return;
+  let next: HTMLButtonElement | undefined;
+  if (e.key === "ArrowLeft") next = tiles[index - 1];
+  else if (e.key === "ArrowRight") next = tiles[index + 1];
+  else if (e.key === "Home") next = tiles[0];
+  else if (e.key === "End") next = tiles[tiles.length - 1];
+  else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+    const down = e.key === "ArrowDown";
+    const from = tiles[index].getBoundingClientRect();
+    const x = from.left + from.width / 2;
+    let best = Infinity;
+    for (const tile of tiles) {
+      const box = tile.getBoundingClientRect();
+      const dy = down ? box.top - from.top : from.top - box.top;
+      if (dy < 8) continue;
+      const score = dy * 4 + Math.abs(box.left + box.width / 2 - x);
+      if (score < best) {
+        best = score;
+        next = tile;
+      }
+    }
+  } else return;
+  e.preventDefault();
+  next?.focus();
+}
+const chosenAfter = (filters: string[], v: string) =>
+  filters.includes(v) ? filters.filter((f) => f !== v) : [...filters, v];
+export function SearchBox({
+  value,
+  change,
+}: {
+  value: string;
+  change: (query: string) => void;
+}) {
+  return (
+    <label className="finder">
+      <Search size={17} aria-hidden="true" />
+      <input
+        aria-label="Search gear and perks"
+        placeholder="Search gear, perks, sets"
+        type="search"
+        value={value}
+        onChange={(e) => change(e.target.value)}
+      />
+    </label>
+  );
+}
+export function FilterToggle({
+  open,
+  count,
+  toggle,
+}: {
+  open: boolean;
+  count: number;
+  toggle: () => void;
+}) {
+  return (
+    <button className="ghost" aria-expanded={open} onClick={toggle}>
+      <SlidersHorizontal size={16} aria-hidden="true" />
+      Filters
+      {count > 0 && <span className="count">{count}</span>}
+    </button>
+  );
+}
+export function FilterPanel({
+  items,
+  filters,
+  change,
+}: {
+  items: Item[];
+  filters: string[];
+  change: (filters: string[]) => void;
+}) {
+  const sets = useMemo(
+    () => Array.from(new Set(items.map(setName).filter(Boolean))).sort(),
+    [items],
+  );
+  const chips = (list: readonly string[]) =>
+    list.map((f) => (
+      <button
+        key={f}
+        className="chip"
+        aria-pressed={filters.includes(f)}
+        onClick={() => change(chosenAfter(filters, f))}
+      >
+        <GameImage path={game.damage[f]?.icon ?? champions[f as Champion]} />
+        {facetLabel(f.replace(setPrefix, ""))}
+      </button>
+    ));
+  return (
+    <div className="filter-panel">
+      {facetGroups.map(([name, list]) => (
+        <div key={name} role="group" aria-label={name}>
+          <h3>{name}</h3>
+          {chips(list)}
+        </div>
+      ))}
+      {sets.length > 0 && (
+        <div role="group" aria-label="Armor set">
+          <h3>Armor set</h3>
+          {chips(sets.map((s) => setPrefix + s))}
+        </div>
+      )}
+    </div>
+  );
+}
+export function ActiveFilters({
+  count,
+  browse: { query, filters, active },
+  update,
+  clear,
+  children,
+}: {
+  count: number;
+  browse: Pick<Browse, "query" | "filters" | "active">;
+  update: (patch: Partial<Browse>) => void;
+  clear: () => void;
+  children?: ReactNode;
+}) {
+  if (!query && !filters.length && !active) return null;
+  return (
+    <div className="chips">
+      <span aria-live="polite">
+        {count} {count === 1 ? "result" : "results"}
+      </span>
+      {filters.map((f) => (
+        <button
+          key={f}
+          className="chip"
+          aria-pressed
+          aria-label={"Remove filter " + facetLabel(f)}
+          onClick={() => update({ filters: chosenAfter(filters, f) })}
+        >
+          {facetLabel(f)}
+          <X size={13} aria-hidden="true" />
+        </button>
+      ))}
+      <label className="toggle">
+        <input
+          type="checkbox"
+          checked={active}
+          onChange={() => update({ active: !active })}
+        />
+        Installed perks only
+      </label>
+      {children}
+      <button className="text-link" onClick={clear}>
+        Clear all
+      </button>
+    </div>
+  );
+}
+
 export function Inventory({
   items,
   selected,
@@ -115,7 +361,6 @@ export function Inventory({
   protectedBy,
   incomplete,
   vault,
-  fullscreen,
   browse,
   update,
   identify,
@@ -133,13 +378,12 @@ export function Inventory({
   protectedBy: Map<string, string[]>;
   incomplete: boolean;
   vault: boolean;
-  fullscreen: boolean;
   browse: Browse;
   update: (patch: Partial<Browse>) => void;
   identify: (i: Item) => string;
   find: (query: string) => void;
 }) {
-  const { query, filters, sort, active, group, pair } = browse;
+  const { query, filters, sort, active, pair } = browse;
   const list = vault || browse.list;
   const [pairing, start] = useState(false);
   const [tip, showTip] = useState("");
@@ -160,46 +404,19 @@ export function Inventory({
     return counts;
   }, [items]);
   const ids = new Set(selected.map((i) => i.id));
-  const sets = useMemo(
-    () => Array.from(new Set(items.map(setName).filter(Boolean))).sort(),
-    [items],
-  );
   const needle = plain(query.trim());
-  const found = items.filter((i) => {
-    const facets = [
-      i.rarity,
-      i.location,
-      reports.get(i.id)?.group,
-      setName(i) && setPrefix + setName(i),
-      ...(tags[i.id] ?? []),
-      used.has(i.id) && "Used",
-      draft.pins.includes(i.id) && "Pinned",
-      draft.excluded.includes(i.id) && "Excluded",
-      i.state.masterworked && "Masterwork",
-      i.state.locked && "Locked",
-      ids.has(i.id) && "Draft",
-      (copies.get(i.itemHash)?.length ?? 0) > 1 && "Duplicates",
-      i.damageType.name,
-    ].filter((f): f is string => !!f);
-    if (!meets(filters, new Set(facets))) return false;
-    if (!needle) return true;
-    const text = plain(
-      [
-        i.name,
-        i.slotName,
-        i.family,
-        i.className,
-        i.itemHash,
-        identify(i),
-        ...facets,
-        ...i.sockets.flatMap((s) => [
-          s.name,
-          ...(!active ? s.reusablePlugs.map((p) => p.name) : []),
-        ]),
-      ].join(" "),
-    );
-    return needle.split(/\s+/).every((q) => text.includes(q));
-  });
+  const found = items.filter(
+    gearFilter({
+      items,
+      browse,
+      tags,
+      draft,
+      used,
+      identify,
+      selected: ids,
+      review: (i) => reports.get(i.id)?.group,
+    }),
+  );
   const filtered = found.filter((i) => !slot || i.slotName === slot);
   filtered.sort((a, b) =>
     sort === "name"
@@ -218,73 +435,29 @@ export function Inventory({
                 Number(b.rarity === "Exotic") - Number(a.rarity === "Exotic") ||
                 (b.gearTier ?? 0) - (a.gearTier ?? 0),
   );
-  const limit = fullscreen ? browse.limit : browse.limit - 68;
+  const limit = vault ? browse.limit : browse.limit - 68;
   const shown = filtered.slice(0, limit);
   const section = (i: Item) =>
-    !fullscreen
-      ? ""
-      : vault
-        ? (reports.get(i.id)?.group ?? "Verify")
-        : group === "owner"
-          ? identify(i).split(" · ")[0]
-          : group === "slot"
-            ? i.slotName
-            : "All gear";
+    vault ? (reports.get(i.id)?.group ?? "Verify") : "";
   const headings = Array.from(new Set(shown.map(section))).sort((a, b) => {
-    const order: string[] = vault ? reviewGroups.map(([g]) => g) : slots;
+    const order: string[] = reviewGroups.map(([g]) => g);
     return order.indexOf(a) - order.indexOf(b);
   });
   const chosen = pair
     .map((id) => items.find((i) => i.id === id))
     .filter((i): i is Item => !!i);
   function filter(v: string) {
-    if (v)
-      update({
-        filters: filters.includes(v)
-          ? filters.filter((f) => f !== v)
-          : [...filters, v],
-      });
+    update({ filters: chosenAfter(filters, v) });
   }
   function clear() {
     update({ query: "", filters: [], active: false });
     choose("");
   }
-  // The results are one Tab stop. Arrow keys follow what is on screen, so they
-  // cross sections and work the same in the grid and the list.
   function move(e: KeyboardEvent<HTMLElement>) {
     if (e.key === "Escape") {
       peek();
       showTip("");
-      return;
-    }
-    const tiles = Array.from(
-      root.current?.querySelectorAll<HTMLButtonElement>(".open-gear") ?? [],
-    );
-    const index = tiles.indexOf(e.target as HTMLButtonElement);
-    if (index < 0) return;
-    let next: HTMLButtonElement | undefined;
-    if (e.key === "ArrowLeft") next = tiles[index - 1];
-    else if (e.key === "ArrowRight") next = tiles[index + 1];
-    else if (e.key === "Home") next = tiles[0];
-    else if (e.key === "End") next = tiles[tiles.length - 1];
-    else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-      const down = e.key === "ArrowDown";
-      const from = tiles[index].getBoundingClientRect();
-      const x = from.left + from.width / 2;
-      let best = Infinity;
-      for (const tile of tiles) {
-        const box = tile.getBoundingClientRect();
-        const dy = down ? box.top - from.top : from.top - box.top;
-        if (dy < 8) continue;
-        const score = dy * 4 + Math.abs(box.left + box.width / 2 - x);
-        if (score < best) {
-          best = score;
-          next = tile;
-        }
-      }
-    } else return;
-    e.preventDefault();
-    next?.focus();
+    } else moveFocus(e, root.current, ".open-gear");
   }
   const stop = shown.some((i) => i.id === cursor)
     ? cursor
@@ -458,23 +631,11 @@ export function Inventory({
   const counts = new Map<string, number>();
   for (const i of found)
     counts.set(i.slotName, (counts.get(i.slotName) ?? 0) + 1);
-  const chips = (list: readonly string[]) =>
-    list.map((f) => (
-      <button
-        key={f}
-        className="chip"
-        aria-pressed={filters.includes(f)}
-        onClick={() => filter(f)}
-      >
-        {elements.includes(f) && <GameImage path={game.damage[f]?.icon} />}
-        {facetLabel(f.replace(setPrefix, ""))}
-      </button>
-    ));
   return (
     <section
       ref={root}
       className="arsenal"
-      data-tray={!fullscreen || undefined}
+      data-tray={!vault || undefined}
       data-list={list || undefined}
       data-picking={picking || undefined}
       data-filtering={filtering || undefined}
@@ -510,27 +671,12 @@ export function Inventory({
       )}
       <div className="browser-tools">
         <div className="search-row">
-          <label className="finder">
-            <Search size={17} aria-hidden="true" />
-            <input
-              aria-label="Search gear and perks"
-              placeholder="Search gear, perks, sets"
-              type="search"
-              value={query}
-              onChange={(e) => update({ query: e.target.value })}
-            />
-          </label>
-          <button
-            className="ghost"
-            aria-expanded={filtering}
-            onClick={() => showFilters(!filtering)}
-          >
-            <SlidersHorizontal size={16} aria-hidden="true" />
-            Filters
-            {filters.length > 0 && (
-              <span className="count">{filters.length}</span>
-            )}
-          </button>
+          <SearchBox value={query} change={(query) => update({ query })} />
+          <FilterToggle
+            open={filtering}
+            count={filters.length}
+            toggle={() => showFilters(!filtering)}
+          />
           <Select
             label="Sort gear"
             value={sort}
@@ -551,17 +697,6 @@ export function Inventory({
               </option>
             ))}
           </Select>
-          {fullscreen && !vault && (
-            <Select
-              label="Group gear"
-              value={group}
-              onChange={(group) => update({ group })}
-            >
-              <option value="slot">By slot</option>
-              <option value="owner">By owner</option>
-              <option value="all">Ungrouped</option>
-            </Select>
-          )}
           {!vault && (
             <button
               className="square ghost"
@@ -592,20 +727,11 @@ export function Inventory({
           </button>
         </div>
         {filtering && (
-          <div className="filter-panel">
-            {facetGroups.map(([name, list]) => (
-              <div key={name} role="group" aria-label={name}>
-                <h3>{name}</h3>
-                {chips(list)}
-              </div>
-            ))}
-            {sets.length > 0 && (
-              <div role="group" aria-label="Armor set">
-                <h3>Armor set</h3>
-                {chips(sets.map((s) => setPrefix + s))}
-              </div>
-            )}
-          </div>
+          <FilterPanel
+            items={items}
+            filters={filters}
+            change={(filters) => update({ filters })}
+          />
         )}
         <div className="slot-list" role="group" aria-label="Slot">
           <button aria-pressed={!slot} onClick={() => choose("")}>
@@ -621,36 +747,12 @@ export function Inventory({
             </button>
           ))}
         </div>
-        {(query || filters.length > 0 || active) && (
-          <div className="chips">
-            <span aria-live="polite">
-              {filtered.length} {filtered.length === 1 ? "result" : "results"}
-            </span>
-            {filters.map((f) => (
-              <button
-                key={f}
-                className="chip"
-                aria-pressed
-                aria-label={"Remove filter " + facetLabel(f)}
-                onClick={() => filter(f)}
-              >
-                {facetLabel(f)}
-                <X size={13} aria-hidden="true" />
-              </button>
-            ))}
-            <label className="toggle">
-              <input
-                type="checkbox"
-                checked={active}
-                onChange={() => update({ active: !active })}
-              />
-              Installed perks only
-            </label>
-            <button className="text-link" onClick={clear}>
-              Clear all
-            </button>
-          </div>
-        )}
+        <ActiveFilters
+          count={filtered.length}
+          browse={browse}
+          update={update}
+          clear={clear}
+        />
       </div>
       {picking && (
         <div className="pair-rail" role="status">
@@ -699,7 +801,7 @@ export function Inventory({
             </button>
             {query && (
               <button className="ghost" onClick={() => find(query)}>
-                Search Armory
+                Search Database
               </button>
             )}
           </div>

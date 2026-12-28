@@ -1,0 +1,575 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { catalogDetail, catalogSearch } from "@/lib/planner/catalog";
+import type { Item } from "@/lib/planner/model";
+import {
+  details,
+  noFilters,
+  plan,
+  rarities,
+  read,
+  request,
+  searches,
+  Store,
+  toggled,
+  types,
+} from "./database-data";
+import { frameOf } from "./marks";
+import { Planner } from "./planner";
+import { perkColumns, title } from "./socket-board";
+
+vi.mock("./stage3d", () => ({ Stage3D: () => null }));
+vi.mock("next/image", () => ({ default: () => null }));
+
+const TRUST = 810474118;
+const ODDS = 2194955522;
+let root: Root;
+let wide: boolean;
+let offline: boolean;
+let broken: string;
+let delay: number;
+let calls: URLSearchParams[];
+const text = (selector: string) =>
+  document.querySelector(selector)?.textContent?.replace(/\s+/g, " ") ?? "";
+const rows = () =>
+  Array.from(document.querySelectorAll<HTMLElement>(".entry[data-hash]"));
+const wait = (ms = 5) =>
+  act(async () => new Promise((done) => setTimeout(done, ms)));
+async function until(ready: () => unknown) {
+  for (let i = 0; i < 200 && !ready(); i++) await wait();
+  expect(ready()).toBeTruthy();
+}
+const button = (name: RegExp) => {
+  const found = Array.from(document.querySelectorAll("button")).find((b) =>
+    name.test(b.getAttribute("aria-label") ?? b.textContent!.trim()),
+  );
+  if (!found) throw Error("No button " + name);
+  return found;
+};
+const press = (name: RegExp) => act(async () => button(name).click());
+const key = (name: string) =>
+  act(async () => {
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: name,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+const fill = (label: string, value: string) =>
+  act(async () => {
+    const field = document.querySelector<HTMLInputElement>(
+      `[aria-label="${label}"]`,
+    )!;
+    const type =
+      field.tagName === "SELECT" ? HTMLSelectElement : HTMLInputElement;
+    Object.getOwnPropertyDescriptor(type.prototype, "value")!.set!.call(
+      field,
+      value,
+    );
+    field.dispatchEvent(
+      new Event(field.tagName === "SELECT" ? "change" : "input", {
+        bubbles: true,
+      }),
+    );
+  });
+const hover = (row: HTMLElement) =>
+  act(async () => {
+    row.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+  });
+async function open(search = "") {
+  history.replaceState(null, "", "/?view=catalog" + search);
+  await act(async () =>
+    root.render(
+      <Planner signedIn={false} membership="" accounts={[]} view="catalog" />,
+    ),
+  );
+  await until(() => rows().length);
+}
+const searchCalls = () => calls.filter((c) => !c.has("hash"));
+
+beforeEach(() => {
+  wide = true;
+  offline = false;
+  broken = "";
+  delay = 1;
+  calls = [];
+  searches.clear();
+  details.clear();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", (query: string) => {
+    const media = new EventTarget();
+    Object.defineProperty(media, "matches", {
+      value: query.includes("reduced-motion")
+        ? true
+        : query.includes("min-width") === wide,
+    });
+    return media;
+  });
+  vi.stubGlobal("scrollTo", () => {});
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    const params = new URL(url, "http://localhost").searchParams;
+    if (!url.includes("/catalog")) return Response.json({}, { status: 401 });
+    calls.push(params);
+    await new Promise((done) => setTimeout(done, delay));
+    if (init?.signal?.aborted) throw new DOMException("", "AbortError");
+    if (offline || (broken && params.get("offset") === broken))
+      return Response.json({}, { status: 500 });
+    const hash = params.get("hash");
+    return Response.json(
+      hash
+        ? catalogDetail(+hash)
+        : catalogSearch(
+            params.get("q")!,
+            params.get("perks")!.split(",").filter(Boolean),
+            params.get("kind")!,
+            Number(params.get("offset")),
+          ),
+    );
+  });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+});
+afterEach(() => {
+  act(() => root.unmount());
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  localStorage.clear();
+  history.replaceState(null, "", "/");
+});
+
+describe("Database list", () => {
+  it("is called Database everywhere", async () => {
+    await open();
+    expect(text("nav[aria-label=Main] [aria-current]")).toBe("DatabaseData");
+    expect(text(".database h1")).toBe("Database");
+    expect(document.body.textContent).not.toMatch(/armory/i);
+  });
+
+  it("loads a page in parts of 40 and remembers its size", async () => {
+    await open();
+    expect(rows()).toHaveLength(40);
+    calls = [];
+    await fill("Items per page", "120");
+    await until(() => rows().length === 120);
+    expect(localStorage.getItem("d2bp:database:size")).toBe("120");
+    const offsets = () => searchCalls().map((c) => Number(c.get("offset")));
+    // The first two parts were on hand.
+    expect(offsets()).not.toContain(0);
+    expect(offsets()).toContain(80);
+    await press(/^Next page/);
+    await until(() => text(".browser-foot").startsWith("121–240"));
+    await until(() => rows().length === 120);
+    expect(offsets()).toEqual(expect.arrayContaining([120, 160, 200]));
+    expect(new Set(offsets()).size).toBe(offsets().length);
+  });
+
+  it("answers a repeated search without asking again", async () => {
+    await open();
+    await fill("Search Database", "fatebringer");
+    await until(() => text(".entry strong") === "Fatebringer");
+    await fill("Search Database", "");
+    await until(() => rows().length === 40);
+    const asked = searchCalls().length;
+    await fill("Search Database", "fatebringer");
+    expect(text(".entry strong")).toBe("Fatebringer");
+    await wait(90);
+    expect(searchCalls()).toHaveLength(asked);
+  });
+
+  it("asks once for text typed in one go", async () => {
+    await open();
+    calls = [];
+    for (const typed of ["f", "fi", "fix", "fixed odds"])
+      await fill("Search Database", typed);
+    await until(() => text(".entry strong") === "Fixed Odds");
+    expect(searchCalls().map((c) => c.get("q"))).toEqual(["fixed odds"]);
+  });
+
+  it("filters with one press and clears with one", async () => {
+    await open();
+    await press(/^Void$/);
+    await until(() => !text(".browser-title").includes("8,237"));
+    expect(searchCalls().at(-1)!.get("q")).toBe("element:void");
+    expect(button(/^Void$/).getAttribute("aria-pressed")).toBe("true");
+    await press(/^Clear filters/);
+    expect(text(".browser-title")).toContain("8,237 items");
+  });
+
+  it("moves with the keys and has one Tab stop", async () => {
+    await open();
+    await act(async () => rows()[0].focus());
+    await key("ArrowDown");
+    expect(document.activeElement).toBe(rows()[1]);
+    await key("End");
+    expect(document.activeElement).toBe(rows()[39]);
+    await key("ArrowDown");
+    expect(document.activeElement).toBe(rows()[39]);
+    await key("Home");
+    expect(document.activeElement).toBe(rows()[0]);
+    expect(rows().filter((r) => r.tabIndex === 0)).toEqual([rows()[0]]);
+    await key("/");
+    expect(document.activeElement!.getAttribute("aria-label")).toBe(
+      "Search Database",
+    );
+  });
+
+  it("previews on hover without touching the address", async () => {
+    await open();
+    const before = location.href;
+    const steps = history.length;
+    await hover(rows()[3]);
+    expect(text(".item-stage h2")).toBe(text(".entry[data-active] strong"));
+    expect(rows()[3].dataset.active).toBe("true");
+    expect(location.href).toBe(before);
+    expect(history.length).toBe(steps);
+  });
+
+  it("opens an item and gives focus back when it closes", async () => {
+    await open();
+    const row = rows()[0];
+    await act(async () => {
+      row.focus();
+      row.click();
+    });
+    await until(() => document.querySelector(".item-screen"));
+    expect(location.search).toContain("item=" + row.dataset.hash);
+    await press(/^Close item details/);
+    await until(() => !document.querySelector(".item-screen"));
+    expect(location.search).toBe("?view=catalog");
+    expect(document.activeElement).toBe(row);
+  });
+
+  it("shows no stage on a narrow screen", async () => {
+    wide = false;
+    await open();
+    expect(document.querySelector(".show-head")).toBeNull();
+  });
+
+  it("offers a way out of no matches and of a failed request", async () => {
+    await open();
+    await fill("Search Database", "zzzz");
+    await until(() => text(".blank").includes("No matches"));
+    offline = true;
+    await press(/^Clear search/);
+    await fill("Search Database", "trust");
+    await until(() => text(".blank[role=alert]"));
+    offline = false;
+    await press(/^Retry/);
+    await until(() => text(".entry strong") === "Trust");
+  });
+});
+
+describe("Database list, on a bad day", () => {
+  it("offers the rest of a page again when a later part fails", async () => {
+    await open();
+    broken = "80";
+    await fill("Items per page", "120");
+    await until(() => document.querySelector(".entries-rest"));
+    const list = document.querySelector<HTMLElement>(".entries")!;
+    expect(rows()).toHaveLength(80);
+    expect(list.style.getPropertyValue("--missing")).toBe("0");
+    expect(text(".browser-foot")).toContain("1–80 of 8,237");
+    broken = "";
+    delay = 20;
+    await press(/^Retry/);
+    expect(list.getAttribute("aria-busy")).toBe("true");
+    await until(() => rows().length === 120);
+    expect(document.querySelector(".entries-rest")).toBeNull();
+    expect(list.getAttribute("aria-busy")).toBe("false");
+  });
+
+  it("opens the first match when Enter comes before the answer", async () => {
+    await open();
+    delay = 20;
+    await act(async () => button(/^Void$/).focus());
+    await key("/");
+    await fill("Search Database", "sunshot");
+    await key("Enter");
+    expect(location.search).toBe("?view=catalog");
+    await until(() => text(".item-screen h1") === "Sunshot");
+  });
+
+  it("keeps an Enter in the search box from pressing Back", async () => {
+    await open();
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      document
+        .querySelector('[aria-label="Search Database"]')!
+        .dispatchEvent(enter);
+    });
+    expect(location.search).toContain("item=" + rows()[0].dataset.hash);
+    expect(enter.defaultPrevented).toBe(true);
+  });
+
+  it("forgets that Enter once the search changes", async () => {
+    await open();
+    delay = 40;
+    await act(async () => button(/^Void$/).focus());
+    await key("/");
+    await fill("Search Database", "sunshot");
+    await key("Enter");
+    await fill("Search Database", "fatebringer");
+    await until(() => text(".entry strong") === "Fatebringer");
+    await wait(60);
+    expect(document.querySelector(".item-screen")).toBeNull();
+  });
+
+  it("keeps focus near a filter that was removed", async () => {
+    await open();
+    await press(/^Solar$/);
+    await press(/^Primary$/);
+    const chip = button(/^Remove Element/);
+    await act(async () => {
+      chip.focus();
+      chip.click();
+    });
+    expect(document.activeElement).toBe(button(/^Remove Ammo/));
+    await act(async () => button(/^Remove Ammo/).click());
+    expect(document.activeElement!.getAttribute("aria-label")).toBe(
+      "Search Database",
+    );
+    await press(/^Solar$/);
+    await act(async () => {
+      button(/^Clear filters/).focus();
+      button(/^Clear filters/).click();
+    });
+    expect(document.activeElement!.getAttribute("aria-label")).toBe(
+      "Search Database",
+    );
+  });
+
+  it("goes back once for two presses", async () => {
+    await open();
+    const row = rows()[0];
+    await act(async () => row.click());
+    await until(() => document.querySelector(".item-screen"));
+    const back = vi.spyOn(history, "back");
+    await act(async () => {
+      button(/^Close item details/).click();
+      button(/^Close item details/).click();
+    });
+    expect(back).toHaveBeenCalledTimes(1);
+    await until(() => !document.querySelector(".item-screen"));
+    await act(async () => row.click());
+    await until(() => document.querySelector(".item-screen"));
+    await press(/^Close item details/);
+    await until(() => !document.querySelector(".item-screen"));
+  });
+
+  it("names every weapon type in the filters", async () => {
+    await open();
+    await press(/^Filters/);
+    expect(
+      Array.from(
+        document.querySelectorAll('[data-group="type"] button'),
+        (b) => b.textContent,
+      ),
+    ).toEqual(types);
+  });
+});
+
+describe("Database requests", () => {
+  const slow = () => {
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal("fetch", (_: string, init: RequestInit) => {
+      signals.push(init.signal!);
+      return new Promise<Response>((done) =>
+        setTimeout(() => done(Response.json({ ok: true })), 10),
+      );
+    });
+    return signals;
+  };
+
+  it("are shared, and cancelled once nobody waits", async () => {
+    const signals = slow();
+    const store = new Store<unknown>(5);
+    const [one, two] = [store.hold("a"), store.hold("a")];
+    expect(signals).toHaveLength(1);
+    one();
+    await wait(1);
+    expect(signals[0].aborted).toBe(false);
+    two();
+    await wait(1);
+    expect(signals[0].aborted).toBe(true);
+    expect(store.has("a")).toBe(false);
+  });
+
+  it("forget the oldest answers first", async () => {
+    slow();
+    const store = new Store<unknown>(2);
+    for (const name of ["a", "b", "c"]) {
+      const release = store.hold(name);
+      await wait(15);
+      release();
+    }
+    expect(["a", "b", "c"].map((n) => store.has(n))).toEqual([
+      false,
+      true,
+      true,
+    ]);
+  });
+
+  it("use the server's filter words and one side at a time", () => {
+    const smg = toggled({ ...noFilters }, "type", "Submachine Gun");
+    expect(request(smg).key).toContain("type%3Asubmachine-gun");
+    const titan = toggled(smg, "class", "Titan");
+    expect([titan.type, titan.class]).toEqual(["", "Titan"]);
+    expect(toggled(titan, "class", "Titan").class).toBe("");
+  });
+
+  it("ask for every part of a long page at once", () => {
+    expect(plan(request(noFilters), 1, 120)).toEqual([120, 160, 200]);
+  });
+
+  it("keep linear fusion rifles out of fusion rifles", async () => {
+    const req = request({ ...noFilters, type: "Fusion Rifle" });
+    for (let i = 0; i < 2; i++) {
+      plan(req, 0, 40).forEach((o) => searches.hold(req.key + "&offset=" + o));
+      await wait(60);
+    }
+    const page = read(req, 0, 40)!;
+    expect(new Set(page.rows.map((r) => r.type))).toEqual(
+      new Set(["Fusion Rifle"]),
+    );
+  });
+});
+
+describe("Database filters", () => {
+  it.each([
+    ...types.map((v) => ["type", v] as const),
+    ...rarities.map((v) => ["rarity", v] as const),
+  ])("find only their own %s: %s", (group, value) => {
+    const { key, keep } = request({ ...noFilters, [group]: value });
+    const params = new URLSearchParams(key);
+    const found = new Set<string>();
+    for (let offset = 0, count = 1; offset < count; offset += 40) {
+      const page = catalogSearch(params.get("q")!, [], "", offset);
+      count = page.count;
+      for (const row of page.results)
+        if (!keep || keep(row)) found.add(row[group]);
+    }
+    expect([...found]).toEqual([value]);
+  });
+});
+
+describe("Database item page", () => {
+  const column = (name: string) =>
+    Array.from(document.querySelectorAll(".perk-column")).find((c) =>
+      c.textContent!.startsWith(name),
+    )!;
+
+  it("puts each perk in the column of its slot", async () => {
+    const { item } = catalogDetail(ODDS)!;
+    const columns = perkColumns(item);
+    expect(columns.map((c) => c.label)).toEqual([
+      "Barrel",
+      "Magazine",
+      "Trait 1",
+      "Trait 2",
+      "Origin",
+    ]);
+    expect(columns.flatMap((c) => c.plugs).some((p) => p.enhanced)).toBe(false);
+    await open("&item=" + ODDS);
+    await until(() => document.querySelector(".perk-column"));
+    expect(
+      column("Trait 1").querySelector('[aria-label^="No Distractions"]'),
+    ).toBeTruthy();
+    expect(
+      column("Trait 2").querySelector('[aria-label^="No Distractions"]'),
+    ).toBeNull();
+  });
+
+  it("previews with one press and restores with another", async () => {
+    await open("&item=" + ODDS);
+    await until(() => document.querySelector(".perk-column"));
+    const [first] = column("Barrel").querySelectorAll("button");
+    const other = button(/^Arrowhead Brake/);
+    await act(async () => other.click());
+    expect(other.getAttribute("aria-pressed")).toBe("true");
+    expect(other.dataset.preview).toBe("true");
+    expect(location.search).toContain("roll=");
+    expect(document.querySelector(".detail-stats small")).toBeTruthy();
+    await act(async () => first.click());
+    expect(first.getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelector("[data-preview]")).toBeNull();
+  });
+
+  it("shows each masterwork once", async () => {
+    await open("&item=" + ODDS);
+    await until(() => document.querySelector(".mod-row"));
+    const names = Array.from(
+      document.querySelectorAll(".mod-row .mod-square"),
+    ).map((b) => b.getAttribute("aria-label")!.split(" · ")[0]);
+    const masterworks = names.filter((n) => n.startsWith("Masterworked"));
+    expect(masterworks.length).toBeGreaterThan(3);
+    expect(new Set(masterworks).size).toBe(masterworks.length);
+    expect(names.some((n) => /^Tier \d/.test(n))).toBe(false);
+  });
+
+  it("keeps the masterwork that adds stats by tier apart", async () => {
+    await open("&item=" + ODDS);
+    await until(() => document.querySelector(".mod-row"));
+    const name = "Masterworked: Stability";
+    await act(async () => button(RegExp("^" + name + " · ")).focus());
+    expect(text(".effect")).not.toContain("weapon's tier");
+    const other = button(RegExp("^" + name + " \\(tiered\\) · "));
+    await act(async () => other.click());
+    expect(text(".effect")).toContain("equal to the weapon's tier");
+    expect(other.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("pairs Golden Tricorn with its enhanced version", async () => {
+    const plugs = catalogDetail(2198166292)!.item.sockets.flatMap(
+      (s) => s.reusablePlugs,
+    );
+    const enhanced = plugs.find((p) => p.plugHash === 4290541820)!;
+    expect(title(enhanced)).toBe("Golden Tricorn Enhanced");
+    await open("&item=2198166292");
+    await until(() => document.querySelector(".perk-column"));
+    await act(async () => button(/^Golden Tricorn/).focus());
+    expect(text(".effect-enhanced")).toContain("improved duration");
+  });
+
+  it("explains the enhanced version in the card of the perk", async () => {
+    await open("&item=" + ODDS);
+    await until(() => document.querySelector(".perk-column"));
+    await act(async () => button(/^No Distractions/).focus());
+    await until(() => document.querySelector(".effect-enhanced"));
+    expect(text(".effect-title strong")).toBe("No Distractions");
+    expect(text(".effect-enhanced")).toContain("Enhanced");
+  });
+
+  it("names a frame without the word Enhanced", () => {
+    const frame = {
+      name: "Enhanced Precision Frame",
+      enhanced: true,
+      category: "intrinsics",
+      role: "Intrinsic",
+    } as Item["sockets"][number];
+    expect(title(frame)).toBe("Precision Frame");
+    expect(title({ ...frame, category: "frames", name: "Outlaw" })).toBe(
+      "Enhanced Outlaw",
+    );
+  });
+
+  it("opens the version of a link", async () => {
+    await open("&item=" + TRUST);
+    await until(() => text(".item-screen h1") === "Trust");
+    expect(frameOf(catalogDetail(TRUST)!.item)?.name).toBe("Precision Frame");
+  });
+});

@@ -1,4 +1,10 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -14,7 +20,6 @@ import {
   X,
 } from "lucide-react";
 import { ITEM_TAGS, type ItemTag } from "@/lib/destiny/tags";
-import { game } from "@/lib/planner/gear";
 import {
   armorProjection,
   bonuses,
@@ -31,6 +36,9 @@ import { Comparison, ItemStats } from "./item-stats";
 import { addPicks, overlay, sameMods, touched } from "./draft-changes";
 import { StatReasons } from "./stat-check";
 import { useSocketBoard } from "./socket-board";
+import { champion, ChampionIcon, ElementIcon } from "./marks";
+import { AmmoIcon, GlyphFilter, TypeIcon } from "./type-icon";
+import { growPage, type Origin } from "./zoom";
 import type { Summary } from "@/lib/planner/catalog";
 
 // Everything a button here can do to one copy.
@@ -41,7 +49,8 @@ type Actions = {
   // Takes the sockets that were touched, not the whole roll.
   swap: (picks: Mod[]) => void;
   pin: () => void;
-  exclude: () => void;
+  // Left out where the optimizer never sees the piece.
+  exclude?: () => void;
   tryPiece: () => void;
 };
 type Props = {
@@ -56,6 +65,8 @@ type Props = {
   identify: (i: Item) => string;
   current?: Item;
   compareId?: string;
+  // Socket choices already made in the inventory popup.
+  start?: Mod[];
   // From the equipped gear. Left out in the catalog.
   baseline?: ReturnType<typeof armorBaseline>;
   used?: string[];
@@ -67,6 +78,8 @@ type Props = {
     open: (hash: number) => void;
     onRoll: (mods: Mod[]) => void;
     owned: (item: Item) => void;
+    // Where the page grows from.
+    from?: Origin;
   };
 };
 function Art({ item }: { item: Item }) {
@@ -97,79 +110,60 @@ function Art({ item }: { item: Item }) {
     </div>
   );
 }
-function Details({
+function Energy({ item, mods }: { item: Item; mods: Mod[] }) {
+  const energy = item.inspector?.energy;
+  const free = selectedOption(item, mods)?.free;
+  if (item.kind !== "armor" || !energy || free == null) return null;
+  return (
+    <div className="energy rise">
+      <div className="rule">
+        <h3>Armor energy</h3>
+        <span>
+          {energy.capacity - free} of {energy.capacity} used · {free} free
+        </span>
+      </div>
+      <div aria-hidden="true">
+        {Array.from({ length: energy.capacity }, (_, i) => (
+          <i key={i} className={i < energy.capacity - free ? "paid" : ""} />
+        ))}
+      </div>
+    </div>
+  );
+}
+const replaced = (gear: Item[], item: Item) => [
+  ...gear.filter((i) => i.slotName !== item.slotName),
+  item,
+];
+function Traits({
   item,
   gear: current,
-  draft,
-  mods,
-  baseline,
+  joins,
 }: {
   item: Item;
   gear: Item[];
-  draft: Draft;
-  mods: Mod[];
-  baseline?: ReturnType<typeof armorBaseline>;
+  // Without a baseline this copy cannot join the draft.
+  joins: boolean;
 }) {
   const data = item.inspector;
-  const armor = item.kind === "armor";
   const set = data?.setBonus;
-  const replacement = [
-    ...current.filter((i) => i.slotName !== item.slotName),
-    item,
-  ];
+  const replacement = replaced(current, item);
   const count = (items: Item[]) =>
     bonuses(items).find((b) => b.name === set?.name)?.count ?? 0;
   const cosmetic = [data?.ornament ?? item.ornament, data?.shader];
-  const free = selectedOption(item, mods)?.free;
-  const energy = data?.energy;
-  const inCatalog = item.location === "catalog";
-  const proof =
-    armor && !inCatalog && baseline
-      ? armorProjection(baseline, replacement).rows
-      : undefined;
-  const totalsAfter =
-    proof && baseline
-      ? totals(
-          replacement,
-          { ...draft, mods: { ...draft.mods, [item.id]: mods } },
-          baseline.offset,
-        )
-      : undefined;
   return (
-    <section className="item-reading">
-      {armor && energy && free != null && (
-        <div className="energy">
-          <div className="rule">
-            <h3>Armor energy</h3>
-            <span>
-              {energy.capacity - free} of {energy.capacity} used · {free} free
-            </span>
-          </div>
-          <div aria-hidden="true">
-            {Array.from({ length: energy.capacity }, (_, i) => (
-              <i key={i} className={i < energy.capacity - free ? "paid" : ""} />
-            ))}
-          </div>
-        </div>
-      )}
-      <ItemStats item={item} mods={mods} totals={totalsAfter} proof={proof} />
-      {proof && <StatReasons rows={proof} />}
-      {totalsAfter &&
-        SLOTS.some((s) => !replacement.some((i) => i.slotName === s)) && (
-          <p className="quiet">
-            Partial totals. Some armor in your draft isn’t available.
-          </p>
-        )}
+    <div className="item-traits rise">
       {set && (
         <section>
           <div className="rule">
             <h3>{set.name}</h3>
-            <span>
-              {count(current)} → {count(replacement)} pieces
-            </span>
+            {joins && (
+              <span>
+                {count(current)} → {count(replacement)} pieces
+              </span>
+            )}
           </div>
           {set.perks.map((p) => {
-            const on = count(replacement) >= p.requiredCount;
+            const on = joins && count(replacement) >= p.requiredCount;
             return (
               <div
                 className="set-effect"
@@ -198,7 +192,7 @@ function Details({
           <p className="quiet">{data.archetype.description}</p>
         </section>
       )}
-      {!inCatalog && (
+      {item.location !== "catalog" && (
         <details className="fold">
           <summary>Appearance and source</summary>
           <ul className="looks" role="list">
@@ -223,6 +217,47 @@ function Details({
           </p>
         </details>
       )}
+    </div>
+  );
+}
+function Details({
+  item,
+  gear: current,
+  draft,
+  mods,
+  baseline,
+}: {
+  item: Item;
+  gear: Item[];
+  draft: Draft;
+  mods: Mod[];
+  baseline?: ReturnType<typeof armorBaseline>;
+}) {
+  const armor = item.kind === "armor";
+  const replacement = replaced(current, item);
+  const inCatalog = item.location === "catalog";
+  const proof =
+    armor && !inCatalog && baseline
+      ? armorProjection(baseline, replacement).rows
+      : undefined;
+  const totalsAfter =
+    proof && baseline
+      ? totals(
+          replacement,
+          { ...draft, mods: { ...draft.mods, [item.id]: mods } },
+          baseline.offset,
+        )
+      : undefined;
+  return (
+    <section className="item-reading rise">
+      <ItemStats item={item} mods={mods} totals={totalsAfter} proof={proof} />
+      {proof && <StatReasons rows={proof} />}
+      {totalsAfter &&
+        SLOTS.some((s) => !replacement.some((i) => i.slotName === s)) && (
+          <p className="quiet">
+            Partial totals. Some armor in your draft isn’t available.
+          </p>
+        )}
     </section>
   );
 }
@@ -238,6 +273,7 @@ export function Inspector({
   actions,
   identify,
   compareId,
+  start,
   baseline,
   onPreview,
   catalog,
@@ -247,7 +283,7 @@ export function Inspector({
   const chooser = useRef<HTMLSelectElement>(null);
   const [linked] = useState(catalog?.roll);
   const roll = linked ?? draft.mods[item.id] ?? [];
-  const [picks, setPicks] = useState<Mod[]>([]);
+  const [picks, setPicks] = useState<Mod[]>(start ?? []);
   const mods = overlay(roll, picks, item);
   const [undo, record] = useState<Mod[][]>([]);
   const [against, compare] = useState(compareId ?? "");
@@ -306,7 +342,12 @@ export function Inspector({
     pairWith("");
     chooser.current?.focus();
   }
-  const { board, effect } = useSocketBoard({ item, mods, change });
+  const { frame, board } = useSocketBoard({ item, mods, change });
+  const stuns = champion(item);
+  const [from] = useState(catalog?.from);
+  useLayoutEffect(() => {
+    if (from) growPage(dialog.current!, from);
+  }, [from, dialog]);
   const copies = all.filter((i) => i.itemHash === item.itemHash);
   const matching = copies.filter((i) =>
     mods.every((m) =>
@@ -328,6 +369,7 @@ export function Inspector({
         (item.rarity === "Exotic" ? " gold-item" : "") +
         (comparing ? " paired" : "")
       }
+      data-zoomed={!!from || undefined}
       aria-label={"Inspect " + item.name}
       onCancel={(e) => {
         e.preventDefault();
@@ -338,6 +380,7 @@ export function Inspector({
         else close();
       }}
     >
+      <GlyphFilter />
       <div className="detail-page">
         <div className="inspect-top">
           <button
@@ -350,7 +393,7 @@ export function Inspector({
           </button>
           <div className="inspect-mode">
             {catalog
-              ? "Armory · Catalog preview"
+              ? "Database" + (weapon ? " · Not every roll shown can drop." : "")
               : comparing
                 ? "Compare gear"
                 : item.id.startsWith("sample-")
@@ -417,57 +460,75 @@ export function Inspector({
           ) : (
             <div className="inspect-layout">
               <Art item={item} />
-              <header className="item-identity">
+              <header className="item-identity rise">
                 <Icon item={item} />
                 <div>
-                  <p className="item-kind">
-                    {[item.rarity, name, item.inspector?.ammoType]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </p>
                   <h1>{item.name}</h1>
-                  <div className="state-line">
+                  <div className="specs">
                     {item.damageType.name && (
-                      <span>
-                        <GameImage
-                          path={
-                            item.damageType.icon ??
-                            game.damage[item.damageType.name]?.icon
-                          }
-                        />
+                      <span className="spec">
+                        <ElementIcon item={item} />
                         {item.damageType.name}
                       </span>
                     )}
-                    {item.power != null && <b>{item.power} Power</b>}
+                    {item.inspector?.ammoType && (
+                      <span className="spec">
+                        <AmmoIcon ammo={item.inspector.ammoType} />
+                        {item.inspector.ammoType}
+                      </span>
+                    )}
+                    <span className="spec rarity">{item.rarity}</span>
+                    {item.power != null && (
+                      <b className="spec gold">{item.power} Power</b>
+                    )}
                     {catalog ? (
-                      <span>#{item.itemHash}</span>
+                      <span className="spec">#{item.itemHash}</span>
                     ) : (
-                      <>
-                        <span>{identify(item)}</span>
+                      <span className="spec">
+                        {identify(item)}
                         {statesBeyond(item, identify(item)) && (
                           <span className="states">
-                            {statesBeyond(item, identify(item))}
+                            {" · " + statesBeyond(item, identify(item))}
                           </span>
                         )}
-                      </>
+                      </span>
                     )}
                     {isCurrent && (
-                      <span className="in-draft">
+                      <span className="spec in-draft">
                         <Check size={14} aria-hidden="true" /> In draft
                       </span>
+                    )}
+                  </div>
+                  <div className="specs boxed">
+                    <span className="spec">
+                      <TypeIcon type={item.family} />
+                      {name}
+                    </span>
+                    {frame}
+                    {stuns && (
+                      <span className="spec">
+                        <ChampionIcon type={stuns} />
+                        {stuns}
+                      </span>
+                    )}
+                    {catalog && !weapon && item.classType !== 3 && (
+                      <span className="spec">{item.className}</span>
                     )}
                   </div>
                   {item.flavor && <p className="flavor">{item.flavor}</p>}
                 </div>
               </header>
               <div className="socket-area">
+                <Energy item={item} mods={mods} />
                 {board}
-                {catalog && (
-                  <p className="quiet">
-                    Choices come from the public manifest. They do not prove
-                    that a roll can drop: class, version and activity rules may
-                    apply. Enhanced variants need separate verification.{" "}
-                    {game.version}
+                <Traits
+                  item={item}
+                  gear={gear}
+                  joins={!!catalog || !!baseline}
+                />
+                {catalog && weapon && (
+                  <p className="quiet no-proof">
+                    Not every roll shown can drop.
                   </p>
                 )}
                 {used?.length ? (
@@ -475,7 +536,6 @@ export function Inspector({
                 ) : null}
               </div>
               <div className="inspect-side">
-                {effect}
                 <Details
                   item={item}
                   gear={gear}
@@ -575,6 +635,7 @@ export function Inspector({
                 </button>
                 <button
                   className="ghost"
+                  disabled={!exclude}
                   aria-pressed={excluded}
                   aria-label={(excluded ? "Include" : "Exclude") + suffix}
                   title="Leave this piece out of optimizer results"
