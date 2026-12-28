@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, it, vi, expect } from "vitest";
+import { BungieApiError } from "@/lib/bungie/client";
 import { currentWorld } from "@/lib/bungie/world";
 import { armorHashes } from "@/lib/planner/gear";
 import { SESSION_COOKIE_NAME } from "@/lib/session/cookies";
@@ -94,6 +95,7 @@ afterEach(() => {
 async function request(
   body: unknown = { ...scope, nodeHash },
   signedIn = true,
+  needsRefresh = false,
 ) {
   const req = new NextRequest("https://example.test/api/destiny/collections", {
     method: "POST",
@@ -109,6 +111,7 @@ async function request(
         createdAt: now,
         updatedAt: now,
         expiresAt: new Date(Date.now() + 360000).toISOString(),
+        accessExpiresAt: needsRefresh ? Date.now() - 1000 : undefined,
         accessToken: "fixture-access",
         refreshToken: "fixture-refresh",
         membershipId: "1",
@@ -120,7 +123,12 @@ async function request(
   expect(res.headers.get("Cache-Control")).toBe("private, no-store");
   const text = await res.text();
   expect(text).not.toMatch(/fixture-private|fixture-access|fixture-refresh/);
-  return { status: res.status, data: JSON.parse(text) };
+  const retryAfter = res.headers.get("Retry-After");
+  return {
+    status: res.status,
+    data: JSON.parse(text),
+    ...(retryAfter && { retryAfter }),
+  };
 }
 it("lists only groups with direct, class-compatible, reacquirable armor definitions", async () => {
   respond(roster);
@@ -248,7 +256,7 @@ it("rejects a foreign Guardian, disabled roster, unsupported node or stale index
   expect((await request()).status).toBe(409);
   expect(network).toHaveBeenCalledTimes(4);
 });
-it.each([403, 429, 502])(
+it.each([401, 403, 429, 502])(
   "reports upstream %i without leaking account details",
   async (status) => {
     respond(roster);
@@ -256,3 +264,88 @@ it.each([403, 429, 502])(
     expect((await request()).status).toBe(status);
   },
 );
+it.each([
+  [99, 401],
+  [2111, 401],
+  [2115, 401],
+  [2120, 401],
+  [2108, 403],
+  [51, 429],
+  [1672, 429],
+  [5, 502],
+])(
+  "classifies Bungie code %i on both authenticated reads",
+  async (code, expected) => {
+    for (const node of [false, true]) {
+      if (node) respond(roster);
+      network.mockResolvedValueOnce(
+        Response.json({
+          ErrorCode: code,
+          Message: "fixture-private",
+          ThrottleSeconds: expected === 401 || expected === 403 ? 2 : 0,
+        }),
+      );
+      const result = await request();
+      expect(result.status).toBe(expected);
+      if (expected === 429) expect(result.retryAfter).toBe("30");
+      else expect(result.retryAfter).toBeUndefined();
+    }
+    expect(network).toHaveBeenCalledTimes(3);
+  },
+);
+it("honors the longer throttle time even with a successful HTTP status", async () => {
+  network.mockResolvedValueOnce(
+    Response.json(
+      { ErrorCode: 36, ThrottleSeconds: 52, Message: "fixture-private" },
+      { headers: { "Retry-After": "12" } },
+    ),
+  );
+  expect(await request()).toMatchObject({ status: 429, retryAfter: "52" });
+  expect(network).toHaveBeenCalledTimes(1);
+});
+it.each([
+  [400, 401, undefined],
+  [429, 429, "41"],
+  [503, 502, undefined],
+])(
+  "handles HTTP %i during token refresh before either read",
+  async (status, expected, retryAfter) => {
+    network.mockResolvedValueOnce(
+      Response.json(
+        { error: "fixture-private" },
+        {
+          status,
+          headers: retryAfter ? { "Retry-After": retryAfter } : {},
+        },
+      ),
+    );
+    const result = await request(scope, true, true);
+    expect(result.status).toBe(expected);
+    expect(result.retryAfter).toBe(retryAfter);
+    expect(network).toHaveBeenCalledTimes(1);
+    expect(currentWorld).not.toHaveBeenCalled();
+  },
+);
+it("keeps a network failure during refresh retryable", async () => {
+  network.mockRejectedValueOnce(new TypeError("fixture-private"));
+  expect((await request(scope, true, true)).status).toBe(502);
+  expect(network).toHaveBeenCalledTimes(1);
+});
+it("does not ask the player to reconnect for an invalid application key", async () => {
+  network.mockResolvedValueOnce(
+    Response.json(
+      { ErrorCode: 2101, Message: "fixture-private" },
+      { status: 403 },
+    ),
+  );
+  expect((await request()).status).toBe(502);
+  expect(network).toHaveBeenCalledTimes(1);
+});
+it("does not ask the player to reconnect for a public manifest failure", async () => {
+  respond(roster);
+  vi.mocked(currentWorld).mockRejectedValueOnce(
+    new BungieApiError("fixture-private", 403, 2101),
+  );
+  expect((await request()).status).toBe(502);
+  expect(network).toHaveBeenCalledTimes(1);
+});
