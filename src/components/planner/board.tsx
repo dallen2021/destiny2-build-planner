@@ -41,6 +41,7 @@ import {
   GroupMark,
   inAccount,
   isGear,
+  namedGroups,
   Tile,
   whereabouts,
 } from "./marks";
@@ -195,9 +196,10 @@ const Rows = memo(function Rows({
     if (hidden && !list.length) return null;
     if (!name) return list.map(tile);
     const fold = folded.includes(id);
-    // A folded group still says how much of a search it holds.
-    const found =
-      fold && hits && !hidden ? items.filter((i) => hits.has(i)).length : 0;
+    // A folded group still says how much of a search it holds, also when the
+    // rest is hidden.
+    const found = fold && hits ? items.filter((i) => hits.has(i)).length : 0;
+    const count = fold ? items.length : list.length;
     return [
       <h4 key={"group:" + name}>
         <button
@@ -205,15 +207,16 @@ const Rows = memo(function Rows({
           data-group={id}
           data-name={name}
           data-found={found > 0 || undefined}
+          data-named={namedGroups.includes(by) || undefined}
           aria-expanded={!fold}
           aria-label={
-            name + " · " + list.length + (found ? " · " + found + " found" : "")
+            name + " · " + count + (found ? " · " + found + " found" : "")
           }
           tabIndex={stop === id ? 0 : -1}
         >
           <GroupMark by={by} name={name} item={items[0]} />
           <small aria-hidden="true">
-            {found ? found + "/" + list.length : list.length}
+            {found ? found + "/" + count : count}
             <ChevronDown size={12} />
           </small>
         </button>
@@ -372,6 +375,7 @@ export function Board({
   compare,
   comparing,
   find,
+  refuse,
   children,
 }: {
   data: Snapshot & { manifestMissingDefinitionCount: number };
@@ -396,6 +400,8 @@ export function Board({
   comparing?: Item;
   compare: (item?: Item) => void;
   find: (query: string) => void;
+  // Says why a drop did nothing. Nothing at all clears it.
+  refuse: (refusal?: { name: string; why: string }) => void;
   // The item popup is placed relative to the board.
   children?: ReactNode;
 }) {
@@ -872,8 +878,12 @@ export function Board({
         data={data}
         busy={moves.busy}
         find={(id) => byKey.get(id)}
-        picked={dismiss}
+        picked={() => {
+          refuse();
+          dismiss();
+        }}
         drop={(item: Item, target: ItemDropTarget) => moves.start(item, target)}
+        refuse={(name, why) => refuse({ name, why })}
       />
       {children}
     </section>

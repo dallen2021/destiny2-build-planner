@@ -435,6 +435,8 @@ function Workbench({
   const [name, edit] = useState("");
   const [note, notify] = useState("");
   const [warning, warn] = useState("");
+  // Why the last drop in the inventory did nothing.
+  const [refusal, refuse] = useState<{ name: string; why: string }>();
   const [library, setLibrary] = useState<LibraryEntry[]>([]);
   const [ready, libraryReady] = useState(false);
   const [savingDisabled, disableSave] = useState(false);
@@ -513,6 +515,11 @@ function Workbench({
     const id = setTimeout(() => notify(""), 3300);
     return () => clearTimeout(id);
   }, [note]);
+  useEffect(() => {
+    if (!refusal) return;
+    const id = setTimeout(() => refuse(undefined), 4000);
+    return () => clearTimeout(id);
+  }, [refusal]);
   const pool = useMemo(
     () =>
       items.filter(
@@ -743,10 +750,10 @@ function Workbench({
       updateBrowser({ slot: item.slotName, pair: [item.id] });
       // Going back from a sheet restores the scroll position first.
       if (sheet)
-        window.addEventListener("popstate", () => setTimeout(showTray, 60), {
+        window.addEventListener("popstate", () => setTimeout(pickNext, 60), {
           once: true,
         });
-      else requestAnimationFrame(showTray);
+      else requestAnimationFrame(pickNext);
     }
     compareWith(item, picks);
   }
@@ -798,6 +805,13 @@ function Workbench({
     setSlot(s);
     peek(undefined);
     showTray();
+  }
+  // The other half of a comparison is picked in the tray, so Tab goes on there.
+  function pickNext() {
+    showTray();
+    document
+      .querySelector<HTMLElement>('.arsenal .open-gear[tabindex="0"]')
+      ?.focus({ preventScroll: true });
   }
   function showTray() {
     const inventory = document.querySelector(".arsenal");
@@ -1238,6 +1252,7 @@ function Workbench({
         searchCatalog(q);
         nav("catalog");
       }}
+      refuse={refuse}
     >
       {popup}
     </Board>
@@ -1705,6 +1720,14 @@ function Workbench({
         )}
         {/* Gear tells it in its popup. A dialog would cover it. */}
         <div role="status" className="move-bar">
+          {refusal && (
+            <p className="move-note" data-tone="warn">
+              <span>
+                <strong>{refusal.name} · </strong>
+                {refusal.why}
+              </span>
+            </p>
+          )}
           {moves.move && !panel && !(shownCard && isGear(shownCard)) && (
             <MoveNote moves={moves} characters={characters} named />
           )}

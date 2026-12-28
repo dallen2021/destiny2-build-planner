@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Item } from "@/lib/planner/model";
 import { SAMPLE } from "@/lib/planner/sample";
 import { ItemPopup } from "./item-popup";
@@ -775,8 +775,86 @@ it("folds a vault group and remembers it", async () => {
   // A search still says what the folded group holds.
   await type(weapon().name);
   expect(again().getAttribute("aria-label")).toMatch(/ · \d+ found$/);
+  // Also when the rest is hidden, where the row would look empty.
+  const rest = all(".toggle").find((l) => l.textContent === "Hide the rest")!;
+  await click(rest.querySelector("input")!);
+  expect(again().getAttribute("aria-label")).toMatch(/ · \d+ found$/);
+  expect(again().textContent).toMatch(/\d+\/\d+$/);
   await click(again());
   tile(weapon().id);
+});
+
+it("names frames, which share icons, and leaves types to theirs", async () => {
+  await open();
+  expect(row("Energy").querySelector(".tile-family .group-name")).toBeNull();
+  await click(button("View"));
+  const chips = document.querySelector('[aria-label="Group weapons by"]')!;
+  await click(button("Frame", chips));
+  const frames = Array.from(
+    row("Energy").querySelectorAll<HTMLElement>(".tile-family"),
+  );
+  expect(frames.length).toBeGreaterThan(0);
+  for (const h of frames)
+    expect(h.querySelector(".group-name")!.textContent).toBe(
+      h.dataset.name!.replace(/ (Frame|Weapon)$/, ""),
+    );
+});
+
+describe("after a drag", () => {
+  const point = (type: string, x: number, buttons: number, to: Element) => {
+    const event = new MouseEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      clientX: x,
+      clientY: x,
+      buttons,
+    });
+    Object.assign(event, {
+      pointerId: 1,
+      isPrimary: true,
+      pointerType: "mouse",
+    });
+    return act(async () => void to.dispatchEvent(event));
+  };
+  // Every area covers the page, so the first equipped slot takes the drop.
+  async function drop() {
+    const box = { left: 0, top: 0, right: 700, bottom: 700, width: 700 };
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
+      box as DOMRect,
+    );
+    vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([
+      box,
+    ] as never);
+    await point("pointerdown", 10, 1, tile(weapon().id));
+    await point("pointermove", 200, 1, tile(weapon().id));
+    await point("pointerup", 200, 0, tile(weapon().id));
+  }
+  it("says at the foot of the page why nothing moved", async () => {
+    await open();
+    await drop();
+    const bar = document.querySelector(".foot-notes .move-bar")!;
+    expect(bar.getAttribute("role")).toBe("status");
+    expect(bar.textContent).toMatch(new RegExp("^" + weapon().name + " · .+"));
+    expect(calls.some((url) => url.includes("item-actions"))).toBe(false);
+    // The next drag starts clean.
+    await point("pointerdown", 10, 1, tile(weapon().id));
+    await point("pointermove", 200, 1, tile(weapon().id));
+    expect(bar.textContent).toBe("");
+  });
+  it("shows no summary until the pointer moves again", async () => {
+    await open();
+    const other = gear().find((i) => i.location === "vault" && i !== weapon())!;
+    await drop();
+    await point("pointerover", 200, 0, tile(other.id));
+    await wait(350);
+    expect(document.querySelector(".tile-peek")).toBeNull();
+    await point("pointermove", 203, 0, tile(other.id));
+    await wait(350);
+    expect(document.querySelector(".tile-peek")).toBeNull();
+    await point("pointermove", 220, 0, tile(other.id));
+    await wait(350);
+    expect(text(".tile-peek")).toContain(other.name);
+  });
 });
 
 it("regroups and resorts the vault from one menu", async () => {

@@ -43,7 +43,9 @@ export function TilePeek({
   const box = useRef<HTMLDivElement>(null);
   const item = peek && !peek.name ? find(peek.key) : undefined;
   const visible = !off && !!peek && (!!peek.name || (!!item && isGear(item)));
-  const quiet = useEffectEvent(() => off);
+  const quiet = useEffectEvent(
+    () => off || "dragging" in (board.current?.dataset ?? {}),
+  );
   useEffect(() => {
     const root = board.current;
     if (!root) return;
@@ -51,6 +53,12 @@ export function TilePeek({
     let now: HTMLElement | null = null;
     // Pressed tiles stay quiet until the pointer moves on.
     let pressed: HTMLElement | null = null;
+    // Where the button went down, and where it came up after a drag. What lies
+    // there then was not pointed at.
+    let down: { x: number; y: number } | undefined;
+    let left: typeof down;
+    const away = (e: PointerEvent, from: { x: number; y: number }) =>
+      Math.hypot(e.clientX - from.x, e.clientY - from.y) >= 6;
     let hid = 0;
     let shown = false;
     const hide = () => {
@@ -89,7 +97,26 @@ export function TilePeek({
     root.addEventListener(
       "pointerover",
       (e) => {
-        if (e.pointerType === "mouse" && !e.buttons) point(near(e.target));
+        if (e.pointerType === "mouse" && !e.buttons && !left)
+          point(near(e.target));
+      },
+      options,
+    );
+    window.addEventListener(
+      "pointermove",
+      (e) => {
+        if (!left || e.buttons || !away(e, left)) return;
+        left = undefined;
+        const at = near(e.target);
+        if (at && root.contains(at)) point(at);
+      },
+      options,
+    );
+    window.addEventListener(
+      "pointerup",
+      (e) => {
+        if (down && away(e, down)) left = { x: e.clientX, y: e.clientY };
+        down = undefined;
       },
       options,
     );
@@ -109,6 +136,8 @@ export function TilePeek({
       (e) => {
         hide();
         pressed = near(e.target);
+        down = pressed ? { x: e.clientX, y: e.clientY } : undefined;
+        left = undefined;
       },
       options,
     );

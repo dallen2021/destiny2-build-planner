@@ -127,7 +127,14 @@ type Spy = Mock<(...args: unknown[]) => void>;
 let drop: Spy;
 let picked: Spy;
 let clicked: Spy;
-const rects: Record<string, [number, number, number, number]> = {
+let refuse: Spy;
+// Set when the first Guardian carries the item, right of the equipped one.
+let carried: boolean;
+let rects: Record<string, [number, number, number, number]>;
+const layout: typeof rects = {
+  board: [0, 0, 800, 700],
+  "store-0": [0, 100, 190, 500],
+  "store-1": [200, 100, 190, 500],
   "worn-0": [10, 110, 60, 60],
   "worn-1": [210, 110, 60, 60],
   "banner-0": [0, 0, 190, 40],
@@ -139,7 +146,7 @@ const rects: Record<string, [number, number, number, number]> = {
 function Page({ busy, change }: { busy?: string; change?: Partial<Snapshot> }) {
   const board = useRef<HTMLElement>(null);
   return (
-    <section ref={board} onClick={() => clicked()}>
+    <section ref={board} data-box="board" onClick={() => clicked()}>
       <div className="banners">
         {[one.id, two.id, vaultId].map((id, n) => (
           <div
@@ -152,12 +159,20 @@ function Page({ busy, change }: { busy?: string; change?: Partial<Snapshot> }) {
       </div>
       <div className="board-slot" data-slot={item.slotName}>
         {[one.id, two.id].map((id, n) => (
-          <div key={id} className="store" data-store={id}>
+          <div
+            key={id}
+            className="store"
+            data-store={id}
+            data-box={"store-" + n}
+          >
             <div className="worn" data-box={"worn-" + n} />
+            {carried && !n && (
+              <button className="tile" data-id="t" data-box="tile" />
+            )}
           </div>
         ))}
         <div className="store" data-vault data-store={vaultId} data-box="home">
-          <button className="tile" data-id="t" data-box="tile" />
+          {!carried && <button className="tile" data-id="t" data-box="tile" />}
         </div>
       </div>
       <DragLayer
@@ -169,6 +184,7 @@ function Page({ busy, change }: { busy?: string; change?: Partial<Snapshot> }) {
         find={(id) => (id === "t" ? item : undefined)}
         picked={picked}
         drop={drop}
+        refuse={refuse}
       />
     </section>
   );
@@ -227,6 +243,9 @@ beforeEach(async () => {
   drop = vi.fn();
   picked = vi.fn();
   clicked = vi.fn();
+  refuse = vi.fn();
+  carried = false;
+  rects = { ...layout };
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
   vi.stubGlobal("scrollBy", () => {});
@@ -377,4 +396,167 @@ it("needs a long press on touch, and lets a swipe scroll", async () => {
   await release(300, 400, touch);
   expect(drop).toHaveBeenCalledTimes(1);
   expect(clicked).not.toHaveBeenCalled();
+});
+
+it("opens a tile when a click next to the equipped slot slips", async () => {
+  carried = true;
+  item = make({ location: "carried", characterId: one.id });
+  rects.tile = [76, 110, 60, 60];
+  await show();
+  for (const far of [7, 9, 12, 16]) {
+    await send("pointerdown", 78, 140);
+    await send("pointermove", 78 - far, 140);
+    await frame();
+    expect(label()).toBeUndefined();
+    await release(78 - far, 140);
+  }
+  // Barely inside the equipped tile, however far it came.
+  await send("pointerdown", 100, 140);
+  await send("pointermove", 64, 140);
+  await release(64, 140);
+  expect(drop).not.toHaveBeenCalled();
+  await send("pointerdown", 100, 140);
+  await send("pointermove", 40, 140);
+  await release(40, 140);
+  expect(drop.mock.calls).toEqual([
+    [item, { location: "equipped", characterId: one.id }],
+  ]);
+});
+
+it("moves nothing for a slip into the next column", async () => {
+  rects.tile = [396, 200, 60, 60];
+  rects.home = [396, 100, 400, 500];
+  await send("pointerdown", 398, 220);
+  await send("pointermove", 385, 220);
+  await release(385, 220);
+  expect(drop).not.toHaveBeenCalled();
+});
+
+it("drops nothing on what a sync moved under a resting pointer", async () => {
+  await drag(240, 140);
+  expect(label()).toBe("Equip on " + two.className);
+  rects["worn-1"] = [210, 400, 60, 60];
+  await show();
+  await frame();
+  expect(label()).toBeUndefined();
+  await release(240, 140);
+  expect(drop).not.toHaveBeenCalled();
+  // The next movement chooses again, from the new layout.
+  await drag(240, 140);
+  rects["worn-1"] = [210, 100, 60, 60];
+  await show();
+  await send("pointermove", 241, 140);
+  await frame();
+  expect(label()).toBe("Equip on " + two.className);
+  await release(241, 140);
+  expect(drop).toHaveBeenCalledTimes(1);
+});
+
+it("measures again before it drops", async () => {
+  await drag(240, 140);
+  rects["worn-1"] = [210, 400, 60, 60];
+  await release(240, 140);
+  expect(drop).not.toHaveBeenCalled();
+});
+
+it("puts the item down when a sync changes it or the account", async () => {
+  const cases: (() => Promise<void>)[] = [
+    () => {
+      item = make({ location: "postmaster", characterId: one.id });
+      return show();
+    },
+    () => {
+      item = make();
+      return show({ change: { membershipId: "4611686018000000002" } });
+    },
+  ];
+  for (const change of cases) {
+    refuse.mockClear();
+    await drag(300, 400);
+    expect(lifted()).toBe(1);
+    await change();
+    expect(lifted()).toBe(0);
+    expect(refuse.mock.calls).toEqual([
+      [item.name, "Your inventory changed, so nothing was moved."],
+    ]);
+    await release(300, 400);
+  }
+  expect(drop).not.toHaveBeenCalled();
+  expect(clicked).not.toHaveBeenCalled();
+});
+
+it("drops nothing above the headings or below the board", async () => {
+  rects["banner-1"] = [200, 60, 190, 40];
+  rects.board = [0, 0, 800, 600];
+  for (const y of [20, 640]) {
+    await drag(300, y);
+    expect(label()).toBeUndefined();
+    await release(300, y);
+  }
+  expect(drop).not.toHaveBeenCalled();
+  expect(refuse).not.toHaveBeenCalled();
+});
+
+it("says why a quick flick did nothing", async () => {
+  await show({
+    change: { itemSpace: { vault: 5, carried: { [two.id]: { [bucket]: 0 } } } },
+  } as Parameters<typeof Page>[0]);
+  await send("pointerdown", 470, 220);
+  await send("pointermove", 300, 400);
+  await release(300, 400);
+  expect(drop).not.toHaveBeenCalled();
+  expect(refuse.mock.calls).toEqual([
+    [item.name, expect.stringMatching(/room/i)],
+  ]);
+});
+
+it("ends the drag on another button, another finger or a lost capture", async () => {
+  const other = async () => {
+    const down = new MouseEvent("pointerdown", { bubbles: true });
+    Object.assign(down, { pointerId: 2, isPrimary: false });
+    await act(async () => void tile().dispatchEvent(down));
+  };
+  const lost = async () => {
+    const event = new Event("lostpointercapture", { bubbles: true });
+    Object.assign(event, { pointerId: 1 });
+    await act(async () => void tile().dispatchEvent(event));
+  };
+  for (const end of [
+    () => send("pointermove", 300, 400, { buttons: 3 }),
+    () => send("pointermove", 300, 400, { buttons: 2 }),
+    other,
+    lost,
+  ]) {
+    await drag(300, 400);
+    expect(lifted()).toBe(1);
+    await end();
+    expect(lifted()).toBe(0);
+    await release(300, 400);
+  }
+  expect(drop).not.toHaveBeenCalled();
+  // A second finger before the hold is over is no drag either.
+  await send("pointerdown", 470, 220, { pointerType: "touch" });
+  await other();
+  await frame(400);
+  expect(lifted()).toBe(0);
+});
+
+it("keeps Enter and Space from opening the tile it drags", async () => {
+  await drag(300, 400);
+  for (const [type, key] of [
+    ["keydown", "Enter"],
+    ["keydown", " "],
+    ["keyup", " "],
+  ]) {
+    const event = new KeyboardEvent(type, {
+      key,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => void tile().dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(true);
+  }
+  expect(lifted()).toBe(1);
+  await release(300, 400);
+  expect(drop).toHaveBeenCalledTimes(1);
 });

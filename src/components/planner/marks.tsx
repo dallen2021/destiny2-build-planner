@@ -101,6 +101,8 @@ export function whereabouts(item: Item, identify: (i: Item) => string) {
   const place = identify(item);
   return [place, statesBeyond(item, place)].filter(Boolean).join(" · ");
 }
+// Frames, archetypes and sets share icons, so these show their name too.
+export const namedGroups = ["frame", "archetype", "set"];
 // The mark above the count of a group in the vault. Without art of its own a
 // group shows its name.
 export function GroupMark({
@@ -112,7 +114,12 @@ export function GroupMark({
   name: string;
   item: Item;
 }) {
-  const text = <span className="group-name">{name}</span>;
+  // Nearly every frame says "Frame" or "Weapon", which only takes room here.
+  const text = (
+    <span className="group-name">
+      {name.replace(/(?<=.) (Frame|Weapon)$/, "")}
+    </span>
+  );
   const art = weaponIcons[name] ?? ammoIcons[name];
   const Tag = tagIcons[name as ItemTag];
   switch (by) {
@@ -135,17 +142,22 @@ export function GroupMark({
       return item.damageType.name ? <ElementIcon item={item} /> : text;
     case "frame":
     case "archetype":
-      return name === "Exotic" ? (
-        <i className="gem" data-rarity="exotic" />
-      ) : (
-        <GameImage path={frameOf(item)?.icon} fallback={text} />
+      return (
+        <>
+          {name === "Exotic" ? (
+            <i className="gem" data-rarity="exotic" />
+          ) : (
+            <GameImage path={frameOf(item)?.icon} />
+          )}
+          {text}
+        </>
       );
     case "set":
       return (
-        <GameImage
-          path={item.inspector?.setBonus?.perks[0]?.icon}
-          fallback={text}
-        />
+        <>
+          <GameImage path={item.inspector?.setBonus?.perks[0]?.icon} />
+          {text}
+        </>
       );
     case "rarity":
       return <i className="gem" data-rarity={name.toLowerCase()} />;

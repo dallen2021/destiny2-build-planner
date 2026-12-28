@@ -1664,6 +1664,11 @@ describe("the item popup on the planner", () => {
     await press(/^Helmet · Celestial Nighthawk/);
     await press("Compare");
     expect(popup()).toBeNull();
+    // Tab goes on in the tray, where the other piece is.
+    await act(async () => new Promise((r) => setTimeout(r, 60)));
+    expect(document.activeElement).toBe(
+      document.querySelector('.open-gear[tabindex="0"]'),
+    );
     const other = Array.from(
       document.querySelectorAll<HTMLElement>(".open-gear"),
     ).find((b) => b.dataset.id !== nighthawk.id)!;

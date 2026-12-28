@@ -451,6 +451,29 @@
   text-transform: uppercase;
   overflow-wrap: anywhere;
 }
+/* Icon, name and count together. */
+.planner .tile-family[data-named] {
+  gap: 2px;
+}
+.planner .tile-family[data-named] > img {
+  width: 38%;
+}
+.planner .tile-family[data-named] .gem {
+  width: 15px;
+  height: 15px;
+  margin: 4px;
+}
+.planner .tile-family[data-named] .group-name {
+  display: -webkit-box;
+  overflow: hidden;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  text-transform: none;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .planner .tile-family .pips {
   display: flex;
   gap: 5px;
@@ -908,7 +931,6 @@
 }
 .planner .drop-band {
   position: fixed;
-  bottom: 0;
   background: #05080e8c;
   transition: background-color 0.1s;
 }

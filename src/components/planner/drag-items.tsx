@@ -6,6 +6,7 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import { Archive } from "lucide-react";
 import { failure } from "@/lib/destiny/action-contract";
 import type { CharacterSummary } from "@/lib/destiny/inventory";
@@ -83,6 +84,9 @@ export function judge(
 
 const lift = 6;
 const holdFor = 350;
+// A drop this close to where the item was lifted is a click that slipped.
+const least = 24;
+const changed = "Your inventory changed, so nothing was moved.";
 const same = (a?: Zone, b?: Zone) =>
   a?.store === b?.store && a?.equip === b?.equip;
 const boxOf = (el: Element, grow = 0): Box => {
@@ -96,11 +100,18 @@ const boxOf = (el: Element, grow = 0): Box => {
 };
 type Held = {
   id: string;
+  name: string;
   slot: string;
+  // Where the item was, and whose it is.
+  place: string;
   touch: boolean;
   // Where the dock goes on a narrow screen: away from the finger.
   low: boolean;
 };
+
+const placeOf = (item: Item | undefined, { membershipId }: Snapshot) =>
+  item &&
+  [membershipId, item.location, item.characterId, item.isEquipped].join();
 
 export function DragLayer({
   board,
@@ -111,6 +122,7 @@ export function DragLayer({
   find,
   picked,
   drop,
+  refuse,
 }: {
   board: RefObject<HTMLElement | null>;
   // One column at a time, so the other stores show in a dock.
@@ -124,6 +136,8 @@ export function DragLayer({
   // An item was lifted.
   picked: () => void;
   drop: (item: Item, target: ItemDropTarget) => void;
+  // It was let go where it can't go.
+  refuse: (name: string, why: string) => void;
 }) {
   const [held, hold] = useState<Held>();
   const [over, enter] = useState<Zone>();
@@ -131,8 +145,12 @@ export function DragLayer({
   const label = useRef<HTMLDivElement>(null);
   const ghost = useRef<HTMLElement>(null);
   const areas = useRef<Area[]>([]);
-  // Where the pointer is, and how far into the tile it took hold.
-  const at = useRef({ x: 0, y: 0, dx: 0, dy: 0 });
+  // Where the pointer is, where it went down, and how far into the tile it
+  // took hold.
+  const at = useRef({ x: 0, y: 0, x0: 0, y0: 0, dx: 0, dy: 0 });
+  // The page moved under a resting pointer, so what is there was not chosen.
+  const shifted = useRef(false);
+  const abort = useRef(() => {});
   const item = held && find(held.id);
   const verdict = item && over && judge(item, over, data, busy);
 
@@ -140,7 +158,6 @@ export function DragLayer({
     const root = board.current;
     if (!root || !held) return;
     const { id, slot } = held;
-    const { innerHeight: h } = window;
     const on = (el: HTMLElement, equip = false) => ({
       store: el.dataset.store!,
       equip,
@@ -151,12 +168,20 @@ export function DragLayer({
     ) ?? [])
       list.push({ ...on(el, !!el.dataset.equip), ...boxOf(el) });
     // Only the part that isn't scrolled under the header.
-    const { top } = edges();
-    const seen = (zone: Zone, el: Element) => {
-      const box = boxOf(el, 6);
-      if (box.bottom > top)
-        list.push({ ...zone, ...box, top: Math.max(top, box.top) });
+    const { top, bottom } = edges();
+    const seen = (zone: Zone, el: Element, grow = 0) => {
+      const box = boxOf(el, grow);
+      if (box.bottom > top && box.top < bottom)
+        list.push({
+          ...zone,
+          ...box,
+          top: Math.max(top, box.top),
+          bottom: Math.min(bottom, box.bottom),
+        });
     };
+    const home = Array.from(root.querySelectorAll<HTMLElement>(".tile"))
+      .find((t) => t.dataset.id === id)
+      ?.closest<HTMLElement>(".store");
     const row = Array.from(
       root.querySelectorAll<HTMLElement>(".board-slot"),
     ).find((r) => r.dataset.slot === slot);
@@ -164,26 +189,49 @@ export function DragLayer({
       ".store:not([data-vault])",
     ) ?? []) {
       const worn = el.querySelector(".worn");
-      if (worn?.getClientRects().length) seen(on(el, true), worn);
+      if (!worn?.getClientRects().length) continue;
+      // Next to the tile it was lifted from, so it has to be well inside.
+      const own = el.dataset.store === home?.dataset.store;
+      seen(
+        on(el, true),
+        worn,
+        own ? worn.getBoundingClientRect().width / -4 : 0,
+      );
     }
     // Where it was lifted is no choice, so a slip of the hand moves nothing.
-    const home = Array.from(root.querySelectorAll<HTMLElement>(".tile"))
-      .find((t) => t.dataset.id === id)
-      ?.closest(".store");
-    if (home) seen({ store: "", equip: false }, home);
+    if (home) seen({ store: "", equip: false }, home, 6);
     if (narrow) {
       for (const el of root.querySelectorAll<HTMLElement>(
         ".store-tabs [data-store]",
       ))
         list.push({ ...on(el), ...boxOf(el) });
-    } else
+    } else {
+      // From the headings down to the end of the board, and no further.
+      const end = Math.min(boxOf(root).bottom, window.innerHeight);
       for (const el of root.querySelectorAll<HTMLElement>(
         ".banners .store[data-store]",
       )) {
-        const { left, right } = boxOf(el, 10);
-        list.push({ ...on(el), left, right, top: 0, bottom: h });
+        const { left, right, top } = boxOf(el, 7);
+        const area = { ...on(el), left, right, top: Math.max(0, top) };
+        list.push({ ...area, bottom: end });
+        const band = layer.current?.querySelector<HTMLElement>(
+          '[data-band="' + area.store + '"]',
+        );
+        if (!band) continue;
+        band.style.left = left + "px";
+        band.style.width = right - left + "px";
+        band.style.top = area.top + "px";
+        band.style.height = Math.max(0, end - area.top) + "px";
       }
+    }
     areas.current = list;
+  }
+  // Nothing within a slip of where the item was lifted.
+  function zoneAt() {
+    const { x, y, x0, y0 } = at.current;
+    return Math.hypot(x - x0, y - y0) < least
+      ? undefined
+      : areaAt(areas.current, x, y);
   }
   // The page can only scroll under what is not pinned over it.
   function edges() {
@@ -202,7 +250,7 @@ export function DragLayer({
       bottom: box && held?.low ? box.top : narrow ? h - 58 : h,
     };
   }
-  const place = useEffectEvent((moved: boolean) => {
+  const place = useEffectEvent(() => {
     if (!held) return;
     const { x, y, dx, dy } = at.current;
     if (ghost.current)
@@ -212,8 +260,7 @@ export function DragLayer({
         "px," +
         (y - dy - (held.touch ? 34 : 0)) +
         "px,0) scale(1.1)";
-    // A dock that appears under a resting finger is not a choice yet.
-    const next = moved ? areaAt(areas.current, x, y) : undefined;
+    const next = shifted.current ? undefined : zoneAt();
     enter((now) =>
       same(now, next) ? now : next && { store: next.store, equip: next.equip },
     );
@@ -235,15 +282,26 @@ export function DragLayer({
     window.scrollBy(0, by);
     if (window.scrollY !== was) measure();
   });
-  const release = useEffectEvent((x: number, y: number, moved: boolean) => {
-    const zone = moved ? areaAt(areas.current, x, y) : undefined;
-    // Judged again, from the inventory as it is now.
-    const now = held && find(held.id);
-    const last = now && zone && judge(now, zone, data, busy);
-    if (last && !last.why) drop(now, last.target);
+  const release = useEffectEvent(() => {
+    if (!held || shifted.current) return false;
+    // Judged again, from the page and the inventory as they are now.
+    const zone = zoneAt();
+    measure();
+    if (!zone || !same(zone, zoneAt())) return false;
+    const now = find(held.id);
+    if (!now || placeOf(now, data) !== held.place) {
+      refuse(held.name, changed);
+      return false;
+    }
+    const last = judge(now, zone, data, busy);
+    if (last?.why) refuse(now.name, last.why);
+    else if (last) drop(now, last.target);
     return !!last && !last.why;
   });
-  const look = useEffectEvent(find);
+  const look = useEffectEvent((id: string) => {
+    const item = find(id);
+    return item && { item, place: placeOf(item, data)! };
+  });
   const tell = useEffectEvent(picked);
 
   useEffect(() => {
@@ -260,8 +318,6 @@ export function DragLayer({
     };
     let press: Press | undefined;
     let lifted = false;
-    // Far enough from where it was lifted to mean it.
-    let moved = false;
     let frame = 0;
     // Set while a click that belongs to a drag may still come.
     let swallow = false;
@@ -273,7 +329,6 @@ export function DragLayer({
       cancelAnimationFrame(frame);
       press = undefined;
       lifted = false;
-      moved = false;
     }
     function putDown(dropped: boolean) {
       const copy = ghost.current;
@@ -304,11 +359,13 @@ export function DragLayer({
       if (lifted) putDown(false);
       forget();
     };
+    abort.current = cancel;
     function begin() {
       if (!press) return;
       const { tile, id, x, y, touch } = press;
-      const item = look(id);
-      if (!item || !tile.isConnected) return forget();
+      const found = look(id);
+      if (!found || !tile.isConnected) return forget();
+      const { item, place: from } = found;
       lifted = true;
       swallow = true;
       tell();
@@ -329,23 +386,34 @@ export function DragLayer({
       } catch {
         // The pointer is already gone, and its last event ends the drag.
       }
-      hold({
-        id,
-        slot: item.slotName,
-        touch,
-        low: y < window.innerHeight * 0.4,
-      });
+      shifted.current = false;
+      // Drawn and measured at once, for a drag that ends before the next frame.
+      flushSync(() =>
+        hold({
+          id,
+          name: item.name,
+          slot: item.slotName,
+          place: from,
+          touch,
+          low: y < window.innerHeight * 0.4,
+        }),
+      );
       const tick = () => {
         scroll();
-        place(moved);
+        place();
         frame = requestAnimationFrame(tick);
       };
       frame = requestAnimationFrame(tick);
     }
-    window.addEventListener("pointerdown", () => (swallow = false), {
-      ...always,
-      capture: true,
-    });
+    window.addEventListener(
+      "pointerdown",
+      (e) => {
+        // A second finger is no drag.
+        if (press && e.pointerId !== press.pointer) cancel();
+        else swallow = false;
+      },
+      { ...always, capture: true },
+    );
     root.addEventListener(
       "pointerdown",
       (e) => {
@@ -353,14 +421,15 @@ export function DragLayer({
         if (press || !tile?.dataset.id || !e.isPrimary || e.button) return;
         if (e.ctrlKey || e.metaKey) return;
         const touch = e.pointerType === "touch";
-        at.current = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
+        const { clientX: x, clientY: y } = e;
+        at.current = { x, y, x0: x, y0: y, dx: 0, dy: 0 };
         press = {
           id: tile.dataset.id,
           tile,
           pointer: e.pointerId,
           touch,
-          x: e.clientX,
-          y: e.clientY,
+          x,
+          y,
           timer: touch ? setTimeout(begin, holdFor) : undefined,
         };
       },
@@ -370,8 +439,10 @@ export function DragLayer({
       "pointermove",
       (e) => {
         if (!press || e.pointerId !== press.pointer) return;
-        // The button came up outside the window.
-        if (!press.touch && !e.buttons) return cancel();
+        // Another button went down, or this one came up outside the window.
+        if (!press.touch && e.buttons !== 1) return cancel();
+        if (at.current.x !== e.clientX || at.current.y !== e.clientY)
+          shifted.current = false;
         at.current.x = e.clientX;
         at.current.y = e.clientY;
         const far = Math.hypot(e.clientX - press.x, e.clientY - press.y);
@@ -380,7 +451,6 @@ export function DragLayer({
           if (press.touch) return forget();
           begin();
         }
-        if (lifted && far >= (press?.touch ? 12 : lift)) moved = true;
       },
       always,
     );
@@ -388,7 +458,11 @@ export function DragLayer({
       "pointerup",
       (e) => {
         if (!press || e.pointerId !== press.pointer) return;
-        if (lifted) putDown(release(e.clientX, e.clientY, moved));
+        if (lifted) {
+          at.current.x = e.clientX;
+          at.current.y = e.clientY;
+          putDown(release());
+        }
         forget();
       },
       always,
@@ -400,17 +474,26 @@ export function DragLayer({
       },
       always,
     );
-    window.addEventListener("blur", cancel, always);
+    // Without the capture its last event may never come. A tile that has left
+    // the page reports the loss from the document.
     window.addEventListener(
-      "keydown",
+      "lostpointercapture",
       (e) => {
-        if (e.key !== "Escape" || !lifted) return;
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        cancel();
+        if (!lifted || e.pointerId !== press?.pointer) return;
+        if (e.target === press.tile || !press.tile.isConnected) cancel();
       },
-      { ...always, capture: true },
+      always,
     );
+    window.addEventListener("blur", cancel, always);
+    // The tile being dragged has the focus, so Enter or Space would open it.
+    const keys = (e: KeyboardEvent) => {
+      if (!lifted || !["Escape", "Enter", " "].includes(e.key)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.key === "Escape") cancel();
+    };
+    window.addEventListener("keydown", keys, { ...always, capture: true });
+    window.addEventListener("keyup", keys, { ...always, capture: true });
     window.addEventListener(
       "click",
       (e) => {
@@ -460,6 +543,19 @@ export function DragLayer({
     window.addEventListener("scroll", again, { passive: true });
     return () => window.removeEventListener("scroll", again);
   }, [slot, narrow]);
+  // A sync can move the slots, or the item itself, during a drag.
+  const sync = useEffectEvent(() => {
+    if (!held) return;
+    if (placeOf(find(held.id), data) !== held.place) {
+      abort.current();
+      refuse(held.name, changed);
+      return;
+    }
+    const was = JSON.stringify(areas.current);
+    measure();
+    if (JSON.stringify(areas.current) !== was) shifted.current = true;
+  });
+  useLayoutEffect(() => sync(), [data]);
 
   // The equipped slots and tabs belong to the board, so they are marked there.
   const verdictFor = (zone: Zone) =>
@@ -527,14 +623,18 @@ export function DragLayer({
   );
   return (
     <div className="drag-layer" ref={layer} aria-hidden="true">
-      {held && !narrow && (
-        <Columns
-          board={board}
-          stores={stores}
-          state={(store) => state({ store, equip: false })}
-          over={over?.store}
-        />
-      )}
+      {/* One band of light down each store that takes the item. */}
+      {held &&
+        !narrow &&
+        stores.map((store) => (
+          <i
+            key={store}
+            className="drop-band"
+            data-band={store}
+            data-drop={state({ store, equip: false })}
+            data-over={over?.store === store || undefined}
+          />
+        ))}
       {held && narrow && (
         <div className="drop-dock" data-low={held.low || undefined}>
           <small>Move to</small>
@@ -568,47 +668,6 @@ export function DragLayer({
           {verdict?.why && <span>{verdict.why}</span>}
         </div>
       )}
-    </div>
-  );
-}
-
-// One band of light down each store that takes the item.
-function Columns({
-  board,
-  stores,
-  state,
-  over,
-}: {
-  board: RefObject<HTMLElement | null>;
-  stores: string[];
-  state: (store: string) => string;
-  over?: string;
-}) {
-  const box = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    for (const band of box.current!.children as Iterable<Element>) {
-      const el = band as HTMLElement;
-      const store = board.current?.querySelector(
-        '.banners .store[data-store="' + el.dataset.band + '"]',
-      );
-      if (!store) continue;
-      const { left, width, top } = store.getBoundingClientRect();
-      el.style.left = left - 7 + "px";
-      el.style.width = width + 14 + "px";
-      el.style.top = Math.max(0, top - 5) + "px";
-    }
-  });
-  return (
-    <div ref={box}>
-      {stores.map((store) => (
-        <i
-          key={store}
-          className="drop-band"
-          data-band={store}
-          data-drop={state(store)}
-          data-over={over === store || undefined}
-        />
-      ))}
     </div>
   );
 }
