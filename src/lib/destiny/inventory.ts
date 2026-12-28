@@ -1,6 +1,7 @@
 import type { ItemActionsState } from "./action-contract";
 import type { ItemSpace } from "./item-space";
 import { characterIds, enabledData } from "./profile-coverage";
+import type { ArtifactProgress } from "../planner/abilities/types";
 
 export type DestinyClassType = 0 | 1 | 2 | 3;
 
@@ -139,6 +140,7 @@ export type DestinyDefinitionBundle = {
 
 type DestinyItemInstanceComponent = {
   canEquip?: boolean;
+  cannotEquipReason?: number;
   damageType?: number;
   damageTypeHash?: number;
   energy?: {
@@ -167,6 +169,14 @@ type DestinyItemReusablePlugComponent = {
 };
 
 export type DestinyProfileResponse = {
+  profileProgression?: {
+    disabled?: boolean;
+    data?: { seasonalArtifact?: unknown };
+  };
+  characterProgressions?: {
+    disabled?: boolean;
+    data?: Record<string, { seasonalArtifact?: unknown }>;
+  };
   characterLoadouts?: {
     data?:Record<string,{loadouts?:{items?:{itemInstanceId?:string}[]}[]}>;
   };
@@ -248,6 +258,8 @@ export type NormalizedStat = {
 };
 
 export type CharacterSummary = {
+  /** Only present when both Bungie components agree with the catalog. */
+  artifactProgress?: ArtifactProgress;
   genderType?: number;
   className: string;
   classType: DestinyClassType | null;
@@ -334,6 +346,7 @@ export type NormalizedSetData = {
 export type NormalizedItemState = {
   adept: boolean;
   canEquip: boolean;
+  cannotEquipReason?: number;
   canTransfer: boolean;
   transferStatus?: number;
   crafted: boolean;
@@ -943,17 +956,20 @@ function normalizeSockets({
   definitions,
   itemInstanceId,
   profile,
+  isSubclass,
 }: {
   definitions: DestinyDefinitionBundle;
   itemInstanceId: string | undefined;
   profile: DestinyProfileResponse;
+  isSubclass: boolean;
 }): NormalizedSocket[] {
   if (!itemInstanceId) {
     return [];
   }
 
+  const socketData = profile.itemComponents?.sockets;
   const socketComponent =
-    profile.itemComponents?.sockets?.data?.[itemInstanceId]?.sockets ?? [];
+    (isSubclass ? enabledData(socketData) : socketData?.data)?.[itemInstanceId]?.sockets ?? [];
   const reusablePlugGroups =
     profile.itemComponents?.reusablePlugs?.data?.[itemInstanceId]?.plugs ?? {};
 
@@ -969,6 +985,8 @@ function normalizeSockets({
 
     return {
       ...normalizePlug(definitions, socket.plugHash ?? 0, index, socket),
+      // Only an explicit enabled flag proves an equipped fragment is active.
+      ...(isSubclass ? { isEnabled: socket.isEnabled === true } : {}),
       ...(socket.plugHash == null ? {name:"Empty socket"} : {}),
       reusablePlugHashes,
       reusablePlugs: candidates.flatMap(plug => plug.plugItemHash == null ? [] : [{
@@ -1084,6 +1102,9 @@ function normalizeItemState({
   return {
     adept: Boolean(definition.isAdept),
     canEquip: instance?.canEquip ?? Boolean(definition.equippingBlock),
+    ...(instance?.canEquip === false && instance.cannotEquipReason != null
+      ? { cannotEquipReason: instance.cannotEquipReason }
+      : {}),
     canTransfer:
       item.transferStatus == null ||
       item.transferStatus === TRANSFER_STATUS_CAN_TRANSFER,
@@ -1271,7 +1292,9 @@ function normalizeItem({
   const instance = itemInstanceId
     ? profile.itemComponents?.instances?.data?.[itemInstanceId]
     : undefined;
-  const sockets = normalizeSockets({ definitions, itemInstanceId, profile });
+  const sockets = normalizeSockets({
+    definitions, itemInstanceId, profile, isSubclass: bucketHash === 3284755031,
+  });
   const stats = normalizeItemStats({
     definitions,
     isArmor: kind === "armor",

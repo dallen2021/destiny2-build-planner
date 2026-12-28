@@ -123,6 +123,25 @@ function makeDefinitions(): DestinyDefinitionBundle {
 }
 
 describe("normalizeDestinyInventory", () => {
+  it("preserves the full equip restriction flags without relabeling the copy as equippable", () => {
+    const profile: DestinyProfileResponse = {
+      profileInventory: {
+        data: {
+          items: [
+            { itemHash: 1001, itemInstanceId: "armor", bucketHash: 138197802 },
+          ],
+        },
+      },
+      itemComponents: {
+        instances: {
+          data: { armor: { canEquip: false, cannotEquipReason: 6 } },
+        },
+      },
+    };
+    expect(
+      normalizeDestinyInventory(profile, makeDefinitions()).items[0].state,
+    ).toMatchObject({ canEquip: false, cannotEquipReason: 6 });
+  });
   it("uses current Armor 3.0 names for legacy armor stat hashes", () => {
     expect(getArmorStatDisplayName("2996146975", "Mobility")).toBe("Weapons");
     expect(getArmorStatDisplayName("392767087", "Resilience")).toBe("Health");

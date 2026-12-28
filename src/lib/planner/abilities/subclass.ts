@@ -137,13 +137,14 @@ export function readEquippedSubclass(
     return null;
   const plan = createPlan(item.itemHash);
   plan.sockets = {};
-  if (item.sockets.length !== sub.sockets.length) return null;
+  if (!Array.isArray(item.sockets) || item.sockets.length !== sub.sockets.length)
+    return null;
   const byIndex = new Map(item.sockets.map((s) => [s.index, s]));
   for (const s of sub.sockets) {
     const current = byIndex.get(s.index);
     if (!current) return null;
     if (s.empty.includes(current.plugHash)) continue;
-    if (!current.isEnabled || !s.choices.includes(current.plugHash))
+    if (current.isEnabled !== true || !s.choices.includes(current.plugHash))
       return null;
     plan.sockets[s.index] = current.plugHash;
   }
@@ -197,7 +198,9 @@ export function previewStats(
   if (checked.issues.length) return withhold("invalid-plan");
   if (!equipped) return withhold("no-baseline");
   const current = readEquippedSubclass(equipped.item, equipped.manifestVersion);
-  if (!current || current.subclassHash !== plan.subclassHash)
+  // Each plan is read against its own socket layout. The catalog generator
+  // verifies that subclass definitions have no additional base stats.
+  if (!current || current.classType !== plan.classType)
     return withhold("incompatible-baseline");
   const old = checkSockets(
     catalog.subclasses[current.subclassHash],
