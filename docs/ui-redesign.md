@@ -13,15 +13,16 @@ Base: `codex/d2-planner-ui-base` at `e472181`. Scope: the live planner at `src/a
 
 ## Structure
 
-| File           | Contents                                                             |
-| -------------- | -------------------------------------------------------------------- |
-| `theme.css`    | Tokens, resets, buttons, selects, fields, item tiles, chips, dialogs |
-| `shell.css`    | Header, navigation, title row, notices, footer                       |
-| `guardian.css` | Stage, gear rails, totals, theme picker                              |
-| `gear.css`     | Planner tray, Vault Clean, Armory                                    |
-| `board.css`    | Inventory page and item popup                                        |
-| `inspect.css`  | Item detail, sockets, comparison                                     |
-| `build.css`    | Targets, results, build comparison, saved build preview              |
+| File            | Contents                                                             |
+| --------------- | -------------------------------------------------------------------- |
+| `theme.css`     | Tokens, resets, buttons, selects, fields, item tiles, chips, dialogs |
+| `shell.css`     | Header, navigation, title row, notices, footer                       |
+| `guardian.css`  | Stage, gear rails, totals, theme picker                              |
+| `gear.css`      | Planner tray, Vault Clean, Armory                                    |
+| `board.css`     | Inventory page and item popup                                        |
+| `inspect.css`   | Item detail, sockets, comparison                                     |
+| `build.css`     | Targets, results, build comparison, saved build preview              |
+| `abilities.css` | Ability band on the planner page, subclass, artifact, advice, stats  |
 
 These replace `planner.css`, `arsenal.css` and `inspection.css`. `horizon.css` replaces
 `starfall.css` and styles the pixel background. Its rules for the theme pictures sit on top
@@ -38,6 +39,7 @@ of the picker's own in `guardian.css`.
 - **Item detail**: art behind the page, sockets grouped by purpose, and a fixed effect panel with the only Preview button.
 - **A/B**: stats aligned by hash and sockets by purpose, with an option to show differences only. Raid, artifice and unknown sockets stay unmatched unless their plug category is the same. The footer names the copy its buttons change.
 - **Optimizer results**: equipped, draft and result side by side, with set gains and losses, every draft mod the result changes or drops, and any pin it cannot keep.
+- **Abilities**: a band under the Guardian with the three most useful pieces of advice, and a full screen with Subclass, Artifact, Advice and Stats tabs. Details sit beside the board on desktop and in a sheet below 940 px. See [Ability planning screens](#ability-planning-screens).
 - **Saved builds**: a preview with the exact gear, totals, unmet targets, where each piece is and what would change. It names the subclass behind the totals and says when definitions or the subclass changed since saving.
 - **Vault Clean**: protection and advice are separate, every reason is listed, and copies of one item sit together.
 
@@ -85,3 +87,21 @@ of the picker's own in `guardian.css`.
 - Reset closes the saved build and Undo opens it again, unless it was changed or deleted elsewhere.
 - A draft or saved build with an empty weapon or armor slot is called incomplete. It never reads as matching your equipped gear.
 - A preview says "Ready" only when every piece is found and usable and nothing around the build changed. `eligible` in `src/lib/planner/model.ts` decides what is usable.
+
+## Ability planning screens
+
+The rules come from the engine in [ability planning](ability-planning.md). `ability-view.ts` turns its results into words, and nothing in the interface repeats a rule.
+
+- `abilities.tsx` and the catalog load as one separate chunk after the page. If the download fails, the band asks for a page reload, because the bundler keeps a failed chunk. "What's missing" still opens the stat evidence.
+- Plans live in memory, keyed by membership and character. Each subclass a player visits keeps its own setup until the plan is reset. The screen says that a reload clears them and that saved builds leave them out.
+- With no edit, the plan follows the equipped subclass through each sync. After the first edit it stays as planned.
+- Every socket is marked Equipped, Planned, Default or Fixed in text. Default means that Bungie did not report the equipped plug.
+- Every choice shows its effect before it is applied: slots, stats, fragment points, links gained or lost and new problems. Undo covers each step, and typing a point total counts as one.
+- An aspect with fewer points never removes fragments. The overflow is explained and each fragment can be removed.
+- Planned totals are the draft totals plus `adjustmentDelta`, once. A stat without a verified baseline shows a dash, and fragment suggestions wait for all six.
+- The artifact is labelled as game data and a simulation. The player enters the point total. Locking a tier or lowering the total keeps the picks and explains the shortfall.
+- Advice lists mismatches, then links that work, then suggestions. Champion counters are called potential and count only the artifact.
+- Only the draft's gear reaches the engine, never the whole inventory.
+- A perk is only called unrelated to the build after the engine has checked it. With a locked tier, no points or no budget, the screen says that it wasn't checked.
+- With gear data from another game version than the catalog, the screen names the catalog snapshot instead of blaming the equipped setup.
+- On a wide screen, choosing a slot with the keyboard moves to its choices and Escape returns to the slot.
