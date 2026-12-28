@@ -8,17 +8,17 @@ Goal: make Lock, Vault, Pull and Equip in the item popup work on the player's re
 
 The route, the command builder and a drop planner already exist. The popup cannot use them safely yet.
 
-| # | Problem today | Where | Result if switched on now |
-| --- | --- | --- | --- |
-| 1 | Permission is read from the token's `scope` field. Bungie's documented response has no such field, and our sign-in test stores `[]`. | `oauth.ts`, auth callback, item actions route | Every action is refused, even after the player grants permission |
-| 2 | `requiresMoveEquipReauth` is always `true`. | inventory route | The UI cannot tell who needs to sign in again |
-| 3 | The action route does not renew the access token. | item actions route | Actions fail once the token expires, about an hour after sign-in in Bungie's example |
-| 4 | The account comes from the cookie and is not compared with the one on screen. | item actions route | With two linked accounts or two tabs, a request can go to the wrong account |
-| 5 | Postmaster to vault plans a transfer with no pull. | `planItemDropTransaction` | Bungie should refuse it |
-| 6 | Postmaster to another Guardian pulls on the destination Guardian. | `planItemDropTransaction` | The pull names a Guardian who does not hold the item |
-| 7 | Moving an equipped item plans a transfer with no replacement. | `planItemDropTransaction` | Bungie has a specific error for this (1656) |
-| 8 | Errors reach the browser as text, with no code. | item actions route | The UI cannot say "go to orbit" or "vault full" |
-| 9 | Bulk equip returns a status per item, which nothing reads. | item actions route | A partly failed set looks successful |
+| #   | Problem today                                                                                                                        | Where                                         | Result if switched on now                                                            |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 1   | Permission is read from the token's `scope` field. Bungie's documented response has no such field, and our sign-in test stores `[]`. | `oauth.ts`, auth callback, item actions route | Every action is refused, even after the player grants permission                     |
+| 2   | `requiresMoveEquipReauth` is always `true`.                                                                                          | inventory route                               | The UI cannot tell who needs to sign in again                                        |
+| 3   | The action route does not renew the access token.                                                                                    | item actions route                            | Actions fail once the token expires, about an hour after sign-in in Bungie's example |
+| 4   | The account comes from the cookie and is not compared with the one on screen.                                                        | item actions route                            | With two linked accounts or two tabs, a request can go to the wrong account          |
+| 5   | Postmaster to vault plans a transfer with no pull.                                                                                   | `planItemDropTransaction`                     | Bungie should refuse it                                                              |
+| 6   | Postmaster to another Guardian pulls on the destination Guardian.                                                                    | `planItemDropTransaction`                     | The pull names a Guardian who does not hold the item                                 |
+| 7   | Moving an equipped item plans a transfer with no replacement.                                                                        | `planItemDropTransaction`                     | Bungie has a specific error for this (1656)                                          |
+| 8   | Errors reach the browser as text, with no code.                                                                                      | item actions route                            | The UI cannot say "go to orbit" or "vault full"                                      |
+| 9   | Bulk equip returns a status per item, which nothing reads.                                                                           | item actions route                            | A partly failed set looks successful                                                 |
 
 Problems 1, 5, 6 and 7 were reproduced against the current code. The rest come from reading it.
 
@@ -52,18 +52,18 @@ Response:
 { ok: false, code, message, retryAfter? }
 ```
 
-| `code` | Bungie error | Popup message |
-| --- | --- | --- |
-| `reauth` | 99, 2108 | Sign in with Bungie again to allow moves |
-| `location` | 1634, 1671 | Go to orbit or a social space, then try again |
-| `full` | 1637, 1642 | No room there |
-| `equipped` | 1656 | Equip something else first |
-| `exotic` | 1641 | Only one Exotic can be equipped |
-| `missing` | 1623 | This item moved. Inventory reloaded |
-| `busy` | 31, 51, 1672 | Bungie is busy. Try again shortly |
-| `refused` | 1640, 1655, 1660, 1663 | Bungie doesn't allow this for this item |
-| `off` | none | Not switched on |
-| `unknown` | anything else, or a timeout | Couldn't confirm the move. Inventory reloaded |
+| `code`     | Bungie error                | Popup message                                 |
+| ---------- | --------------------------- | --------------------------------------------- |
+| `reauth`   | 99, 2108                    | Sign in with Bungie again to allow moves      |
+| `location` | 1634, 1671                  | Go to orbit or a social space, then try again |
+| `full`     | 1637, 1642                  | No room there                                 |
+| `equipped` | 1656                        | Equip something else first                    |
+| `exotic`   | 1641                        | Only one Exotic can be equipped               |
+| `missing`  | 1623                        | This item moved. Inventory reloaded           |
+| `busy`     | 31, 51, 1672                | Bungie is busy. Try again shortly             |
+| `refused`  | 1640, 1655, 1660, 1663      | Bungie doesn't allow this for this item       |
+| `off`      | none                        | Not switched on                               |
+| `unknown`  | anything else, or a timeout | Couldn't confirm the move. Inventory reloaded |
 
 The inventory payload also needs:
 
