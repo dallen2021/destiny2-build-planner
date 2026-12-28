@@ -93,6 +93,7 @@ import {
   unproven,
 } from "./stat-check";
 import { SavedBuilds } from "./saved-builds";
+import { libraryFile } from "./library-file";
 import { useAbilityChunk } from "./use-abilities";
 import { untouched, type AbilityPlans, type AbilityTab } from "./ability-state";
 import { Armory } from "./armory";
@@ -393,9 +394,11 @@ function Workbench({
       const next = {
         ...stored,
         name: stored.name === began.name ? baseline.name : stored.name,
-        selected: history.length
-          ? stored.selected
-          : { ...baseline.selected, ...stored.selected },
+        // A saved build keeps its empty slots, also once it is detached.
+        selected:
+          history.length || source.id
+            ? stored.selected
+            : { ...baseline.selected, ...stored.selected },
       };
       replace(next);
       follow(remember(source, next, items, stored));
@@ -467,8 +470,17 @@ function Workbench({
     ready: tagsReady,
     storageError: tagError,
   } = useItemTags(data);
-  // A library refresh never replaces a draft in progress. Detach a changed
-  // or deleted entry so the next save cannot recreate or overwrite it.
+  // Detaches drafts from a changed or deleted entry, so the next save cannot
+  // recreate or overwrite it.
+  function release(altered: (id: string) => boolean) {
+    if (altered(openId)) open("");
+    setHistory((steps) => detach(steps, altered));
+    for (const cached of stash.current.values()) {
+      if (altered(cached.id)) cached.id = "";
+      cached.history = detach(cached.history, altered);
+    }
+  }
+  // A library refresh never replaces a draft in progress.
   const refreshLibrary = useEffectEvent((external: boolean) => {
     if (external)
       setPanel((current) =>
@@ -484,12 +496,7 @@ function Workbench({
           !!id &&
           JSON.stringify(library.find((e) => e.id === id)) !==
             JSON.stringify(latest.find((e) => e.id === id));
-        if (altered(openId)) open("");
-        setHistory((steps) => detach(steps, altered));
-        for (const cached of stash.current.values()) {
-          if (altered(cached.id)) cached.id = "";
-          cached.history = detach(cached.history, altered);
-        }
+        release(altered);
         notify(
           "Saved builds updated from another tab. Your draft is unchanged.",
         );
@@ -608,6 +615,8 @@ function Workbench({
     const entry = library.find((e) => e.id === id);
     return entry && reconcileBuild(entry, data).plan;
   }
+  const storageFull =
+    "This browser’s storage is full, so nothing was saved. Delete a build to make room.";
   const storageError =
     "Couldn’t write local storage. Check available space and browser settings.";
   function persist(entries: LibraryEntry[]) {
@@ -618,8 +627,15 @@ function Workbench({
       const clean = loadLibrary(JSON.stringify(entries));
       local.current.save(clean);
       setLibrary(clean);
+      warn((now) => (now === storageFull ? "" : now));
       return true;
-    } catch {
+    } catch (error) {
+      // The write was refused whole, so what is stored still matches. Keep
+      // saving on, or the draft would be lost and nothing could be deleted.
+      if (error instanceof DOMException && /quota/i.test(error.name)) {
+        warn(storageFull);
+        return false;
+      }
       disableSave(true);
       warn(storageError + " Reload if another tab changed your builds.");
       return false;
@@ -908,9 +924,9 @@ function Workbench({
       setPanel(null);
     } else setPanel(null);
   }
-  function exportFile(text: string, file: string) {
+  function exportFile(body: string | Blob, file: string) {
     const url = URL.createObjectURL(
-      new Blob([text], { type: "application/json" }),
+      new Blob([body], { type: "application/json" }),
     );
     const a = document.createElement("a");
     a.href = url;
@@ -1720,6 +1736,21 @@ function Workbench({
               onExport={(entry) =>
                 exportFile(JSON.stringify(entry, null, 2), "d2-build.json")
               }
+              onExportAll={() =>
+                exportFile(
+                  libraryFile(library),
+                  "d2-builds-" +
+                    new Date().toLocaleDateString("en-CA") +
+                    ".json",
+                )
+              }
+              onImport={({ entries, written, count }) => {
+                if (!persist(entries)) return;
+                release((id) => written.includes(id));
+                notify(
+                  count + (count === 1 ? " build" : " builds") + " imported",
+                );
+              }}
               onDelete={(entry) => {
                 remove(entry.id);
                 setPanel("delete");
@@ -1920,9 +1951,7 @@ function Workbench({
                         library.some((e) => e.id === removeId) &&
                         persist(library.filter((e) => e.id !== removeId))
                       ) {
-                        if (removeId === openId) open("");
-                        for (const cached of stash.current.values())
-                          if (cached.id === removeId) cached.id = "";
+                        release((id) => id === removeId);
                         notify("Local copy removed");
                       }
                       setPanel(null);

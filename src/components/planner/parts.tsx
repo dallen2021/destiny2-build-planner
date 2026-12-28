@@ -404,6 +404,7 @@ export function Select({
   onChange,
   children,
   icon,
+  describedBy,
   ref,
 }: {
   label: string;
@@ -411,6 +412,7 @@ export function Select({
   onChange: (v: string) => void;
   children: ReactNode;
   icon?: ReactNode;
+  describedBy?: string;
   ref?: Ref<HTMLSelectElement>;
 }) {
   return (
@@ -419,6 +421,7 @@ export function Select({
       <select
         ref={ref}
         aria-label={label}
+        aria-describedby={describedBy}
         value={value}
         onChange={(e) => onChange(e.target.value)}
       >
