@@ -975,7 +975,6 @@
 }
 
 /* One column at a time, with a switch, and the popup as a sheet. */
-/* Not in the width query: a sheet stays one when a tablet turns. */
 .planner .item-popup[data-sheet] {
   position: fixed;
   inset: auto 0 0;

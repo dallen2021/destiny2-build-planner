@@ -51,7 +51,7 @@ import {
 } from "./socket-board";
 
 // Below this width the popup is a sheet from the bottom edge.
-export const sheet = "(max-width: 1000px)";
+const sheet = "(max-width: 1000px)";
 export const useSheet = () =>
   useSyncExternalStore(
     (update) => {
@@ -63,7 +63,7 @@ export const useSheet = () =>
     () => false,
   );
 // A sync can draw a tile again in another column.
-const tileOf = (id: string) =>
+const tileAt = (id: string) =>
   Array.from(document.querySelectorAll<HTMLElement>(".board .tile")).find(
     (t) => t.dataset.id === id,
   );
@@ -160,6 +160,7 @@ export type PopupActions = {
 };
 export function ItemPopup({
   item,
+  tile,
   anchor,
   characters,
   character,
@@ -177,7 +178,8 @@ export function ItemPopup({
   show,
 }: {
   item: Item;
-  // The tile it belongs to.
+  // The key of its tile, and the tile it was opened from.
+  tile: string;
   anchor: HTMLElement;
   characters: CharacterSummary[];
   // The class the open build is for.
@@ -203,7 +205,10 @@ export function ItemPopup({
   const body = useRef<HTMLDivElement>(null);
   const heading = useId();
   const tipId = useId();
-  const [asSheet] = useState(() => matchMedia(sheet).matches);
+  const asSheet = useSheet();
+  // What had the focus when the dialog last closed, if that was part of it.
+  const held = useRef<Element | null>(null);
+  const turned = useRef(false);
   const [picks, setPicks] = useState<Mod[]>([]);
   const [tip, showTip] = useState<Tip>();
   const [pane, open] = useState<"tags" | "fuel">();
@@ -221,23 +226,21 @@ export function ItemPopup({
         ? "Switch the build to your " + wearer.className + " first."
         : issue;
 
+  // Turning a tablet or resizing a window switches between the two while it is
+  // open. Only a sheet covers the page, so the dialog opens again.
   useLayoutEffect(() => {
     const dialog = box.current!;
-    if (asSheet) dialog.showModal();
-    // The part that scrolls, so Page Down moves the item and not the page.
-    body.current!.focus({ preventScroll: true });
+    if (asSheet) {
+      // The place beside the tile doesn't apply to a sheet.
+      dialog.removeAttribute("style");
+      dialog.showModal();
+    } else dialog.open = true;
     return () => {
-      const held =
-        dialog.contains(document.activeElement) ||
-        document.activeElement === document.body;
-      if (asSheet) dialog.close();
-      // A click on another control keeps the focus it is about to take.
-      if (held)
-        (anchor.isConnected ? anchor : tileOf(item.id))?.focus({
-          preventScroll: true,
-        });
+      const at = document.activeElement;
+      held.current = at === document.body || dialog.contains(at) ? at : null;
+      dialog.close();
     };
-  }, [anchor, asSheet, item.id]);
+  }, [asSheet]);
 
   // Beside its tile: on the right for the left half of the screen, else on the
   // left. It moves with the page, and starts fully in view.
@@ -246,21 +249,21 @@ export function ItemPopup({
     const parent = dialog.offsetParent;
     if (asSheet || !parent) return;
     function place() {
-      const from = anchor.isConnected ? anchor : tileOf(item.id);
+      const from = anchor.isConnected ? anchor : tileAt(tile);
       if (!from) return;
       const origin = parent!.getBoundingClientRect();
-      const tile = from.getBoundingClientRect();
+      const spot = from.getBoundingClientRect();
       const { clientWidth: w, clientHeight: h } = document.documentElement;
       const width = dialog.offsetWidth;
-      const right = tile.left + tile.width / 2 < w / 2;
+      const right = spot.left + spot.width / 2 < w / 2;
       const x = Math.max(
         8,
         Math.min(
           w - width - 8,
-          right ? tile.right + 14 : tile.left - width - 14,
+          right ? spot.right + 14 : spot.left - width - 14,
         ),
       );
-      const middle = tile.top + tile.height / 2;
+      const middle = spot.top + spot.height / 2;
       const y = Math.max(
         8,
         Math.min(h - dialog.offsetHeight - 8, middle - 120),
@@ -274,7 +277,32 @@ export function ItemPopup({
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
     // A new item object means a sync, which can move the tile.
-  }, [anchor, asSheet, pane, item]);
+  }, [anchor, asSheet, pane, item, tile]);
+
+  // After it is placed, so a perk explains itself in the right spot.
+  useLayoutEffect(() => {
+    const at = held.current;
+    if (at) turned.current = true;
+    held.current = null;
+    // Else the part that scrolls, so Page Down moves the item and not the page.
+    (at instanceof HTMLElement && box.current!.contains(at)
+      ? at
+      : body.current!
+    ).focus({ preventScroll: true });
+  }, [asSheet]);
+  useLayoutEffect(
+    () => () => {
+      // A click on another control keeps the focus it is about to take.
+      if (!held.current) return;
+      for (const to of [anchor, tileAt(tile)]) {
+        // The page may have been laid out again since the tile was used.
+        to?.focus({ preventScroll: !turned.current });
+        // A tile in a column that is hidden can't take it.
+        if (to && document.activeElement === to) return;
+      }
+    },
+    [anchor, tile],
+  );
 
   const leave = useEffectEvent((e: Event) => {
     const target = e.target as Element;
@@ -395,7 +423,6 @@ export function ItemPopup({
   return (
     <dialog
       ref={box}
-      open={asSheet ? undefined : true}
       className="item-popup"
       data-sheet={asSheet || undefined}
       data-rarity={item.rarity?.toLowerCase()}

@@ -43,6 +43,22 @@ import {
 import { ClassIcon, GameImage, Select, StatIcon } from "./parts";
 
 const vaultId = "vault";
+const storeOf = (i: Item) =>
+  i.location === "vault" ? vaultId : (i.characterId ?? "");
+// Stacks of one material share an ID, so each also counts its place among
+// them. Only for what is on screen. Never save it.
+export function tileKeys(items: Item[]) {
+  const seen = new Map<string, number>();
+  return new Map(
+    items.map((i) => {
+      if (i.itemInstanceId) return [i, i.id];
+      const stack = [i.id, i.location].join(":");
+      const nth = seen.get(stack) ?? 0;
+      seen.set(stack, nth + 1);
+      return [i, stack + ":" + nth];
+    }),
+  );
+}
 const postmasterSize = 21;
 const engramSlots = 10;
 const isEngram = (i: Item) => i.kind === "engram" && i.location === "carried";
@@ -105,6 +121,7 @@ const family = (i: Item) =>
 
 export function Board({
   items,
+  keys,
   characters,
   guardian,
   currencies,
@@ -123,6 +140,8 @@ export function Board({
   children,
 }: {
   items: Item[];
+  // One key for each tile, from tileKeys.
+  keys: Map<Item, string>;
   characters: CharacterSummary[];
   // Whose build is open.
   guardian: string;
@@ -157,6 +176,13 @@ export function Board({
   const store = shown.guardian === guardian ? shown.id : guardian;
   const show = (id: string) => setShown({ guardian, id });
   const current = characters.some((c) => c.id === store) ? store : vaultId;
+  // With an item open, a narrower screen shows the column that item is in.
+  const [wasNarrow, turn] = useState(narrow);
+  if (wasNarrow !== narrow) {
+    turn(narrow);
+    const opened = narrow && items.find((i) => keys.get(i) === openId);
+    if (opened) show(storeOf(opened));
+  }
   const { query, filters, sort, active, matches } = browse;
   const searching = !!query.trim() || filters.length > 0;
   const gear = useMemo(() => items.filter(isGear), [items]);
@@ -166,19 +192,17 @@ export function Board({
   const lateQuery = useDeferredValue(query);
   const hits = searching
     ? new Set(
-        drawn
-          .filter(
-            gearFilter({
-              items: gear,
-              browse: { query: lateQuery, filters, active },
-              tags,
-              draft,
-              used,
-              identify,
-              selected: inDraft,
-            }),
-          )
-          .map((i) => i.id),
+        drawn.filter(
+          gearFilter({
+            items: gear,
+            browse: { query: lateQuery, filters, active },
+            tags,
+            draft,
+            used,
+            identify,
+            selected: inDraft,
+          }),
+        ),
       )
     : undefined;
   const hidden = searching && matches;
@@ -187,10 +211,7 @@ export function Board({
     const sorted = [...items].sort(sorts[sort] ?? sorts.default);
     const map = new Map<string, Item[]>([[vaultId, []]]);
     for (const c of characters) map.set(c.id, []);
-    for (const i of sorted)
-      map
-        .get(i.location === "vault" ? vaultId : (i.characterId ?? ""))
-        ?.push(i);
+    for (const i of sorted) map.get(storeOf(i))?.push(i);
     return map;
   }, [items, characters, sort]);
   const places = [...characters.map((c) => c.id), vaultId];
@@ -198,11 +219,11 @@ export function Board({
   const inStock = (id: string, holds: Row["holds"]) =>
     held(id).filter(
       (i) =>
-        i.location !== "postmaster" && holds(i) && (!hidden || hits!.has(i.id)),
+        i.location !== "postmaster" && holds(i) && (!hidden || hits!.has(i)),
     );
   const waiting = (id: string) =>
     held(id).filter(
-      (i) => i.location === "postmaster" && (!hidden || hits!.has(i.id)),
+      (i) => i.location === "postmaster" && (!hidden || hits!.has(i)),
     );
   const shut = (name: string) => closed.includes(name);
   // One Tab stop: the last tile used, or else the first one on screen.
@@ -217,16 +238,15 @@ export function Board({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- built from the values below
   }, [stores, closed, hidden, hidden && hits, narrow, current]);
   const lit = (i: Item) =>
-    (!comparing || canPair(comparing, i)) && (!hits || hits.has(i.id));
+    (!comparing || canPair(comparing, i)) && (!hits || hits.has(i));
   // A new search moves the Tab stop to a match. Arrow keys may leave it.
   const view = [lateQuery, active, comparing?.id, ...filters].join("|");
-  const stop = (
+  const stop =
     reachable.find(
-      (i) => i.id === cursor.id && (cursor.view === view || lit(i)),
+      (i) => keys.get(i) === cursor.id && (cursor.view === view || lit(i)),
     ) ??
     reachable.find(lit) ??
-    reachable[0]
-  )?.id;
+    reachable[0];
   // Keeps a tile reached by keyboard clear of the header, whatever it holds.
   useLayoutEffect(() => {
     if (typeof ResizeObserver === "undefined") return;
@@ -240,7 +260,8 @@ export function Board({
 
   const tileAt = (target: EventTarget) =>
     (target as Element).closest<HTMLElement>(".tile");
-  function tile(i: Item, n: number) {
+  function tile(i: Item) {
+    const id = keys.get(i)!;
     const tag = tags[i.id]?.[0];
     const element = i.damageType.name;
     const picked = comparing?.id === i.id;
@@ -272,13 +293,13 @@ export function Board({
       .join(" · ");
     return (
       <Tile
-        // Stacks of one material share an ID.
-        key={i.itemInstanceId ?? i.id + ":" + n}
+        key={id}
+        id={id}
         item={i}
         label={label}
         tag={tag}
-        stop={stop === i.id}
-        isOpen={openId === i.id}
+        stop={stop === i}
+        isOpen={openId === id}
         faded={faded}
         draft={inDraft.has(i.id)}
         picked={picked}
@@ -327,7 +348,7 @@ export function Board({
     const rows = sections.find((s) => s.name === name)?.rows;
     return drawn.filter(
       (i) =>
-        hits.has(i.id) &&
+        hits.has(i) &&
         (rows
           ? i.location !== "postmaster" && rows.some((r) => r.holds(i))
           : i.location === "postmaster"),
@@ -356,7 +377,7 @@ export function Board({
       data-filtering={filtering || undefined}
       onClick={(e) => {
         const from = tileAt(e.target);
-        const item = items.find((i) => i.id === from?.dataset.id);
+        const item = items.find((i) => keys.get(i) === from?.dataset.id);
         if (from && item) open(item, from);
       }}
       onFocus={(e) => {
