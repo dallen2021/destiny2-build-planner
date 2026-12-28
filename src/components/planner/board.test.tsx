@@ -700,11 +700,14 @@ it("marks a planned mod and spends its energy", async () => {
           anchor={document.body}
           characters={SAMPLE.characters}
           character={chest.classType}
+          active=""
           roll={roll}
           inDraft
           buildName="Build"
           identify={() => "Vault"}
           actions={() => ({ issue: null, tags: [], swap: () => {} })}
+          data={SAMPLE}
+          moves={{ start() {}, again() {}, dismiss() {} }}
           fuel={[]}
           used={[]}
           close={() => {}}
