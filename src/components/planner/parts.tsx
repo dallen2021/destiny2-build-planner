@@ -31,11 +31,13 @@ export function GameImage({
   alt = "",
   className = "",
   fallback = null,
+  lazy,
 }: {
   path?: string | null;
   alt?: string;
   className?: string;
   fallback?: ReactNode;
+  lazy?: boolean;
 }) {
   const [failed, setFailed] = useState("");
   const src = asset(path);
@@ -44,6 +46,8 @@ export function GameImage({
       alt={alt}
       draggable={false}
       className={className}
+      loading={lazy ? "lazy" : undefined}
+      decoding={lazy ? "async" : undefined}
       src={src}
       onError={() => setFailed(src)}
     />
@@ -112,9 +116,7 @@ export function Icon({ item, small }: { item: Item; small?: boolean }) {
             </span>
           )}
           {masterworked && (
-            <span className="tile-mw" role="img" aria-label="Masterwork">
-              MW
-            </span>
+            <span className="tile-mw" role="img" aria-label="Masterwork" />
           )}
         </>
       )}
@@ -315,7 +317,13 @@ export function GearSlot({
         )}
         <span className="slot-text">
           <small>
-            <GameImage path={item?.damageType.icon} />
+            <GameImage
+              // The live path is one this app does not load.
+              path={
+                game.damage[item?.damageType.name ?? ""]?.icon ??
+                item?.damageType.icon
+              }
+            />
             {label}
             {pinned && <Pin size={12} aria-hidden="true" />}
           </small>

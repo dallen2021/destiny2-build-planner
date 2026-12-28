@@ -41,7 +41,8 @@ type Actions = {
   // Takes the sockets that were touched, not the whole roll.
   swap: (picks: Mod[]) => void;
   pin: () => void;
-  exclude: () => void;
+  // Left out where the optimizer never sees the piece.
+  exclude?: () => void;
   tryPiece: () => void;
 };
 type Props = {
@@ -56,6 +57,8 @@ type Props = {
   identify: (i: Item) => string;
   current?: Item;
   compareId?: string;
+  // Socket choices already made in the inventory popup.
+  start?: Mod[];
   // From the equipped gear. Left out in the catalog.
   baseline?: ReturnType<typeof armorBaseline>;
   used?: string[];
@@ -123,6 +126,8 @@ function Details({
   const free = selectedOption(item, mods)?.free;
   const energy = data?.energy;
   const inCatalog = item.location === "catalog";
+  // Without a baseline this copy cannot join the draft.
+  const joins = inCatalog || !!baseline;
   const proof =
     armor && !inCatalog && baseline
       ? armorProjection(baseline, replacement).rows
@@ -164,12 +169,14 @@ function Details({
         <section>
           <div className="rule">
             <h3>{set.name}</h3>
-            <span>
-              {count(current)} → {count(replacement)} pieces
-            </span>
+            {joins && (
+              <span>
+                {count(current)} → {count(replacement)} pieces
+              </span>
+            )}
           </div>
           {set.perks.map((p) => {
-            const on = count(replacement) >= p.requiredCount;
+            const on = joins && count(replacement) >= p.requiredCount;
             return (
               <div
                 className="set-effect"
@@ -238,6 +245,7 @@ export function Inspector({
   actions,
   identify,
   compareId,
+  start,
   baseline,
   onPreview,
   catalog,
@@ -247,7 +255,7 @@ export function Inspector({
   const chooser = useRef<HTMLSelectElement>(null);
   const [linked] = useState(catalog?.roll);
   const roll = linked ?? draft.mods[item.id] ?? [];
-  const [picks, setPicks] = useState<Mod[]>([]);
+  const [picks, setPicks] = useState<Mod[]>(start ?? []);
   const mods = overlay(roll, picks, item);
   const [undo, record] = useState<Mod[][]>([]);
   const [against, compare] = useState(compareId ?? "");
@@ -575,6 +583,7 @@ export function Inspector({
                 </button>
                 <button
                   className="ghost"
+                  disabled={!exclude}
                   aria-pressed={excluded}
                   aria-label={(excluded ? "Include" : "Exclude") + suffix}
                   title="Leave this piece out of optimizer results"
