@@ -594,6 +594,8 @@ it("marks a planned mod and spends its energy", async () => {
           buildName="Build"
           identify={() => "Vault"}
           actions={() => ({ issue: null, tags: [], swap: () => {} })}
+          data={SAMPLE}
+          moves={{ start() {}, again() {}, dismiss() {} }}
           fuel={[]}
           used={[]}
           close={() => {}}

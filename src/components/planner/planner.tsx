@@ -75,8 +75,9 @@ import {
 } from "./parts";
 import { Inventory, defaults, type Browse } from "./inventory";
 import { Board } from "./board";
-import { ItemPopup, sheet } from "./item-popup";
+import { ItemPopup, MoveNote, sheet } from "./item-popup";
 import { canPair, isGear } from "./marks";
+import { newer, useMoves, type Moves } from "./moves";
 import { Inspector } from "./inspection";
 import {
   CheckAgain,
@@ -142,6 +143,9 @@ type Data = Pick<
   | "partial"
   | "loadoutItems"
   | "fetchedAt"
+  | "itemActions"
+  | "mintedAt"
+  | "itemSpace"
 > &
   // The sample has none.
   Partial<Pick<DestinyInventoryApiPayload, "currencies">>;
@@ -164,7 +168,7 @@ export function Planner(account: Account) {
   );
   const [stale, setStale] = useState(false);
   const retryAt = useRef(0);
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (): Promise<Data | undefined> => {
     if (!membership) return;
     if (Date.now() < retryAt.current) {
       setError(
@@ -188,8 +192,15 @@ export function Planner(account: Account) {
       if (!res.ok) throw new Error(json.error || "Inventory unavailable");
       if (!json.characters.length)
         throw new Error("No Guardians found on this account.");
-      setLive(json);
+      // Bungie can answer with an older copy than the one on screen.
+      setLive((last) =>
+        last?.membershipId === json.membershipId &&
+        newer(last?.mintedAt, json.mintedAt)
+          ? last
+          : json,
+      );
       setStale(false);
+      return json;
     } catch (e) {
       setStale(true);
       setError(
@@ -204,6 +215,11 @@ export function Planner(account: Account) {
     const id = setTimeout(() => void reload(), 0);
     return () => clearTimeout(id);
   }, [membership, reload]);
+  const hold = useCallback((ms: number) => {
+    retryAt.current = Math.max(retryAt.current, Date.now() + ms);
+  }, []);
+  const moves = useMoves(live, reload, hold, busy);
+  const moving = /^(sending|checking)$/.test(moves.move?.state ?? "");
 
   return (
     <div className="planner">
@@ -252,8 +268,11 @@ export function Planner(account: Account) {
           initial={account.view}
           theme={account.theme}
           sample={!live}
-          busy={busy}
-          reload={reload}
+          busy={busy || moving}
+          reload={
+            moves.move?.state === "unsure" ? moves.again : () => void reload()
+          }
+          moves={moves}
         />
       )}
     </div>
@@ -274,6 +293,7 @@ type Props = {
   sample: boolean;
   busy: boolean;
   reload: () => void;
+  moves: Moves;
   initial?: string;
   theme?: string;
   signedIn: boolean;
@@ -316,6 +336,7 @@ function Workbench({
   sample,
   busy,
   reload,
+  moves,
   initial,
   signedIn,
   theme,
@@ -1138,6 +1159,8 @@ function Workbench({
           buildName={draft.name}
           identify={identify}
           actions={itemActions}
+          data={data}
+          moves={moves}
           fuel={items
             .filter(
               (i) =>
@@ -1607,9 +1630,16 @@ function Workbench({
           <span>
             {sample
               ? "Sample rolls · 3D appearance is approximate"
-              : "Read-only · Estimated totals and appearance"}
+              : (data.itemActions === "off" ? "Read-only · " : "") +
+                "Estimated totals and appearance"}
           </span>
         </footer>
+      </div>
+      {/* The popup tells it while it is open. */}
+      <div role="status" className="move-bar">
+        {moves.move && !shownCard && (
+          <MoveNote moves={moves} characters={characters} named />
+        )}
       </div>
       {note && (
         <div className="toast" role="status">

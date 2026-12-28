@@ -661,16 +661,16 @@
   padding-top: 8px;
   border-top: 1px solid var(--line);
 }
-.planner .pop-moves button:disabled {
+.planner .pop-moves :is(button:disabled, [aria-disabled]) {
   color: #98a4b4;
 }
-.planner .pop-moves div {
+.planner .pop-moves > div:not(.move-status) {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 3px;
   padding: 2px 2px 4px;
 }
-.planner .pop-moves div span {
+.planner .pop-moves > div > span {
   grid-column: 1 / -1;
   color: var(--soft);
   font-size: 12px;
@@ -680,6 +680,33 @@
   min-height: 36px;
   padding: 0;
   background: #ffffff0f;
+}
+.planner .pop-body .pop-moves .move-status p {
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.planner .move-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.planner .move-note p {
+  flex: 1 0 100%;
+}
+.planner .pop-body .pop-moves .move-note[data-tone="warn"] p {
+  color: var(--gold);
+}
+.planner .pop-body .pop-moves .move-note[data-tone="good"] p {
+  color: var(--good);
+}
+.planner .pop-body .move-note :is(button, a) {
+  width: auto;
+  min-height: 28px;
+  padding: 0;
+  color: var(--paper);
+  font-size: 13px;
+  text-decoration: underline;
 }
 .planner .pop-main-column {
   display: grid;

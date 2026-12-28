@@ -31,7 +31,8 @@ These replace `planner.css`, `arsenal.css` and `inspection.css`. `horizon.css` r
 - **Navigation**: a top bar on desktop and a bottom tab bar below 1000 px. The menu button is gone.
 - **Planner**: named weapon and armor rails beside the Guardian, totals and Optimize in one panel. On phones the Guardian stands beside a readable gear list, with the six totals and Optimize above it. On tablets that bar stays at the bottom of the screen until the full panel scrolls into view.
 - **Inventory**: every Guardian, the vault and the Postmaster on one page, in the order DIM users know. A tile shows the season, tier, frame or archetype, lock, tag, Champion type, element and Power. A search fades what it leaves out, or hides it. Below 1000 px one Guardian or the vault shows at a time. The board is one keyboard stop with arrow keys.
-- **Item popup**: opens beside the tile, on the side with more room, and as a sheet below 1000 px. It lists only the perks on that copy, one column per socket. It can preview a perk, add the item to the build, tag, compare, list infusion material and open the full page. Lock, vault, equip and pull are shown switched off, because item actions are not enabled. Bungie has no infusion action.
+- **Item popup**: opens beside the tile, on the side with more room, and as a sheet below 1000 px. It lists only the perks on that copy, one column per socket. It can preview a perk, add the item to the build, tag, compare, list infusion material and open the full page. Bungie has no infusion action.
+- **In-game moves**: lock, vault, equip and pull in the popup, off unless the server reports `itemActions: "ready"`. See [In-game moves](#in-game-moves).
 - **Planner tray and Vault Clean**: grouped filters (one group is "or", separate groups are "and"), set filters, and the matching perk shown on each result.
 - **Item detail**: art behind the page, sockets grouped by purpose, and a fixed effect panel with the only Preview button.
 - **A/B**: stats aligned by hash and sockets by purpose, with an option to show differences only. Raid, artifice and unknown sockets stay unmatched unless their plug category is the same. The footer names the copy its buttons change.
@@ -42,6 +43,17 @@ These replace `planner.css`, `arsenal.css` and `inspection.css`. `horizon.css` r
 ## Champion types
 
 `champion-frames.json` maps weapon frames to the Champion each one stuns. It comes from the public manifest, where each frame's sandbox perk names it, and records the manifest version. The payload has no such field yet. A frame missing from the list shows no mark.
+
+## In-game moves
+
+`moves.ts` holds the rules, following the [server contract](item-actions-server.md).
+
+- One move runs at a time. Its steps go one by one, at least 100 ms apart, and each waits for Bungie to confirm the last. Any failure stops the rest. Nothing is sent twice or rolled back.
+- A button that can't work stays reachable and says why. When a needed stop is full, nothing is sent.
+- Tiles never move ahead of Bungie. After the last step the inventory is read once, later if Bungie asked for a wait. The move is finished only when a snapshot with a newer `mintedAt` for the same account shows the item where it should be. Otherwise other moves stay blocked until **Check again** finds it or the user picks **Carry on**.
+- A lost answer counts as unknown, not as failed.
+- An inventory older than the one on screen is ignored.
+- The popup reports progress. Once it is closed, a bar at the foot of the page does. Leaving the page while a step is being sent asks first.
 
 ## Draft safety
 

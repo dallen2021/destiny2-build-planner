@@ -7,6 +7,7 @@ import {
   useState,
   useSyncExternalStore,
   type KeyboardEvent as KeyPress,
+  type MouseEvent,
   type PointerEvent,
 } from "react";
 import {
@@ -26,6 +27,10 @@ import type {
   NormalizedPlug as Plug,
   NormalizedSocket as Socket,
 } from "@/lib/destiny/inventory";
+import {
+  planGearAction,
+  type GearActionTarget,
+} from "@/lib/destiny/item-actions";
 import { ITEM_TAGS, type ItemTag } from "@/lib/destiny/tags";
 import { choice, replaceChoice } from "@/lib/planner/gear";
 import { selectedOption, type Item, type Mod } from "@/lib/planner/model";
@@ -41,6 +46,7 @@ import {
   Tier,
   whereabouts,
 } from "./marks";
+import { describe, type Move, type Moves, type Snapshot } from "./moves";
 import { ClassIcon, GameImage, Icon } from "./parts";
 import {
   options,
@@ -152,6 +158,59 @@ function Stats({ item, mods }: { item: Item; mods: Mod[] }) {
   );
 }
 
+// How the last in-game move went, in the popup or at the foot of the page.
+export function MoveNote({
+  moves: { move, again, dismiss },
+  characters,
+  named,
+}: {
+  moves: Moves;
+  characters: CharacterSummary[];
+  named?: boolean;
+}) {
+  // Good news leaves by itself. Anything else waits to be read.
+  const good = move?.state === "settled" && !move.failure;
+  const leave = useEffectEvent(dismiss);
+  // The button pressed is about to go, so focus moves to what holds it.
+  function press(e: MouseEvent<HTMLElement>, act: () => void) {
+    const box = e.currentTarget.closest<HTMLElement>(".pop-body");
+    (box ?? document.getElementById("planner-content"))?.focus({
+      preventScroll: true,
+    });
+    act();
+  }
+  useEffect(() => {
+    if (!good || !named) return;
+    const id = setTimeout(() => leave(), 4000);
+    return () => clearTimeout(id);
+  }, [good, named]);
+  if (!move) return null;
+  const unsure = move.state === "unsure";
+  return (
+    <div className="move-note" data-tone={tone(move)}>
+      <p>
+        {named && <strong>{move.name} · </strong>}
+        {describe(move, characters)}
+      </p>
+      {unsure && <button onClick={(e) => press(e, again)}>Check again</button>}
+      {move.failure?.code === "reauth" && (
+        <a href="/api/auth/login">Sign in again</a>
+      )}
+      {(unsure || (move.state === "settled" && !good)) && (
+        <button onClick={(e) => press(e, dismiss)}>
+          {unsure ? "Carry on" : "Dismiss"}
+        </button>
+      )}
+    </div>
+  );
+}
+const tone = ({ state, failure }: Move) =>
+  failure || state === "unsure"
+    ? "warn"
+    : state === "settled"
+      ? "good"
+      : undefined;
+
 export type PopupActions = {
   issue: string | null;
   tags: ItemTag[];
@@ -169,6 +228,8 @@ export function ItemPopup({
   buildName,
   identify,
   actions,
+  data,
+  moves,
   fuel,
   used,
   close,
@@ -190,6 +251,9 @@ export function ItemPopup({
   buildName: string;
   identify: (i: Item) => string;
   actions: (item: Item) => PopupActions;
+  // The inventory that in-game moves are planned from.
+  data: Snapshot;
+  moves: Moves;
   // Gear that could raise this item's Power.
   fuel: Item[];
   used: string[];
@@ -207,6 +271,9 @@ export function ItemPopup({
   const [picks, setPicks] = useState<Mod[]>([]);
   const [tip, showTip] = useState<Tip>();
   const [pane, open] = useState<"tags" | "fuel">();
+  // Why the move just pressed can't be made.
+  // It goes as soon as the current move gets any further.
+  const [why, explain] = useState<{ text: string; move?: Move }>();
   const mods = overlay(roll, picks, item);
   const changed = !sameMods(roll, mods);
   const gear = isGear(item);
@@ -387,11 +454,58 @@ export function ItemPopup({
       </button>
     );
   }
-  const move = (label: string, icon: React.ReactNode) => (
-    <button disabled aria-label={label} title={label}>
-      {icon}
-    </button>
-  );
+  const refusal = why && why.move === moves.move ? why.text : "";
+  const off = data.itemActions === "off";
+  const ownerId = item.location === "vault" ? undefined : item.characterId;
+  // The Guardian an action goes through when it isn't about one.
+  const via =
+    ownerId ?? characters.find((c) => c.classType === character)?.id ?? "";
+  function obstacle(target: GearActionTarget) {
+    const guardian = characters.find((c) => c.id === target.characterId);
+    const here = ownerId === target.characterId;
+    if (target.location === "equipped" || target.location === "carried") {
+      if (here && item.isEquipped)
+        return "Already equipped on your " + guardian?.className + ".";
+      if (
+        target.location === "equipped" &&
+        item.kind === "armor" &&
+        guardian &&
+        item.classType !== 3 &&
+        item.classType !== guardian.classType
+      )
+        return "Only a " + item.className + " can wear this.";
+    }
+    const plan = planGearAction({ data, itemId: item.id, target });
+    if (!plan.ok) return plan.message;
+    if (plan.steps.length) return moves.busy ?? "";
+    return target.location === "vault"
+      ? "Already in the vault."
+      : "Already on your " + guardian?.className + ".";
+  }
+  function move(
+    label: string,
+    target: GearActionTarget,
+    content: React.ReactNode,
+  ) {
+    const issue = off ? "" : obstacle(target);
+    return (
+      <button
+        // Not the label. Lock becomes Unlock and must keep its focus.
+        key={target.location + target.characterId}
+        disabled={off}
+        // Stays reachable, so it can say why and keeps focus during a move.
+        aria-disabled={!!issue || undefined}
+        aria-label={label + (issue ? ". " + issue : "")}
+        title={issue || label}
+        onClick={() => {
+          explain(issue ? { text: issue, move: moves.move } : undefined);
+          if (!issue) moves.start(item, target);
+        }}
+      >
+        {content}
+      </button>
+    );
+  }
   return (
     <dialog
       ref={box}
@@ -490,44 +604,67 @@ export function ItemPopup({
               >
                 {move(
                   item.state.locked ? "Unlock" : "Lock",
+                  {
+                    location: "lock",
+                    characterId: via,
+                    locked: !item.state.locked,
+                  },
                   <>
                     {item.state.locked ? (
-                      <LockKeyhole size={16} />
+                      <LockKeyhole size={16} aria-hidden="true" />
                     ) : (
-                      <LockKeyholeOpen size={16} />
+                      <LockKeyholeOpen size={16} aria-hidden="true" />
                     )}
                     {item.missingState
                       ? "Lock unknown"
                       : item.state.locked
-                        ? "Locked"
-                        : "Unlocked"}
+                        ? "Unlock"
+                        : "Lock"}
                   </>,
                 )}
                 {move(
                   "Send to vault",
+                  { location: "vault", characterId: via },
                   <>
-                    <Vault size={16} /> Vault
+                    <Vault size={16} aria-hidden="true" /> Vault
                   </>,
                 )}
-                {["Equip on", "Pull to"].map((verb) => (
+                {(
+                  [
+                    ["Equip on", "equipped"],
+                    ["Pull to", "carried"],
+                  ] as const
+                ).map(([verb, location]) => (
                   <div key={verb}>
                     <span>{verb}</span>
-                    {characters.map((c) => (
-                      <button
-                        key={c.id}
-                        disabled
-                        aria-label={verb + " " + c.className}
-                        title={verb + " " + c.className}
-                      >
-                        <ClassIcon cls={c.classType} />
-                      </button>
-                    ))}
+                    {characters.map((c) =>
+                      move(
+                        verb + " " + c.className,
+                        { location, characterId: c.id },
+                        <ClassIcon cls={c.classType} />,
+                      ),
+                    )}
                   </div>
                 ))}
-                <small>
-                  Not switched on yet. This app can’t move, equip or lock your
-                  gear.
-                </small>
+                {off ? (
+                  <small>
+                    Not switched on yet. This app can’t move, equip or lock your
+                    gear.
+                  </small>
+                ) : (
+                  // Always here, so screen readers hear what changes in it.
+                  <div role="status" className="move-status">
+                    {refusal && <p>{refusal}</p>}
+                    {/* A finished move makes way for a newer answer. */}
+                    {!(refusal && moves.move?.state === "settled") && (
+                      <MoveNote
+                        moves={moves}
+                        characters={characters}
+                        named={moves.move?.id !== item.id}
+                      />
+                    )}
+                  </div>
+                )}
               </div>
             </aside>
           )}
