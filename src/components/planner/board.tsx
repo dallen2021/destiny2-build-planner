@@ -523,7 +523,7 @@ export function Board({
             </button>
             {query && (
               <button className="ghost" onClick={() => find(query)}>
-                Search Armory
+                Search Database
               </button>
             )}
           </div>

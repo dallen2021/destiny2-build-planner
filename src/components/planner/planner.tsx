@@ -96,7 +96,7 @@ import { SavedBuilds } from "./saved-builds";
 import { libraryFile } from "./library-file";
 import { useAbilityChunk } from "./use-abilities";
 import { untouched, type AbilityPlans, type AbilityTab } from "./ability-state";
-import { Armory } from "./armory";
+import { Database } from "./database";
 import { readLocal } from "@/lib/planner/storage";
 import { order } from "@/lib/planner/gear";
 import { BuildDiff, Goals, Results } from "./optimize";
@@ -292,7 +292,7 @@ export function Planner(account: Account) {
 const views = [
   ["planner", "Planner", "Planner"],
   ["inventory", "Inventory", "Gear"],
-  ["catalog", "Armory", "Armory"],
+  ["catalog", "Database", "Data"],
   ["library", "Saved builds", "Builds"],
   ["vault-clean", "Vault Clean", "Clean"],
 ];
@@ -671,6 +671,13 @@ function Workbench({
   }
   // Socket choices in item detail that were never applied to the draft.
   const pending = useRef(false);
+  // Going back takes a moment, and a second press must not go back again.
+  const leaving = useRef(false);
+  function leave() {
+    if (leaving.current) return;
+    leaving.current = true;
+    window.history.back();
+  }
   // Focus would fall to the page body when a view or dialog that held it goes.
   function keepFocus() {
     requestAnimationFrame(() => {
@@ -682,6 +689,7 @@ function Workbench({
   }
   useEffect(() => {
     const pop = () => {
+      leaving.current = false;
       if (pending.current)
         notify("Preview discarded. Your draft is unchanged.");
       pending.current = false;
@@ -697,7 +705,7 @@ function Workbench({
   }, []);
   // Item detail adds a history entry, so leave through it or Back goes dead.
   function closePanel() {
-    if (window.history.state?.gearDetail) window.history.back();
+    if (window.history.state?.gearDetail) leave();
     else setPanel(null);
   }
   function inspect(i: Item, other?: string, picks: Mod[] = []) {
@@ -748,7 +756,7 @@ function Workbench({
     setCard({ id: keys.get(item)!, anchor });
   }
   function closeCard() {
-    if (covered && window.history.state?.gearCard) window.history.back();
+    if (covered && window.history.state?.gearCard) leave();
     else {
       spend();
       keepFocus();
@@ -1383,7 +1391,8 @@ function Workbench({
         tabIndex={-1}
       >
         <div className={view === "planner" ? "observatory" : "desk"}>
-          <div className="title-row">
+          {/* The Database has a title of its own. */}
+          <div className="title-row" hidden={view === "catalog"}>
             <div className="title-block">
               <div className="meta">
                 {view !== "library" && (
@@ -1706,7 +1715,7 @@ function Workbench({
           )
         )}
         {view === "catalog" ? (
-          <Armory
+          <Database
             key={catalogQuery}
             draft={draft}
             gear={checked}

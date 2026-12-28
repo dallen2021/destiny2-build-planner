@@ -8,7 +8,7 @@ Base: `codex/d2-planner-ui-base` at `e472181`. Scope: the live planner at `src/a
 - Ice blue means "your draft or preview" and nothing else. Green and coral show gains and losses.
 - Barlow Condensed for titles, section labels and numerals. Geist for everything read as text.
 - State is always text or a glyph as well as a color. Masterwork is the gold frame and strip from the game, named for screen readers, and is independent of the Exotic color.
-- Looking never commits. Hover, focus and tap only inspect. Preview, Undo, Reset and Use in draft are explicit.
+- Looking never commits. Hover and focus only inspect. Selecting a perk previews it at once, and Undo or Reset takes it back. Use in draft is explicit.
 - Controls that react to hover have a reserved size, so nothing moves under the pointer.
 
 ## Structure
@@ -18,7 +18,8 @@ Base: `codex/d2-planner-ui-base` at `e472181`. Scope: the live planner at `src/a
 | `theme.css`     | Tokens, resets, buttons, selects, fields, item tiles, chips, dialogs |
 | `shell.css`     | Header, navigation, title row, notices, footer                       |
 | `guardian.css`  | Stage, gear rails, totals, theme picker                              |
-| `gear.css`      | Planner tray, Vault Clean, Armory                                    |
+| `gear.css`      | Planner tray, Vault Clean                                            |
+| `database.css`  | Database list, filters, stage, type and ammo glyphs                  |
 | `board.css`     | Inventory page and item popup                                        |
 | `inspect.css`   | Item detail, sockets, comparison                                     |
 | `build.css`     | Targets, results, build comparison, saved build preview              |
@@ -36,7 +37,8 @@ of the picker's own in `guardian.css`.
 - **Item popup**: opens beside the tile, on the side with more room, and as a sheet below 1000 px. It switches between the two while open and keeps the perks being tried. It lists only the perks on that copy, one column per socket. It can preview a perk, add the item to the build, tag, compare, list infusion material and open the full page. Bungie has no infusion action.
 - **In-game moves**: lock, vault, equip and pull in the popup, off unless the server reports `itemActions: "ready"`. See [In-game moves](#in-game-moves).
 - **Planner tray and Vault Clean**: grouped filters (one group is "or", separate groups are "and"), set filters, and the matching perk shown on each result.
-- **Item detail**: art behind the page, sockets grouped by purpose, and a fixed effect panel with the only Preview button.
+- **Database**: a list on the left and the item under the pointer or keyboard focus on the right. Opening it grows the art into the item page. Below 1000 px only the list shows. `database-data.ts` makes every request, 40 items at a time, and keeps recent answers.
+- **Item detail**: perks in one column per slot, then masterwork, mods and other sockets, with the art and stats beside them. A card above a perk explains it, with the enhanced version where one exists. It never takes the mouse, and moves beside the perk on a low screen. Gold rings the installed or default perk and ice fills a preview.
 - **A/B**: stats aligned by hash and sockets by purpose, with an option to show differences only. Raid, artifice and unknown sockets stay unmatched unless their plug category is the same. The footer names the copy its buttons change.
 - **Optimizer results**: equipped, draft and result side by side, with set gains and losses, every draft mod the result changes or drops, and any pin it cannot keep.
 - **Abilities**: a band under the Guardian with the three most useful pieces of advice, and a full screen with Subclass, Artifact, Advice and Stats tabs. Details sit beside the board on desktop and in a sheet below 940 px. See [Ability planning screens](#ability-planning-screens).
