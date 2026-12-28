@@ -230,20 +230,6 @@
   display: grid;
   gap: 4px;
 }
-.planner .sub-plugs {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
-  gap: 8px;
-}
-.planner .sub-plugs li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.planner .sub-plugs img {
-  width: 34px;
-  height: 34px;
-}
 @media (max-width: 480px) {
   .planner .goal {
     grid-template-columns: 20px 5.3em minmax(0, 1fr) 64px;
