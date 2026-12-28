@@ -29,7 +29,9 @@ let root: Root;
 let wide: boolean;
 let offline: boolean;
 let broken: string;
-let delay: number;
+// While set, answers wait until answer() is called.
+let asked: Promise<void> | undefined;
+let answer: () => void;
 let calls: URLSearchParams[];
 const text = (selector: string) =>
   document.querySelector(selector)?.textContent?.replace(/\s+/g, " ") ?? "";
@@ -89,13 +91,17 @@ async function open(search = "") {
   );
   await until(() => rows().length);
 }
+// Stops the answers, however slow the machine is.
+const holdAnswers = () => {
+  asked = new Promise((done) => (answer = done));
+};
 const searchCalls = () => calls.filter((c) => !c.has("hash"));
 
 beforeEach(() => {
   wide = true;
   offline = false;
   broken = "";
-  delay = 1;
+  asked = undefined;
   calls = [];
   searches.clear();
   details.clear();
@@ -114,7 +120,8 @@ beforeEach(() => {
     const params = new URL(url, "http://localhost").searchParams;
     if (!url.includes("/catalog")) return Response.json({}, { status: 401 });
     calls.push(params);
-    await new Promise((done) => setTimeout(done, delay));
+    await new Promise((done) => setTimeout(done, 1));
+    await asked;
     if (init?.signal?.aborted) throw new DOMException("", "AbortError");
     if (offline || (broken && params.get("offset") === broken))
       return Response.json({}, { status: 500 });
@@ -190,8 +197,17 @@ describe("Database list", () => {
   it("asks once for text typed in one go", async () => {
     await open();
     calls = [];
-    for (const typed of ["f", "fi", "fix", "fixed odds"])
-      await fill("Search Database", typed);
+    // The pause between letters is a set time, not this machine's speed.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      for (const typed of ["f", "fi", "fix", "fixed odds"]) {
+        await fill("Search Database", typed);
+        await act(async () => vi.advanceTimersByTimeAsync(40));
+      }
+      await act(async () => vi.advanceTimersByTimeAsync(60));
+    } finally {
+      vi.useRealTimers();
+    }
     await until(() => text(".entry strong") === "Fixed Odds");
     expect(searchCalls().map((c) => c.get("q"))).toEqual(["fixed odds"]);
   });
@@ -281,9 +297,10 @@ describe("Database list, on a bad day", () => {
     expect(list.style.getPropertyValue("--missing")).toBe("0");
     expect(text(".browser-foot")).toContain("1–80 of 8,237");
     broken = "";
-    delay = 20;
+    holdAnswers();
     await press(/^Retry/);
     expect(list.getAttribute("aria-busy")).toBe("true");
+    answer();
     await until(() => rows().length === 120);
     expect(document.querySelector(".entries-rest")).toBeNull();
     expect(list.getAttribute("aria-busy")).toBe("false");
@@ -291,12 +308,13 @@ describe("Database list, on a bad day", () => {
 
   it("opens the first match when Enter comes before the answer", async () => {
     await open();
-    delay = 20;
+    holdAnswers();
     await act(async () => button(/^Void$/).focus());
     await key("/");
     await fill("Search Database", "sunshot");
     await key("Enter");
     expect(location.search).toBe("?view=catalog");
+    answer();
     await until(() => text(".item-screen h1") === "Sunshot");
   });
 
@@ -318,12 +336,13 @@ describe("Database list, on a bad day", () => {
 
   it("forgets that Enter once the search changes", async () => {
     await open();
-    delay = 40;
+    holdAnswers();
     await act(async () => button(/^Void$/).focus());
     await key("/");
     await fill("Search Database", "sunshot");
     await key("Enter");
     await fill("Search Database", "fatebringer");
+    answer();
     await until(() => text(".entry strong") === "Fatebringer");
     await wait(60);
     expect(document.querySelector(".item-screen")).toBeNull();
@@ -384,19 +403,13 @@ describe("Database list, on a bad day", () => {
 });
 
 describe("Database requests", () => {
-  const slow = () => {
+  it("are shared, and cancelled once nobody waits", async () => {
     const signals: AbortSignal[] = [];
+    // Never answers, so only a cancel can end it.
     vi.stubGlobal("fetch", (_: string, init: RequestInit) => {
       signals.push(init.signal!);
-      return new Promise<Response>((done) =>
-        setTimeout(() => done(Response.json({ ok: true })), 10),
-      );
+      return new Promise<Response>(() => {});
     });
-    return signals;
-  };
-
-  it("are shared, and cancelled once nobody waits", async () => {
-    const signals = slow();
     const store = new Store<unknown>(5);
     const [one, two] = [store.hold("a"), store.hold("a")];
     expect(signals).toHaveLength(1);
@@ -404,17 +417,16 @@ describe("Database requests", () => {
     await wait(1);
     expect(signals[0].aborted).toBe(false);
     two();
-    await wait(1);
-    expect(signals[0].aborted).toBe(true);
+    await until(() => signals[0].aborted);
     expect(store.has("a")).toBe(false);
   });
 
   it("forget the oldest answers first", async () => {
-    slow();
+    vi.stubGlobal("fetch", async () => Response.json({ ok: true }));
     const store = new Store<unknown>(2);
     for (const name of ["a", "b", "c"]) {
       const release = store.hold(name);
-      await wait(15);
+      await until(() => store.peek(name));
       release();
     }
     expect(["a", "b", "c"].map((n) => store.has(n))).toEqual([
@@ -439,8 +451,9 @@ describe("Database requests", () => {
   it("keep linear fusion rifles out of fusion rifles", async () => {
     const req = request({ ...noFilters, type: "Fusion Rifle" });
     for (let i = 0; i < 2; i++) {
-      plan(req, 0, 40).forEach((o) => searches.hold(req.key + "&offset=" + o));
-      await wait(60);
+      const parts = plan(req, 0, 40).map((o) => req.key + "&offset=" + o);
+      parts.forEach((part) => searches.hold(part));
+      await until(() => parts.every((part) => searches.peek(part)));
     }
     const page = read(req, 0, 40)!;
     expect(new Set(page.rows.map((r) => r.type))).toEqual(

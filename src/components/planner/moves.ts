@@ -87,6 +87,40 @@ export function guardianName(characters: CharacterSummary[], id: string) {
   );
 }
 
+// Why a move can't be made now, or nothing when it can.
+export function obstacle(
+  item: Item,
+  target: GearActionTarget,
+  data: Snapshot,
+  busy?: string,
+) {
+  const { characters } = data;
+  const guardian = characters.find((c) => c.id === target.characterId);
+  const name = guardianName(characters, target.characterId);
+  const here =
+    item.location !== "vault" && item.characterId === target.characterId;
+  if (target.location === "lock" && item.missingState)
+    return "Bungie didn’t send the lock state. Refresh to try again.";
+  if (target.location === "equipped" || target.location === "carried") {
+    if (here && item.isEquipped)
+      return "Already equipped on your " + name + ".";
+    if (
+      target.location === "equipped" &&
+      item.kind === "armor" &&
+      guardian &&
+      item.classType !== 3 &&
+      item.classType !== guardian.classType
+    )
+      return "Only a " + item.className + " can wear this.";
+  }
+  const plan = planGearAction({ data, itemId: item.id, target });
+  if (!plan.ok) return plan.message;
+  if (plan.steps.length) return busy ?? "";
+  return target.location === "vault"
+    ? "Already in the vault."
+    : "Already on your " + name + ".";
+}
+
 // Bungie sends more digits than a Date holds, so equal milliseconds compare
 // by the rest of the fraction.
 export function newer(next?: string | null, last?: string | null) {
