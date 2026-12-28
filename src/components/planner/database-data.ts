@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { catalogDetail, catalogSearch } from "@/lib/planner/catalog";
 import {
   catalogQuery,
@@ -285,7 +291,10 @@ export function useResults(
 ) {
   const req = useMemo(() => request(filters), [filters]);
   const run = useIndex();
-  const all = useMemo(() => run && matches(run, req), [run, req]);
+  // A typed letter appears first, then the list follows it.
+  const later = useDeferredValue(req);
+  const all = useMemo(() => run && matches(run, later), [run, later]);
+  const caughtUp = later === req;
   const revision = useSyncExternalStore(
     searches.subscribe,
     searches.revision,
@@ -296,16 +305,18 @@ export function useResults(
   const now = useMemo(
     (): Page | undefined =>
       all
-        ? {
-            ...all,
-            id: [req.key, page, size].join("|"),
-            rows: all.rows.slice(page * size, (page + 1) * size),
-            done: true,
-          }
+        ? !caughtUp
+          ? undefined
+          : {
+              ...all,
+              id: [req.key, page, size].join("|"),
+              rows: all.rows.slice(page * size, (page + 1) * size),
+              done: true,
+            }
         : revision >= 0
           ? read(req, page, size)
           : undefined,
-    [all, req, page, size, revision],
+    [all, caughtUp, req, page, size, revision],
   );
   const [last, keep] = useState<Page>();
   if (now && now !== last) keep(now);
