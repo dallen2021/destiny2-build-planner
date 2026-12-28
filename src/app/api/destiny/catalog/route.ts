@@ -1,35 +1,68 @@
 import { NextRequest, NextResponse } from "next/server";
-import { catalogSearch, catalogDetail } from "@/lib/planner/catalog";
+import {
+  catalogSearch,
+  catalogDetail,
+  catalogIndex,
+  catalogVersion,
+} from "@/lib/planner/catalog";
+import { catalogQuery } from "@/lib/planner/catalog-search";
+
+const immutable = "public, max-age=31536000, s-maxage=31536000, immutable";
+const short = "public, max-age=900, s-maxage=3600";
+
+function error(message: string, status: number) {
+  return NextResponse.json(
+    { error: message },
+    {
+      status,
+      headers: { "Cache-Control": "no-store" },
+    },
+  );
+}
 
 export function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
-  const h = params.get("hash");
+  const hash = params.get("hash");
+  const index = params.get("index");
+  const version = params.get("version");
+  const rawLimit = params.get("limit") ?? "40";
   const offset = Number(params.get("offset") || 0);
+  const limit = Number(rawLimit);
   if (
-    (h !== null && !/^\d{1,10}$/.test(h)) ||
+    (hash !== null && !/^\d{1,10}$/.test(hash)) ||
+    (index !== null && hash !== null) ||
+    (version !== null && hash === null) ||
+    ["hash", "version", "index", "limit", "offset"].some(
+      (key) => params.getAll(key).length > 1,
+    ) ||
+    !/^\d{1,3}$/.test(rawLimit) ||
+    limit < 1 ||
+    limit > 200 ||
     !Number.isSafeInteger(offset) ||
     offset < 0
   )
-    return NextResponse.json({ error: "Invalid lookup" }, { status: 400 });
-  const results = h
-    ? catalogDetail(+h)
-    : catalogSearch(
-        (params.get("q") ?? "").slice(0, 100),
-        (params.get("perks") ?? "")
-          .slice(0, 160)
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean)
-          .slice(0, 4),
-        params.get("kind") ?? "",
-        offset,
-      );
-  if (!results)
-    return NextResponse.json(
-      { error: "Definition unavailable" },
-      { status: 404 },
-    );
-  return NextResponse.json(results, {
-    headers: { "Cache-Control": "public, max-age=900, s-maxage=3600" },
+    return error("Invalid lookup", 400);
+
+  // Never cache the current content under a stale client's version.
+  const requested = index ?? version;
+  if (requested !== null && requested !== catalogVersion)
+    return error("Catalog version changed", 409);
+
+  if (index !== null) {
+    return NextResponse.json(catalogIndex(), {
+      headers: { "Cache-Control": immutable },
+    });
+  }
+  if (hash !== null) {
+    const detail = catalogDetail(Number(hash));
+    if (!detail) return error("Definition unavailable", 404);
+    return NextResponse.json(detail, {
+      headers: { "Cache-Control": version !== null ? immutable : short },
+    });
+  }
+
+  const { query, perks, kind } = catalogQuery(params);
+  return NextResponse.json(catalogSearch(query, perks, kind, offset, limit), {
+    headers: { "Cache-Control": short },
   });
 }
