@@ -598,7 +598,8 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
     // Pausing halfway through a change of theme shows the finished picture.
     if (!moving) view.current?.draw();
     if (!interactive) view.current?.look(0, 0);
-    if (!moving && !interactive) return;
+    // Pieces still flying land first.
+    if (!moving && !interactive && !view.current?.awake()) return;
     let request = 0;
     let sleep: ReturnType<typeof setTimeout> | undefined;
     let before = performance.now();

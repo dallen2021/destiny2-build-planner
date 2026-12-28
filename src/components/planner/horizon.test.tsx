@@ -667,3 +667,37 @@ it("breaks a paused picture and asks for frames only until it is whole", () => {
   run(1000);
   expect(engine.draw).not.toHaveBeenCalled();
 });
+
+it("lands every loose piece when interactive is switched off while paused", () => {
+  const engine = fakeCard();
+  act(() =>
+    root.render(
+      <div className="planner">
+        <Picker />
+        <Horizon theme="europa" moving={false} />
+        <main />
+      </div>,
+    ),
+  );
+  act(() => button("Themes").click());
+  const press = Object.assign(
+    new MouseEvent("pointerdown", {
+      bubbles: true,
+      clientX: 300,
+      clientY: 200,
+    }),
+    { pointerType: "mouse" },
+  );
+  act(() => void document.querySelector("main")!.dispatchEvent(press));
+  run(200);
+  if (!document.querySelector(".theme-panel"))
+    act(() => button("Themes").click());
+  act(() => toggle().click());
+  expect(reacts()).toBe("false");
+  expect(engine.draw.mock.lastCall![4]!.awake).toBe(true);
+  run(4000);
+  expect(engine.draw.mock.lastCall![4]!.awake).toBe(false);
+  engine.draw.mockClear();
+  run(1000);
+  expect(engine.draw).not.toHaveBeenCalled();
+});
