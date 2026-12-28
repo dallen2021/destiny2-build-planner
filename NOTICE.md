@@ -1,7 +1,16 @@
-# Third-party material
+# What the MIT license covers
 
-The [MIT license](LICENSE) covers this project's own code, documentation and
-logo. It does not cover the material below, which belongs to its owners.
+The [MIT license](LICENSE) covers this project's own code and documentation. It
+does not cover the project's logo or the third-party material below.
+
+## Logo
+
+Copyright (c) 2026 dallen2021. All rights reserved.
+
+The D2 Build Planner logo is not under the MIT license. This applies to
+`public/brand/d2-logo-c.png`, `src/app/icon.svg` and the logo wherever else it
+appears, including screenshots. If you publish your own version of the app, use
+your own logo.
 
 ## Bungie
 

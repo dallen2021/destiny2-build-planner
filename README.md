@@ -101,6 +101,7 @@ described in [SECURITY.md](SECURITY.md).
 
 ## License
 
-[MIT](LICENSE). Bungie's artwork, game data and API reference are not covered.
+[MIT](LICENSE) for the code and documentation. The project's logo and Bungie's
+artwork, game data and API reference are not covered.
 See [NOTICE.md](NOTICE.md). This independent fan project is not affiliated with
 Bungie.
