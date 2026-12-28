@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createField } from "./pixel-field";
+import { createField, createJelly } from "./pixel-field";
 import { scenes, themes, type Theme } from "./pixel-scenes";
 
 const make = (theme: Theme = "starfall") =>
@@ -90,5 +90,36 @@ describe("pixel field", () => {
     field.burst(0, 0, 5);
     field.step();
     expect(draw(field)[0] >>> 24).toBe(255);
+  });
+});
+
+describe("jelly", () => {
+  it("feels the same at 30 and at 60 steps a second", () => {
+    const run = (fps: number) => {
+      const jelly = createJelly({ cols: 90, rows: 60, fps });
+      jelly.push(45, 30, 6, 2, 11);
+      const seen = [];
+      for (let i = 1; i <= 12; i++) {
+        for (let n = 0; n < fps / 30; n++) jelly.step();
+        seen.push(jelly.strain());
+      }
+      return seen;
+    };
+    const slow = run(30);
+    run(60).forEach((n, i) => expect(Math.abs(n - slow[i])).toBeLessThan(0.8));
+  });
+
+  it("packs the push and its slope for the graphics card", () => {
+    const jelly = createJelly({ cols: 30, rows: 20 });
+    jelly.push(15, 10, 5, 0, 8);
+    const packed = jelly.pack();
+    const at = (x: number, y: number) =>
+      Array.from(packed.slice((y * 30 + x) * 4, (y * 30 + x) * 4 + 3));
+    expect(at(15, 10)[0]).toBeCloseTo(5);
+    expect(at(15, 10)[1]).toBe(0);
+    // Rising on the way in, falling on the way out.
+    expect(at(11, 10)[2]).toBeGreaterThan(0);
+    expect(at(19, 10)[2]).toBeLessThan(0);
+    expect(at(0, 0)).toEqual([0, 0, 0]);
   });
 });

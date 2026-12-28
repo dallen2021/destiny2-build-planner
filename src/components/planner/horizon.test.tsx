@@ -333,3 +333,45 @@ it("reacts to a tap but not to a swipe", () => {
   expect(burst).toHaveBeenCalledTimes(1);
   expect(push).not.toHaveBeenCalled();
 });
+
+it("falls back to the plain painter without WebGL and stays still when paused", () => {
+  const frames = vi.fn(() => 1);
+  vi.stubGlobal("requestAnimationFrame", frames);
+  vi.mocked(pixels.createField).mockClear();
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 800, 600),
+  );
+  act(() => root.render(<Horizon theme="nessus" moving={false} />));
+  const canvases =
+    document.querySelectorAll<HTMLCanvasElement>(".horizon canvas");
+  expect(canvases).toHaveLength(1);
+  expect(canvases[0].hidden).toBe(false);
+  expect(pixels.createField).toHaveBeenCalledTimes(1);
+  expect(frames).not.toHaveBeenCalled();
+});
+
+it("rests while the tab is hidden", () => {
+  const frames = vi.fn(() => 1);
+  vi.stubGlobal("requestAnimationFrame", frames);
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  stage();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  frames.mockClear();
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(cancelAnimationFrame).toHaveBeenCalled();
+  expect(frames).not.toHaveBeenCalled();
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(frames).toHaveBeenCalledTimes(1);
+});
+
+it("shows a picture and a name for every scene in the picker", () => {
+  act(() => root.render(<Picker />));
+  act(() => button("Themes").click());
+  const tiles = document.querySelectorAll(".theme-panel button");
+  expect(tiles).toHaveLength(9);
+  for (const tile of tiles) {
+    expect(tile.querySelector("canvas.pixel-thumb")).not.toBeNull();
+    expect(tile.textContent).not.toBe("");
+  }
+});

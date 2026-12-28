@@ -24,7 +24,8 @@ Base: `codex/d2-planner-ui-base` at `e472181`. Scope: the live planner at `src/a
 | `build.css`    | Targets, results, build comparison, saved build preview              |
 
 These replace `planner.css`, `arsenal.css` and `inspection.css`. `horizon.css` replaces
-`starfall.css` and styles the pixel background.
+`starfall.css` and styles the pixel background. Its rules for the theme pictures sit on top
+of the picker's own in `guardian.css`.
 
 ## Screens
 
@@ -39,6 +40,17 @@ These replace `planner.css`, `arsenal.css` and `inspection.css`. `horizon.css` r
 - **Optimizer results**: equipped, draft and result side by side, with set gains and losses, every draft mod the result changes or drops, and any pin it cannot keep.
 - **Saved builds**: a preview with the exact gear, totals, unmet targets, where each piece is and what would change. It names the subclass behind the totals and says when definitions or the subclass changed since saving.
 - **Vault Clean**: protection and advice are separate, every reason is listed, and copies of one item sit together.
+
+## Pixel backgrounds
+
+`horizon.tsx` runs the scene behind the planner and the theme picker.
+
+- `pixel-shaders.ts` holds the nine scenes as WebGL2 shaders. Each mixes free colors, then snaps them to a small palette with ordered dithering. Lengths are in scene units of about five screen pixels, so a scene keeps its size at any block size.
+- `pixel-gl.ts` owns the one context. The background shows its canvas, and the pictures in the picker are drawn once each and copied. It is dropped a few seconds after the last user leaves, so switching Guardian keeps it. A new theme arrives block by block in about 0.3 seconds.
+- Blocks are 2 to 3 pixels on a desktop and 2 on a phone, always whole screen pixels. When frames take too long, blocks grow and then fewer frames are drawn. Quality never climbs back during a visit, so it cannot flicker.
+- `pixel-field.ts` holds the jelly, a coarse grid moved on the CPU and sent to the card only while it moves. It also holds the plainer painter used when WebGL2 is missing or the context is lost. Its colors and shapes in `pixel-scenes.ts` should follow the shaders.
+- The scene runs at 30 frames a second, and up to 60 while it is being pushed. It holds still behind an open dialog, in a hidden tab, when paused and with reduced motion. A still scene keeps its full detail.
+- Dimming behind titles and gear happens after the palette. Check text contrast again after changing it.
 
 ## Champion types
 
