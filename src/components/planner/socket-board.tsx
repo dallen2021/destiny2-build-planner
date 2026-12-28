@@ -45,6 +45,9 @@ const purposes: [RegExp, string][] = [
   ],
   // The second one is a combat flair, unlike v540.weapon.mod_confetti.
   [/^(weapon_tiering_kill_vfx|v900weapon\.mod_confetti$)/, "Kill effect"],
+  // "mod_magazine" holds Backup Mag, which is a mod and not a magazine perk.
+  [/^v\d{3}\.weapon\.mod_/, "Mod"],
+  [/^weapon_tiering\.plugs/, "Tier upgrade"],
   [/^enhancements\.v2_general$/, "General mod"],
   [/^enhancements\.v2_head$/, "Helmet mod"],
   [/^enhancements\.v2_arms$/, "Gauntlet mod"],
@@ -107,12 +110,16 @@ export function pairSockets(a: Item, b: Item, modsA: Mod[], modsB: Mod[]) {
   }
   return Array.from(pairs.values());
 }
-function group(s: Socket) {
+export function socketGroup(s: Socket) {
   const title = socketTitle(s);
   if (title === "Intrinsic") return "Intrinsic";
   if (/^(Shader|Ornament|Kill effect)$/.test(title)) return "Appearance";
   if (/Tracker|Memento/.test(title)) return "Trackers & mementos";
-  if (/Mod|mod|Artifice|Masterwork|Catalyst|Tuning|Boost|Deepsight/.test(title))
+  if (
+    /Mod|mod|Artifice|Masterwork|Catalyst|Tuning|Boost|Deepsight|Tier/.test(
+      title,
+    )
+  )
     return "Mods & upgrades";
   return "Perks";
 }
@@ -123,7 +130,7 @@ const groups = [
   "Appearance",
 ];
 
-function reason(item: Item, s: Socket, p: Plug, next: Mod[]) {
+export function reason(item: Item, s: Socket, p: Plug, next: Mod[]) {
   if (!s.isEnabled || !p.isEnabled) return "Inactive socket or perk";
   if (p === s) return "";
   if (item.location === "catalog" && p.enhanced)
@@ -144,8 +151,8 @@ function impacts(item: Item, p: Plug) {
 }
 const brief = (stat: string) =>
   stat.replace(" Direction", "").replace(" Effectiveness", "");
-const title = (p: Plug) => (p.enhanced ? "Enhanced " : "") + p.name;
-const options = (s: Socket): Plug[] => [
+export const title = (p: Plug) => (p.enhanced ? "Enhanced " : "") + p.name;
+export const options = (s: Socket): Plug[] => [
   s,
   ...s.reusablePlugs.filter((a) => a.plugHash !== s.plugHash && a.isVisible),
 ];
@@ -211,10 +218,11 @@ export function useSocketBoard({
   const [hover, peek] = useState<Highlight>();
   const [filter, narrow] = useState("");
   const [expanded, open] = useState<number | undefined>(
-    sockets.find((s) => s.reusablePlugs.length && group(s) !== "Appearance")
-      ?.index,
+    sockets.find(
+      (s) => s.reusablePlugs.length && socketGroup(s) !== "Appearance",
+    )?.index,
   );
-  const intrinsic = sockets.filter((s) => group(s) === "Intrinsic");
+  const intrinsic = sockets.filter((s) => socketGroup(s) === "Intrinsic");
   const main = intrinsic[0] ?? sockets[0];
   if (!main)
     return {
@@ -428,7 +436,7 @@ export function useSocketBoard({
         );
       })}
       {groups.map((name) => {
-        const list = sockets.filter((s) => group(s) === name);
+        const list = sockets.filter((s) => socketGroup(s) === name);
         const current = list.find((s) => s.index === expanded);
         return (
           list.length > 0 && (

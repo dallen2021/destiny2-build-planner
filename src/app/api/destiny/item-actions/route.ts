@@ -1,193 +1,110 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { BungieApiError, executeDestinyItemAction } from "@/lib/bungie/client";
 import {
-  BungieApiError,
-  executeDestinyItemAction,
-} from "@/lib/bungie/client";
-import { getOptionalBungieConfig } from "@/lib/bungie/config";
-import { hasMoveEquipScope } from "@/lib/bungie/oauth";
+  gameActionsEnabled,
+  getOptionalBungieConfig,
+} from "@/lib/bungie/config";
 import {
-  buildDestinyItemActionCommand,
-  type ItemActionRequest,
-} from "@/lib/destiny/item-actions";
-import { readSessionCookie } from "@/lib/session/cookies";
-import { unsealSession } from "@/lib/session/session";
+  actionError,
+  actionHttpStatus,
+  actionOutcome,
+  parseAction,
+} from "@/lib/bungie/item-actions";
+import {
+  failure,
+  type ItemActionResponse,
+} from "@/lib/destiny/action-contract";
+import { buildDestinyItemActionCommand } from "@/lib/destiny/item-actions";
+import { readSessionCookie, setSessionCookie } from "@/lib/session/cookies";
+import { freshSession } from "@/lib/session/refresh";
+import {
+  sealSession,
+  unsealSession,
+  type StoredSession,
+} from "@/lib/session/session";
 
 export const dynamic = "force-dynamic";
 
-type ClientItemActionPayload = Omit<ItemActionRequest, "membershipType">;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function respond(reply: ItemActionResponse) {
+  const headers = new Headers({ "Cache-Control": "private, no-store" });
+  if (reply.retryAfter) headers.set("Retry-After", String(reply.retryAfter));
+  return NextResponse.json(reply, {
+    status: reply.ok ? 200 : actionHttpStatus[reply.code],
+    headers,
+  });
 }
 
-function stringField(
-  payload: Record<string, unknown>,
-  field: string,
-): string | null {
-  const value = payload[field];
-  return typeof value === "string" && value.trim() ? value : null;
-}
+export async function POST(request: NextRequest) {
+  if (!gameActionsEnabled()) return respond(failure("off"));
+  if (request.headers.get("origin") !== new URL(request.url).origin)
+    return respond(failure("refused"));
 
-function numberField(
-  payload: Record<string, unknown>,
-  field: string,
-): number | null {
-  const value = payload[field];
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
+  const cookie = readSessionCookie(request);
+  const stored = cookie ? await unsealSession(cookie) : null;
+  if (!stored) return respond(failure("reauth"));
 
-function parsePayload(
-  payload: unknown,
-  membershipType: number,
-): ItemActionRequest | null {
-  if (!isRecord(payload) || typeof payload.action !== "string") {
-    return null;
-  }
+  if (
+    request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !==
+    "application/json"
+  )
+    return respond(failure("invalid"));
+  const step = parseAction(await request.json().catch(() => null));
+  if (!step) return respond(failure("invalid"));
 
-  const characterId = stringField(payload, "characterId");
-  if (!characterId) {
-    return null;
-  }
-
-  switch (payload.action) {
-    case "transfer-to-vault":
-    case "transfer-to-character":
-    case "pull-postmaster": {
-      const itemId = stringField(payload, "itemId");
-      const itemReferenceHash = numberField(payload, "itemReferenceHash");
-      if (!itemId || itemReferenceHash == null) {
-        return null;
-      }
-
-      return {
-        action: payload.action,
-        characterId,
-        itemId,
-        itemReferenceHash,
-        membershipType,
-        stackSize: numberField(payload, "stackSize") ?? 1,
-      };
-    }
-
-    case "equip": {
-      const itemId = stringField(payload, "itemId");
-      return itemId
-        ? {
-            action: payload.action,
-            characterId,
-            itemId,
-            membershipType,
-          }
-        : null;
-    }
-
-    case "equip-set": {
-      const itemIds = payload.itemIds;
-      return Array.isArray(itemIds) &&
-        itemIds.every((itemId) => typeof itemId === "string")
-        ? {
-            action: payload.action,
-            characterId,
-            itemIds,
-            membershipType,
-          }
-        : null;
-    }
-
-    case "set-lock": {
-      const itemId = stringField(payload, "itemId");
-      return itemId && typeof payload.locked === "boolean"
-        ? {
-            action: payload.action,
-            characterId,
-            itemId,
-            locked: payload.locked,
-            membershipType,
-          }
-        : null;
-    }
-
-    default:
-      return null;
-  }
-}
-
-export async function POST(request: NextRequest): Promise<NextResponse> {
-  if (process.env.ENABLE_GAME_ACTIONS !== "true" ||
-      request.headers.get("origin") !== new URL(request.url).origin) {
-    return NextResponse.json({ error: "Live actions are disabled." }, { status: 403 });
-  }
-  const sessionToken = readSessionCookie(request);
-  const session = sessionToken ? await unsealSession(sessionToken) : null;
-
-  if (!session) {
-    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  }
-
-  if (!session.destinyMembership) {
-    return NextResponse.json(
-      { error: "No Destiny membership is attached to this session." },
-      { status: 409 },
-    );
-  }
-
-  if (!hasMoveEquipScope(session.scopes)) {
-    return NextResponse.json(
-      {
-        error: "Bungie item actions require reauthorization.",
-        requiresMoveEquipReauth: true,
-      },
-      { status: 403 },
-    );
-  }
-
+  // Reject a stale tab even if its account is still linked. Only the inventory
+  // route can select an account. Never accept a platform type from the client.
+  const { membershipId, ...fields } = step;
+  const membership = stored.destinyMembership;
+  if (!membership || membershipId !== membership.membershipId)
+    return respond(failure("account"));
+  if (stored.itemActionsReauth) return respond(failure("reauth"));
   const config = getOptionalBungieConfig();
-  if (!config) {
-    return NextResponse.json(
-      { error: "Bungie API is not configured." },
-      { status: 500 },
-    );
-  }
-
-  let payload: ClientItemActionPayload | null = null;
+  if (!config) return respond(failure("off"));
+  let session: StoredSession;
   try {
-    payload = (await request.json()) as ClientItemActionPayload;
-  } catch {
-    payload = null;
+    session = await freshSession(stored, config);
+  } catch (error) {
+    // No item request was sent. A temporary token service outage does not
+    // mean the user lost their authorization.
+    if (
+      error instanceof BungieApiError &&
+      (error.status === 429 || error.status >= 500)
+    )
+      return respond(failure("busy", error.retryAfter));
+    if (
+      error instanceof TypeError ||
+      (error instanceof Error && error.name === "TimeoutError")
+    )
+      return respond(failure("busy"));
+    return respond(failure("reauth"));
   }
 
-  const actionRequest = parsePayload(
-    payload,
-    session.destinyMembership.membershipType,
-  );
-  if (!actionRequest) {
-    return NextResponse.json(
-      { error: "Invalid Destiny item action request." },
-      { status: 400 },
-    );
-  }
-
+  let reply: ItemActionResponse;
+  let scopeDenied: boolean;
   try {
-    const command = buildDestinyItemActionCommand(actionRequest);
-    const response = await executeDestinyItemAction({
+    const { response, retryAfter } = await executeDestinyItemAction({
       accessToken: session.accessToken,
       apiKey: config.apiKey,
-      command,
+      command: buildDestinyItemActionCommand({
+        ...fields,
+        membershipType: membership.membershipType,
+      }),
     });
-
-    return NextResponse.json({ ok: true, response });
+    ({ reply, scopeDenied } = actionOutcome(step, response, retryAfter));
   } catch (error) {
-    const status = error instanceof BungieApiError ? 502 : 500;
-
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Failed to perform Destiny item action.",
-      },
-      { status },
-    );
+    reply = actionError(error);
+    scopeDenied = error instanceof BungieApiError && error.errorCode === 2108;
   }
+
+  // A refresh token can rotate even if the action fails or times out. Never
+  // replay the write. Only an explicit application-scope rejection sticks.
+  const result = respond(reply);
+  if (session !== stored || scopeDenied) {
+    const next = scopeDenied
+      ? { ...session, itemActionsReauth: true }
+      : session;
+    setSessionCookie(result, await sealSession(next), next.expiresAt);
+  }
+  return result;
 }

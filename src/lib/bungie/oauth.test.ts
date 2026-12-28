@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   buildBungieAuthorizationUrl,
   createOAuthState,
-  hasMoveEquipScope,
   normalizeOAuthScopes,
 } from "./oauth";
 
@@ -28,7 +27,7 @@ describe("buildBungieAuthorizationUrl", () => {
 });
 
 describe("normalizeOAuthScopes", () => {
-  it("detects sessions that can move and equip Destiny items", () => {
+  it("keeps optional scope metadata and accepts a token with no scope", () => {
     expect(
       normalizeOAuthScopes(
         "ReadBasicUserProfile ReadDestinyInventoryAndVault MoveEquipDestinyItems",
@@ -38,8 +37,7 @@ describe("normalizeOAuthScopes", () => {
       "ReadDestinyInventoryAndVault",
       "MoveEquipDestinyItems",
     ]);
-    expect(hasMoveEquipScope(["MoveEquipDestinyItems"])).toBe(true);
-    expect(hasMoveEquipScope(["ReadDestinyInventoryAndVault"])).toBe(false);
+    expect(normalizeOAuthScopes(undefined)).toEqual([]);
   });
 });
 
