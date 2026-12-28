@@ -18,6 +18,8 @@ export type StoredSession = {
   expiresAt: string;
   accessToken: string;
   accessExpiresAt?: number;
+  // Explicit Bungie scope rejection. Only a fresh sign-in starts over.
+  itemActionsReauth?: boolean;
   memberships?: DestinyMembership[];
   refreshToken: string;
   membershipId: string;
@@ -103,6 +105,8 @@ function isStoredSession(value: unknown): value is StoredSession {
     typeof value.accessToken === "string" &&
     typeof value.refreshToken === "string" &&
     typeof value.membershipId === "string" &&
+    (value.itemActionsReauth === undefined ||
+      typeof value.itemActionsReauth === "boolean") &&
     (value.scopes == null ||
       (Array.isArray(value.scopes) &&
         value.scopes.every((scope) => typeof scope === "string"))) &&
