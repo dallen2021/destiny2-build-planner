@@ -260,11 +260,11 @@ vec3 scene(vec2 p) {
     float bands = tex(vec2(orbit * 60., 9.), 90.).r;
     float rocks = tex(vec2(orbit * 90., around * 34.), 60.).b;
     float body = smoothstep(1.28, 1.36, orbit) * (1. - smoothstep(2.16, 2.3, orbit));
-    body *= 1. - .85 * smoothstep(.028, .0, abs(orbit - 1.86) - .02);
+    body *= 1. - .85 * (1. - smoothstep(0., .028, abs(orbit - 1.86) - .02));
     body *= .35 + bands * .9;
     // The globe throws its shadow across the far side of the ring.
     vec2 spot = vec2(tilt.x, across), ray = vec2(.8, -.6);
-    float hidden = smoothstep(1.06, .86, abs(spot.x * ray.y - spot.y * ray.x)) * smoothstep(.2, .9, dot(spot, ray));
+    float hidden = (1. - smoothstep(.86, 1.06, abs(spot.x * ray.y - spot.y * ray.x))) * smoothstep(.2, .9, dot(spot, ray));
     float v = bands * .55 + rocks * .5 + .12 - hidden * .95;
     vec3 ring = ramp(hex(0x241f3c), hex(0x857493), hex(0xecd9c6), hex(0xfff6e2), v);
     c = mix(c, ring, clamp(body * (.55 + rocks * .75), 0., 1.));
@@ -342,7 +342,7 @@ vec3 scene(vec2 p) {
     vec3 core = ramp(hex(0x130f2c), hex(0x226685), hex(0x58b8c6), hex(0xf4fff6), (19. - torn) / 21. + (ember - .5) * .8);
     float ribs = tex(d + 31., 34.).b;
     core = mix(core, hex(0x1d1a36), smoothstep(.55, .75, ribs) * .7);
-    shell = mix(shell, hex(0xfffdf4), smoothstep(4., 0., torn - 19.) * .5);
+    shell = mix(shell, hex(0xfffdf4), (1. - smoothstep(0., 4., torn - 19.)) * .5);
     c = mix(c, mix(shell, core, gap), edge(R - far));
   }
   // Pieces that never fell.
@@ -355,7 +355,7 @@ vec3 scene(vec2 p) {
     vec3 box = solid(under - spot, vec3(1. + s * 3.6, .9 + b * 2.2, 1. + a * 2.), t * .05 * (s - .5) + i, .5 + i * .7);
     if (box.y > 0.) {
       vec3 stone = ramp(hex(0x3a3252), hex(0x978089), hex(0xead2b8), hex(0xfffdf4), box.x * 1.1);
-      c = mix(stone, hex(0xb5f1ec), smoothstep(16., 2., length(spot)) * (1. - box.x) * .6);
+      c = mix(stone, hex(0xb5f1ec), (1. - smoothstep(2., 16., length(spot))) * (1. - box.x) * .6);
     }
   }
 
@@ -412,8 +412,8 @@ vec3 scene(vec2 p) {
     float v = .5 + (belts - .5) * 1.5 + (thin - .5) * .55 + curls * .25;
     // The storm winds inward.
     float wind = sin(atan(eye.y, eye.x) * 2. + storm * 7. - t * .6 + curls * 5.);
-    v = mix(v, .72 + wind * .2 - smoothstep(.55, 0., storm) * .45, smoothstep(1.15, .85, storm));
-    v -= smoothstep(.28, 0., abs(storm - 1.16)) * .28;
+    v = mix(v, .72 + wind * .2 - (1. - smoothstep(0., .55, storm)) * .45, (1. - smoothstep(.85, 1.15, storm)));
+    v -= (1. - smoothstep(0., .28, abs(storm - 1.16))) * .28;
     float lit = clamp(dot(n, vec3(-.62, -.42, .66)) * 1.25 + .06, 0., 1.);
     vec3 gas = ramp(hex(0x5a3a40), hex(0x94665a), hex(0xd8b08e), hex(0xfff0d8), v);
     gas = mix(gas, hex(0x46597f), smoothstep(14., 40., abs(g.y + flow * 9.)) * .28);
@@ -438,8 +438,8 @@ vec3 scene(vec2 p) {
       vec2 k = g - (vec2(rnd(vec2(i, 1)), rnd(vec2(i, 2))) - .5) * vec2(52, 44);
       float r = 1.6 + 3.4 * rnd(vec2(i, 5)), e = length(k) / r;
       if (e < 1.5) {
-        v += dot(k / r, vec2(-.5, .55)) * .55 * smoothstep(1.02, .7, e);
-        v += dot(k / r, vec2(.5, -.55)) * .4 * smoothstep(.9, 1.05, e) * smoothstep(1.5, 1.1, e);
+        v += dot(k / r, vec2(-.5, .55)) * .55 * (1. - smoothstep(.7, 1.02, e));
+        v += dot(k / r, vec2(.5, -.55)) * .4 * smoothstep(.9, 1.05, e) * (1. - smoothstep(1.1, 1.5, e));
       }
     }
     v += pow(1. - n.z, 3.) * .25;
@@ -478,7 +478,7 @@ vec2 shard(vec2 d, float w, float h, float lean, float spin) {
   float second = cos(spin * 1.3) * .8 * (1. - abs(d.y) / tip);
   if (x > second) light += x < ridge ? .18 : -.14;
   light += d.y < 0. ? .08 : -.1;
-  return vec2(light + smoothstep(.16, 0., inside) * .18, 1);
+  return vec2(light + (1. - smoothstep(0., .16, inside)) * .18, 1);
 }
 vec3 scene(vec2 p) {
   vec2 q = p - look * .5;
@@ -581,7 +581,7 @@ vec3 scene(vec2 p) {
     float s = lit * .82 + .12 + relief * 1.5 * smoothstep(-.1, .4, lit) + (land - .5) * .4;
     vec3 rock = ramp(hex(0x21080f), hex(0x7e1d2e), hex(0xe65f4c), hex(0xffd3a6), s);
     // Vex light has pooled in the low ground and still glows at night.
-    float pool = smoothstep(.36, .24, land);
+    float pool = (1. - smoothstep(.24, .36, land));
     rock = mix(rock, ramp(hex(0x1c7a74), hex(0x72cfb2), hex(0xbdefd0), hex(0xf4fff0), lit + .5), pool);
     rock += hex(0x35a693) * pow(1. - n.z, 3.) * smoothstep(-.3, .3, lit) * .6;
     c = mix(c, rock, edge(R - far));
@@ -615,7 +615,7 @@ vec3 scene(vec2 p) {
         : ramp(hex(0x1c2b33), hex(0x3b555c), hex(0x82aaa2), hex(0xbdefd0), e.x);
       // A raised rim, a sunken panel and a lit eye on every face.
       metal *= e.z > .84 ? 1.14 : e.z < .56 && e.z > .3 ? .8 : 1.;
-      float eye = smoothstep(.34, .1, e.z) * (.65 + .35 * sin(t * .8 + i * 3.));
+      float eye = (1. - smoothstep(.1, .34, e.z)) * (.65 + .35 * sin(t * .8 + i * 3.));
       metal = mix(metal, i > 8. ? hex(0xff9a72) : hex(0xbdefd0), eye * step(.5, depth));
       c = mix(c, metal, .55 + depth * .225);
     }
@@ -817,7 +817,7 @@ vec3 scene(vec2 p) {
     // Towns gather along coasts and valleys, never on a grid.
     float valley = tex(g + warp * 24. + 33., 96.).g;
     float crowd = coast * smoothstep(.42, .95, valley * .75 + tex(g + 71., 118.).r * .5);
-    crowd += coast * smoothstep(.62, .5, land) * .25;
+    crowd += coast * (1. - smoothstep(.5, .62, land)) * .25;
     vec2 spot = floor(g / unit / 1.1);
     float lamp = rnd(spot), hum = .75 + .25 * sin(t * (.6 + lamp * 2.) + lamp * 80.);
     float sprawl = tex(g * 1.4 + 19., 40.).b;
@@ -895,7 +895,8 @@ vec3 scene(vec2 p) {
   if (up < 1.) {
     vec3 n = bulge(d / R);
     // Seen at a slant near the edge, so detail bunches up there.
-    vec2 g = vec2(atan(n.x, n.z), asin(clamp(n.y, -1., 1.))) * 190. + vec2(t * .7, 0);
+    // The poles lie far to the sides, or the ground would converge in streaks.
+    vec2 g = vec2(atan(n.x, -n.y), asin(clamp(n.z, -1., 1.))) * 190. + vec2(t * .7, 0);
     float warp = tex(g, 170.).r - .5;
     float land = tex(g + warp * 50. + 70., 190.).a + (tex(g + 13., 60.).r - .5) * .25;
     float coast = smoothstep(.55, .6, land);
@@ -933,7 +934,9 @@ vec3 scene(vec2 p) {
 
   // A small satellite crosses every half minute or so.
   float trip = fract(t / 38. + .3);
-  vec2 s = p - look * 3. - at(mix(-150., 200., trip), 54. - sin(trip * 3.14) * 11.);
+  // It is rigid, so it takes no part in the sway and sits on whole blocks.
+  vec2 s = look * 3. + at(mix(-150., 200., trip), 54. - sin(trip * 3.14) * 11.);
+  s = (block - .5 - round(focus + s / unit) - pushed) * unit;
   s = turn(-.25 + trip * .3) * s;
   float body = step(abs(s.x), 1.6) * step(abs(s.y), 1.7);
   float wing = step(abs(abs(s.x) - 5.4), 2.8) * step(abs(s.y), 1.35);

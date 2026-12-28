@@ -17,13 +17,14 @@ import {
   type PixelField,
 } from "./pixel-field";
 import { borrowEngine, returnEngine, type Engine, type View } from "./pixel-gl";
+import { levels } from "./pixel-quality";
 import "./horizon.css";
 
 export type { Theme };
 const [starfall] = themes;
 const groups = [
   { title: "Destiny 2", scenes: themes.slice(1, 5) },
-  { title: "Landscapes", scenes: themes.slice(5) },
+  { title: "Deep space", scenes: themes.slice(5) },
 ];
 
 const themeKey = "d2bp:theme";
@@ -228,6 +229,11 @@ function prepare(canvas: HTMLCanvasElement, field: PixelField) {
 
 // Pictures for the picker. Each is drawn once and kept.
 const thumb = { cols: 188, rows: 84 };
+// Low Orbit has its planet near the bottom, so its picture looks further down.
+const thumbPlace = (theme: Theme): [number, number] => [
+  0.86,
+  theme === "low-orbit" ? -44 : -14,
+];
 const stills = new Map<Theme, Uint8ClampedArray<ArrayBuffer>>();
 // At most one is drawn per frame, so opening the picker stays quick.
 const line = new Set<() => boolean>();
@@ -264,7 +270,7 @@ function Thumb({ theme }: { theme: Theme }) {
         rows: rows / 2,
         focus: cols / 4,
         unit: 1.94,
-        place: [0.86, -14],
+        place: thumbPlace(theme),
       });
       prepare(element, field)(0);
     }
@@ -284,13 +290,14 @@ function Thumb({ theme }: { theme: Theme }) {
             pixel: 2,
             unit: 0.97,
             focus: cols * 0.5,
-            place: [0.86, -14],
+            place: thumbPlace(theme),
             phone: false,
             dim: 0,
           },
           thumbTime,
         );
       if (!pixels) return false;
+      engine!.quality.hold(1000);
       stills.set(theme, pixels);
       show(pixels);
       return true;
@@ -313,49 +320,18 @@ const frame = 1000 / 30;
 const thumbTime = 40;
 // Shared by every mount, so switching Guardian does not restart the scene.
 const clock = { t: 40 };
-// Steps down when frames take too long, and stays there. It never climbs back,
-// so the picture cannot flicker between two block sizes. Without a graphics
-// card every frame holds the page up, so the last steps draw fewer of them.
-const levels = [
-  { scale: 1, frame },
-  { scale: 1.5, frame },
-  { scale: 2, frame },
-  { scale: 2, frame: 1000 / 15 },
-  { scale: 2.5, frame: 1000 / 8 },
-];
-const quality = { level: 0, slow: 0, frames: 0, time: 0, refresh: 100 };
-// Takes what the last frame needed. Says when to step down.
-function judge(cost: number) {
-  // A long gap is a loading page or a hidden tab, not a slow scene.
-  if (cost > 900 || quality.level === levels.length - 1) return false;
-  quality.frames++;
-  quality.time += cost;
-  if (quality.frames < 15) return false;
-  // A finished frame shows up at the next refresh, never sooner.
-  const slow =
-    quality.time / quality.frames >
-    Math.max(25, Math.min(quality.refresh, 34) * 1.5);
-  quality.slow = slow ? quality.slow + 1 : 0;
-  quality.frames = quality.time = 0;
-  quality.refresh = 100;
-  if (quality.slow < 2) return false;
-  quality.slow = 0;
-  quality.level++;
-  return true;
-}
-
 type Stage = {
   // What the pointer pushes, and how many pixels wide its cells are.
   field: Pick<PixelField, "push" | "burst">;
   block: number;
   // Moves everything on by some milliseconds.
   step: (elapsed: number) => void;
-  // False while the scene is still being prepared.
+  // False if the scene cannot be drawn.
   draw: (fades?: boolean) => boolean;
   // Whether the last frame is still being drawn.
   busy: () => boolean;
-  // Whether the picture is worth more frames than usual.
-  lively: () => boolean;
+  // Milliseconds between frames. Shorter while there is more to see.
+  pace: () => number;
   // The view slides a little with the pointer, from -1 to 1.
   look: (x: number, y: number) => void;
 };
@@ -401,7 +377,7 @@ function paintedStage(
       return true;
     },
     busy: () => false,
-    lively: () => false,
+    pace: () => frame,
     look: () => {},
   };
 }
@@ -416,9 +392,13 @@ function shaderStage(
   theme: Theme,
   width: number,
   height: number,
-  // Rebuilds the stage after a step down.
+  moving: boolean,
+  // Rebuilds the stage at another level.
   again: () => void,
 ): Stage {
+  const { quality } = engine;
+  // A still picture is drawn once, so it can always be the best one.
+  const { scale: coarse, frame, quick } = levels[moving ? quality.level : 0];
   let waiting = false;
   const phone = width <= 720;
   const density = window.devicePixelRatio || 1;
@@ -426,7 +406,7 @@ function shaderStage(
   const block =
     Math.round(
       Math.max(Math.round(2 * density), Math.round((width * density) / 760)) *
-        levels[quality.level].scale,
+        coarse,
     ) / density;
   const cols = Math.max(1, Math.ceil(width / block));
   const rows = Math.max(1, Math.ceil(height / block));
@@ -453,6 +433,10 @@ function shaderStage(
   engine.canvas.style.width = cols * block + "px";
   engine.canvas.style.height = rows * block + "px";
   const aim = [0, 0];
+  const lively = () =>
+    jelly.awake ||
+    engine.fading ||
+    Math.hypot(aim[0] - gaze[0], aim[1] - gaze[1]) > 0.02;
   return {
     field: jelly,
     block: cell,
@@ -470,15 +454,13 @@ function shaderStage(
     },
     busy() {
       if (engine.busy()) return true;
-      const down = waiting && judge(engine.cost);
+      const changed =
+        waiting && quality.judge(engine.cost, lively(), engine.fair);
       waiting = false;
-      if (down) again();
-      return down;
+      if (changed) again();
+      return changed;
     },
-    lively: () =>
-      jelly.awake ||
-      engine.fading ||
-      Math.hypot(aim[0] - gaze[0], aim[1] - gaze[1]) > 0.02,
+    pace: () => (lively() ? quick : frame),
     look(x, y) {
       aim[0] = x;
       aim[1] = y;
@@ -493,9 +475,12 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef<Stage>(null);
   const live = useRef(moving);
+  const remake = useRef(() => {});
 
   useLayoutEffect(() => {
     live.current = moving;
+    // A still picture has the best quality.
+    remake.current();
   }, [moving]);
 
   useLayoutEffect(() => {
@@ -505,32 +490,60 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
     let request = 0;
     let width = 0;
     let height = 0;
+    let density = 0;
+    let painted = false;
     function build() {
       cancelAnimationFrame(request);
-      const ready = engine && !engine.lost && engine.status(theme) !== "failed";
-      element.hidden = !!ready;
-      if (ready) {
-        if (engine.canvas.parentNode !== box) box.append(engine.canvas);
-        view.current = shaderStage(engine, theme, width, height, build);
-      } else {
-        if (engine?.canvas.parentNode === box) engine.canvas.remove();
-        view.current = paintedStage(element, theme, width, height);
+      const state = !engine || engine.lost ? "failed" : engine.status(theme);
+      const up = engine?.canvas.parentNode === box;
+      if (engine && state === "ready") {
+        const moves = live.current;
+        const stage = shaderStage(engine, theme, width, height, moves, build);
+        if (stage.draw(moves && up)) {
+          if (!up) box.append(engine.canvas);
+          element.hidden = true;
+          painted = false;
+          view.current = stage;
+          return;
+        }
       }
-      show();
-    }
-    // The last theme stays up while the next one is prepared.
-    function show() {
-      if (view.current!.draw(live.current)) return;
-      if (engine!.lost || engine!.status(theme) === "failed") return build();
-      request = requestAnimationFrame(show);
+      if (state === "wait") {
+        request = requestAnimationFrame(build);
+        // The last theme plays on while the next one is prepared.
+        if (up) return;
+      }
+      if (up) engine!.canvas.remove();
+      if (painted) return;
+      // Something to look at until the shaders are ready, or instead of them.
+      painted = true;
+      element.hidden = false;
+      view.current = paintedStage(element, theme, width, height);
+      view.current.draw();
     }
     function measure() {
       const now = box.getBoundingClientRect();
-      if (now.width === width && now.height === height) return;
+      const ratio = window.devicePixelRatio;
+      if (now.width === width && now.height === height && ratio === density)
+        return;
+      if (width) engine?.quality.reset();
       ({ width, height } = now);
+      density = ratio;
+      painted = false;
       build();
     }
-    measure();
+    // Another screen can have other pixels without a change of size here.
+    let screen: MediaQueryList | undefined;
+    function rescale() {
+      screen?.removeEventListener("change", rescale);
+      screen = window.matchMedia?.(
+        `(resolution: ${window.devicePixelRatio}dppx)`,
+      );
+      screen?.addEventListener("change", rescale);
+      measure();
+    }
+    engine?.quality.hold();
+    rescale();
+    remake.current = build;
     const unwatch = engine?.watch(build);
     const observer =
       typeof ResizeObserver === "undefined"
@@ -538,8 +551,10 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
         : new ResizeObserver(measure);
     observer?.observe(box);
     return () => {
+      remake.current = () => {};
       cancelAnimationFrame(request);
       observer?.disconnect();
+      screen?.removeEventListener("change", rescale);
       unwatch?.();
       if (engine) returnEngine();
     };
@@ -552,8 +567,8 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
       return;
     }
     let request = 0;
+    let sleep: ReturnType<typeof setTimeout> | undefined;
     let before = performance.now();
-    let refresh = before;
     let pressed = false;
     let touched: { x: number; y: number } | undefined;
     let last: { x: number; y: number } | undefined;
@@ -562,12 +577,18 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
       // Time since the last drawn frame. Allow for timer jitter, or a 60 Hz
       // screen would sometimes skip to every third refresh.
       const elapsed = now - before;
-      quality.refresh = Math.min(quality.refresh, Math.max(4, now - refresh));
-      refresh = now;
       const stage = view.current;
       if (!stage || stage.busy()) return;
-      const pace = levels[quality.level].frame;
-      if (elapsed < (stage.lively() ? pace / 2 : pace) - 2) return;
+      const pace = stage.pace();
+      if (elapsed < pace - 2) {
+        // At a slow pace, sleep through the refreshes in between.
+        const rest = pace - elapsed - 20;
+        if (pace > 40 && rest > 0) {
+          cancelAnimationFrame(request);
+          sleep = setTimeout(wake, rest);
+        }
+        return;
+      }
       before = now;
       // An open dialog covers the background, so hold it still behind.
       if (document.querySelector("dialog[open]")) return;
@@ -575,9 +596,20 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
       stage.step(elapsed);
       stage.draw(true);
     }
+    function wake() {
+      if (!sleep) return;
+      clearTimeout(sleep);
+      sleep = undefined;
+      request = requestAnimationFrame(tick);
+    }
+    function rest() {
+      cancelAnimationFrame(request);
+      clearTimeout(sleep);
+      sleep = undefined;
+    }
     // Browsers stop frames in a hidden tab. Do not count that time.
     function seen() {
-      cancelAnimationFrame(request);
+      rest();
       if (document.hidden) return;
       before = performance.now();
       request = requestAnimationFrame(tick);
@@ -610,6 +642,7 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
       if (onFigure(e)) return false;
       const { x, y } = spot(e);
       view.current!.field.burst(x, y, 7);
+      wake();
       return true;
     }
     function down(e: PointerEvent) {
@@ -624,6 +657,7 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
     }
     function move(e: PointerEvent) {
       if (e.pointerType === "touch") return;
+      wake();
       view.current?.look(
         (e.clientX / window.innerWidth) * 2 - 1,
         (e.clientY / window.innerHeight) * 2 - 1,
@@ -676,7 +710,7 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
     window.addEventListener("blur", up);
     return () => {
       up();
-      cancelAnimationFrame(request);
+      rest();
       document.removeEventListener("visibilitychange", seen);
       window.removeEventListener("pointerdown", down);
       window.removeEventListener("pointermove", move);

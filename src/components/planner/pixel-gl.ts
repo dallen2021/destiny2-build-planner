@@ -7,6 +7,7 @@ import {
   quad,
   sceneShader,
 } from "./pixel-shaders";
+import { createQuality } from "./pixel-quality";
 import { scenes, type Theme } from "./pixel-scenes";
 
 // Draws the pixel scenes on the graphics card. One context serves the whole
@@ -31,6 +32,10 @@ export type Engine = NonNullable<ReturnType<typeof createEngine>>;
 const kinds = { star: 0, flake: 1, petal: 2, spark: 3 };
 const fadeTime = 280;
 const LUT = 32;
+// How often to ask whether the card is done, and how late the answer may come
+// before the page, not the card, was the slow one.
+const ask = 8;
+const late = 25;
 
 const rgb = (hex: string) =>
   [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
@@ -92,16 +97,24 @@ function createEngine() {
     state: "wait" | "ready" | "failed";
   };
   let resources = setup(gl);
+  const named = gl.getExtension("WEBGL_debug_renderer_info");
+  const software = /swiftshader|llvmpipe|softpipe|basic render/i.test(
+    String(gl.getParameter(named?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)),
+  );
+  const quality = createQuality(software);
   const changed = new Set<() => void>();
   // The last picture shown, kept to fade from.
-  let shown: { theme: Theme; view: View; t: number } | undefined;
+  let shown: { theme: Theme; jelly?: Jelly } | undefined;
   let since = -Infinity;
   let jellySize = "";
   let lost = false;
   // Marks the end of the last frame, to learn when the card has finished it.
   let fence: WebGLSync | null = null;
   let sent = 0;
+  let asked = 0;
   let cost = 0;
+  let fair = true;
+  let asking: ReturnType<typeof setTimeout> | undefined;
 
   function setup(gl: WebGL2RenderingContext) {
     const parallel = gl.getExtension("KHR_parallel_shader_compile");
@@ -144,6 +157,7 @@ function createEngine() {
       new Uint8Array(4),
     );
     const before = texture(gl.NEAREST, gl.CLAMP_TO_EDGE);
+    const spare = texture(gl.NEAREST, gl.CLAMP_TO_EDGE);
     const small = texture(gl.NEAREST, gl.CLAMP_TO_EDGE);
     const frame = gl.createFramebuffer();
     gl.bindVertexArray(gl.createVertexArray());
@@ -156,6 +170,7 @@ function createEngine() {
       jelly,
       calm,
       before,
+      spare,
       small,
       frame,
       tiled: false,
@@ -372,16 +387,20 @@ function createEngine() {
     if (canvas.width !== view.cols || canvas.height !== view.rows) {
       canvas.width = view.cols;
       canvas.height = view.rows;
-      if (shown?.theme === theme) since = -Infinity;
+      since = -Infinity;
     }
     if (shown?.theme !== theme) {
       if (fades) {
-        target(resources.before, view.cols, view.rows);
-        if (shown) render(shown.theme, view, t, look, undefined, 1);
+        // A change in the middle of another starts from the mix on screen.
+        const { before, spare } = resources;
+        target(spare, view.cols, view.rows);
+        if (shown) render(shown.theme, view, t, look, shown.jelly, progress());
         else {
           gl!.clearColor(10 / 255, 15 / 255, 28 / 255, 1);
           gl!.clear(gl!.COLOR_BUFFER_BIT);
         }
+        resources.before = spare;
+        resources.spare = before;
         since = performance.now();
       }
     }
@@ -418,25 +437,36 @@ function createEngine() {
         );
     }
     target(null);
-    const fade = Math.min(1, (performance.now() - since) / fadeTime);
-    render(theme, view, t, look, awake, fade);
-    shown = { theme, view, t };
+    render(theme, view, t, look, awake, progress());
+    shown = { theme, jelly: awake };
     if (fence) gl!.deleteSync(fence);
     fence = gl!.fenceSync(gl!.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl!.flush();
-    sent = performance.now();
+    sent = asked = performance.now();
+    fair = true;
+    clearTimeout(asking);
+    asking = setTimeout(poll, ask);
     return true;
   }
+  const progress = () => Math.min(1, (performance.now() - since) / fadeTime);
   // Whether the card is still on the last frame. Sending more would only queue
   // up and hold the page back.
   function busy() {
     if (!fence || lost) return false;
-    if (gl!.getSyncParameter(fence, gl!.SYNC_STATUS) !== gl!.SIGNALED)
-      return performance.now() - sent < 1000;
+    const now = performance.now();
+    if (now - asked > late && !software) fair = false;
+    asked = now;
+    const done = gl!.getSyncParameter(fence, gl!.SYNC_STATUS) === gl!.SIGNALED;
+    if (!done && now - sent < 1000) return true;
     gl!.deleteSync(fence);
     fence = null;
-    cost = performance.now() - sent;
+    cost = now - sent;
     return false;
+  }
+  // Asks between refreshes too. A page that is held up answers late, while a
+  // slow card leaves these on time.
+  function poll() {
+    if (busy()) asking = setTimeout(poll, ask);
   }
 
   // Draws one still scene off screen and hands back its pixels, top row first.
@@ -460,6 +490,7 @@ function createEngine() {
     event.preventDefault();
     lost = true;
     fence = null;
+    clearTimeout(asking);
     changed.forEach((f) => f());
   }
   function restore() {
@@ -467,6 +498,7 @@ function createEngine() {
     shown = undefined;
     jellySize = "";
     lost = false;
+    quality.reset();
     changed.forEach((f) => f());
   }
   canvas.addEventListener("webglcontextlost", drop);
@@ -475,12 +507,13 @@ function createEngine() {
   function dispose() {
     canvas.removeEventListener("webglcontextlost", drop);
     canvas.removeEventListener("webglcontextrestored", restore);
+    clearTimeout(asking);
     changed.clear();
     canvas.remove();
     lost = true;
-    const { tile, jelly, calm, before, small, frame, programs, tables } =
-      resources;
-    for (const texture of [tile, jelly, calm, before, small])
+    const { tile, jelly, calm, before, spare, small } = resources;
+    const { frame, programs, tables } = resources;
+    for (const texture of [tile, jelly, calm, before, spare, small])
       gl!.deleteTexture(texture);
     for (const texture of tables.values()) gl!.deleteTexture(texture);
     for (const { program } of programs.values()) gl!.deleteProgram(program);
@@ -495,9 +528,14 @@ function createEngine() {
     status,
     busy,
     dispose,
+    quality,
     // How long the last finished frame took, in milliseconds.
     get cost() {
       return cost;
+    },
+    // False when the page was too busy to tell.
+    get fair() {
+      return fair;
     },
     // Tells when the context goes away or comes back.
     watch(update: () => void) {

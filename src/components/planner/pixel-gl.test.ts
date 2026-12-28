@@ -119,7 +119,7 @@ it("shares one context and drops it only after the last user has left", () => {
   giveBack();
   vi.runAllTimers();
   expect(count("loseContext")).toBe(1);
-  expect(count("deleteTexture")).toBe(6);
+  expect(count("deleteTexture")).toBe(7);
   expect(count("deleteProgram")).toBe(3);
   expect(first.lost).toBe(true);
   expect(borrow()).not.toBe(first);
@@ -167,6 +167,75 @@ it("waits for the card before it takes another frame", () => {
   answers.getSyncParameter = "SIGNALED";
   expect(engine.busy()).toBe(false);
 });
+
+it("starts a new fade from the mix on screen", () => {
+  const { gl, calls } = fakeGl();
+  offer(gl);
+  const engine = borrow()!;
+  const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+  const jelly = createJelly({ cols: 20, rows: 12, fps: 60 });
+  jelly.burst(10, 6, 7);
+  // Uniforms are looked up by name, so the fade can be read back.
+  Object.assign(gl, { getUniformLocation: (_: unknown, name: string) => name });
+  const drawn = (name: string) =>
+    calls
+      .filter(([call, at]) => call === "uniform1f" && at === name)
+      .map((c) => c[2]);
+  engine.draw("red-sands", view, 1);
+  engine.draw("europa", view, 1, [0, 0], jelly, true);
+  now.mockReturnValue(1140);
+  engine.draw("europa", view, 1, [0, 0], jelly, true);
+  calls.length = 0;
+  engine.draw("red-sands", view, 1, [0, 0], undefined, true);
+  // First the half-faded mix with its stretch, then the next theme over it.
+  expect(drawn("fade")).toEqual([0.5, 0]);
+  expect(drawn("cell")[0]).toBeGreaterThan(0);
+  const textures = calls.filter(([call]) => call === "framebufferTexture2D");
+  expect(textures).toHaveLength(1);
+});
+
+it("does not blame the card for a page that is held up", () => {
+  const { gl, answers } = fakeGl();
+  offer(gl);
+  const engine = borrow()!;
+  answers.getSyncParameter = "UNSIGNALED";
+  engine.draw("europa", view, 1);
+  vi.advanceTimersByTime(40);
+  answers.getSyncParameter = "SIGNALED";
+  vi.advanceTimersByTime(8);
+  expect(engine.busy()).toBe(false);
+  expect(engine.cost).toBe(48);
+  expect(engine.fair).toBe(true);
+  // Nothing on the page runs for 200 ms, not even a timer.
+  engine.draw("europa", view, 1);
+  const later = performance.now() + 200;
+  vi.spyOn(performance, "now").mockReturnValue(later);
+  expect(engine.busy()).toBe(false);
+  expect(engine.fair).toBe(false);
+});
+
+it.each([
+  ["ANGLE (Google, Vulkan 1.3 (SwiftShader Device))", 4],
+  ["llvmpipe (LLVM 17)", 4],
+  ["ANGLE (Apple, Apple M2)", 0],
+])("starts %s at level %i", (name, level) => {
+  const { gl, answers } = fakeGl();
+  answers.getParameter = name;
+  offer(gl);
+  expect(borrow()!.quality.level).toBe(level);
+});
+
+it.each(themes.map((t) => t.id))(
+  "orders the edges of every blend in %s",
+  (id) => {
+    const edges = [
+      ...looks[id].paint.matchAll(/smoothstep\((-?[\d.]+), (-?[\d.]+),/g),
+    ];
+    // The result is undefined when the first edge is not the smaller one.
+    for (const [call, low, high] of edges)
+      expect(Number(low), call).toBeLessThan(Number(high));
+  },
+);
 
 it("reports a scene that will not compile", () => {
   vi.spyOn(console, "warn").mockImplementation(() => {});

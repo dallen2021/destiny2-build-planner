@@ -10,8 +10,11 @@ import {
   type Theme,
 } from "./horizon";
 import * as pixels from "./pixel-field";
+import * as card from "./pixel-gl";
+import { createQuality, levels } from "./pixel-quality";
 
 vi.mock("./pixel-field", { spy: true });
+vi.mock("./pixel-gl", { spy: true });
 
 function Picker({ theme }: { theme?: string }) {
   const bg = useBackground(theme);
@@ -39,6 +42,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   document.body.replaceChildren();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -374,4 +378,149 @@ it("shows a picture and a name for every scene in the picker", () => {
     expect(tile.querySelector("canvas.pixel-thumb")).not.toBeNull();
     expect(tile.textContent).not.toBe("");
   }
+});
+
+// Stands in for the graphics card. Its state can be set at any time.
+function fakeCard() {
+  const told = new Set<() => void>();
+  const quality = createQuality();
+  const state = {
+    canvas: document.createElement("canvas"),
+    quality,
+    state: "ready" as ReturnType<card.Engine["status"]>,
+    lost: false,
+    fading: false,
+    cost: 5,
+    fair: true,
+    draw: vi.fn<card.Engine["draw"]>(),
+    still: () => undefined,
+    busy: () => false,
+    dispose: () => {},
+    watch(update: () => void) {
+      told.add(update);
+      return () => void told.delete(update);
+    },
+    status: () => state.state,
+    tell: () => told.forEach((f) => f()),
+  };
+  state.draw.mockImplementation((_, view) => {
+    if (state.lost || state.state !== "ready") return false;
+    state.canvas.width = view.cols;
+    return true;
+  });
+  vi.mocked(card.borrowEngine).mockReturnValue(state);
+  vi.mocked(card.returnEngine).mockReturnValue();
+  vi.useFakeTimers();
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 800, 600),
+  );
+  act(() => root.render(<Horizon theme="europa" moving />));
+  return state;
+}
+const shown = () =>
+  Array.from(
+    document.querySelectorAll<HTMLCanvasElement>(".horizon canvas"),
+  ).filter((c) => !c.hidden);
+const run = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+
+it("shows a painted scene until the shaders are ready", () => {
+  vi.mocked(card.borrowEngine).mockClear();
+  const engine = fakeCard();
+  engine.state = "wait";
+  act(() => root.render(null));
+  vi.mocked(pixels.createField).mockClear();
+  act(() => root.render(<Horizon theme="europa" moving />));
+  run(500);
+  expect(engine.canvas.isConnected).toBe(false);
+  expect(shown()).toHaveLength(1);
+  expect(pixels.createField).toHaveBeenCalledTimes(1);
+  engine.state = "ready";
+  run(50);
+  expect(shown()).toEqual([engine.canvas]);
+  // It takes over at once. A fade would start from an empty picture.
+  expect(engine.draw.mock.calls.find(([, , , , , fades]) => fades)).not.toBe(
+    engine.draw.mock.calls[0],
+  );
+});
+
+it("keeps the last theme up while the next one is prepared", () => {
+  const engine = fakeCard();
+  engine.state = "wait";
+  act(() => root.render(<Horizon theme="nessus" moving />));
+  run(100);
+  expect(shown()).toEqual([engine.canvas]);
+  engine.state = "ready";
+  run(50);
+  expect(engine.draw.mock.lastCall![0]).toBe("nessus");
+});
+
+it("paints while the context is lost and until it can draw again", () => {
+  const engine = fakeCard();
+  expect(shown()).toEqual([engine.canvas]);
+  engine.lost = true;
+  act(engine.tell);
+  expect(shown()).toHaveLength(1);
+  expect(shown()[0]).not.toBe(engine.canvas);
+  engine.lost = false;
+  engine.state = "wait";
+  act(engine.tell);
+  run(100);
+  expect(shown()).toHaveLength(1);
+  expect(shown()[0]).not.toBe(engine.canvas);
+  engine.state = "ready";
+  run(50);
+  expect(shown()).toEqual([engine.canvas]);
+  expect(document.querySelectorAll(".horizon canvas")).toHaveLength(2);
+});
+
+it("uses larger blocks on a slow card but not on a busy page", () => {
+  const engine = fakeCard();
+  const { width } = engine.canvas;
+  // Page work makes some answers late.
+  for (let i = 0; i < 40; i++) {
+    engine.fair = i % 4 === 0;
+    engine.cost = engine.fair ? 5 : 200;
+    run(300);
+  }
+  expect(engine.canvas.width).toBe(width);
+  engine.fair = true;
+  engine.cost = 200;
+  run(12_000);
+  expect(engine.quality.level).toBe(levels.length - 1);
+  expect(engine.canvas.width).toBeLessThan(width / 2 + 1);
+  // A still picture costs one frame, so it is always the best one.
+  act(() => root.render(<Horizon theme="europa" moving={false} />));
+  expect(engine.canvas.width).toBe(width);
+});
+
+it("sleeps between slow frames and wakes for the pointer", () => {
+  const engine = fakeCard();
+  engine.cost = 200;
+  run(20_000);
+  engine.cost = 5;
+  const frames = vi.spyOn(window, "requestAnimationFrame");
+  run(1000);
+  // About eight frames a second, each a refresh or two after the timer.
+  expect(frames.mock.calls.length).toBeLessThan(40);
+  engine.draw.mockClear();
+  act(() => {
+    window.dispatchEvent(
+      Object.assign(new MouseEvent("pointermove", { clientX: 700 }), {
+        pointerType: "mouse",
+      }),
+    );
+  });
+  run(1000);
+  expect(engine.draw.mock.calls.length).toBeGreaterThan(11);
+});
+
+it("refits the blocks when only the screen's pixel ratio changes", () => {
+  const media = mockMotion(false);
+  const engine = fakeCard();
+  const { width } = engine.canvas;
+  vi.stubGlobal("devicePixelRatio", 1.25);
+  act(() => void media.dispatchEvent(new Event("change")));
+  expect(engine.canvas.width).not.toBe(width);
+  const block = parseFloat(engine.canvas.style.width) / engine.canvas.width;
+  expect((block * 1.25) % 1).toBeCloseTo(0);
 });
