@@ -44,12 +44,19 @@ function button(name: string | RegExp) {
   if (!found) throw Error("No button " + name);
   return found;
 }
-// A real press also moves focus.
+// A real press also moves focus. Closing a dialog can go through the browser's
+// history, which answers later. Wait for it, or it closes what opens next.
 const press = (name: string | RegExp) =>
   act(async () => {
+    const back = vi.spyOn(window.history, "back");
+    const popped = new Promise((done) =>
+      window.addEventListener("popstate", done, { once: true }),
+    );
     const target = button(name);
     target.focus();
     target.click();
+    if (back.mock.calls.length) await popped;
+    back.mockRestore();
   });
 // A slot opens the item popup, and that the full page.
 async function details(name: RegExp) {
@@ -704,7 +711,6 @@ it("keeps an item's draft mod when it is pinned after a refresh", async () => {
   // The same gear, but new objects, as after a real refresh.
   await refresh(structuredClone(SAMPLE.items));
   await press("Pin");
-  await press("Done");
   button(/^Helmet · Celestial Nighthawk.*Pinned/);
   expect(button(/^Compare build/).ariaLabel).toContain("1 changed");
 });
