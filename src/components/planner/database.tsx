@@ -50,7 +50,7 @@ import { ammoIcons, weaponIcons } from "./game-icons";
 import { Inspector } from "./inspection";
 import { Bar, Recoil, weaponRows } from "./item-stats";
 import { champion, ChampionIcon, frameOf } from "./marks";
-import { ClassIcon, GameImage, Select } from "./parts";
+import { ClassIcon, GameImage, Select, StatIcon } from "./parts";
 import { Face, perkColumns, tallest, title } from "./socket-board";
 import { AmmoIcon, GlyphFilter, TypeIcon } from "./type-icon";
 import { settleStage, still, type Origin } from "./zoom";
@@ -331,6 +331,7 @@ function StageRoll({ item }: { item: Item }) {
       <div className="show-stats">
         {bars.slice(0, 8).map((s) => (
           <div key={s.hash}>
+            <StatIcon hash={s.hash} icon={s.icon} />
             <span>{s.name}</span>
             <Bar stat={s} />
             <b>{s.value}</b>
@@ -478,6 +479,11 @@ export function Database({
   const root = useRef<HTMLElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const finder = useRef<HTMLInputElement>(null);
+  // The search box and, on a narrow screen, the filters. They stay in view there.
+  const bar = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  // The search changed, so the list starts over.
+  const restart = useRef(false);
   // The art of the page that just closed, for the stage to pick up.
   const landing = useRef<DOMRect | undefined>(undefined);
   // Keys scroll rows under a pointer that is not moving.
@@ -591,6 +597,22 @@ export function Database({
     if (left.length) left[Math.min(at, left.length - 1)].focus();
     else if (byKey) finder.current?.focus();
   }, [filters]);
+  // On a narrow screen the page scrolls. A new list begins under the search box,
+  // not where the last one was left.
+  useLayoutEffect(() => {
+    if (!restart.current) return;
+    restart.current = false;
+    if (matchMedia(wide).matches || !list.current || !bar.current) return;
+    const over =
+      list.current.getBoundingClientRect().top - bar.current.offsetHeight;
+    if (over < 0) scrollBy(0, over);
+  }, [filters]);
+  // The open filters fill the space under the search box, so that goes to the top.
+  const folded = !roomy && showMore;
+  useLayoutEffect(() => {
+    const below = folded ? bar.current!.getBoundingClientRect().top : 0;
+    if (below > 0) scrollBy(0, below);
+  }, [folded]);
   const openFirst = useEffectEvent(() => {
     if (!eager.current || !rows[0]) return;
     eager.current = false;
@@ -662,6 +684,7 @@ export function Database({
 
   function show(next: Filters, typed = false) {
     eager.current = false;
+    restart.current = true;
     change(next);
     type(typed);
     turnTo(0);
@@ -800,6 +823,144 @@ export function Database({
     result && !result.done && !short
       ? Math.min(size, result.count - page * size)
       : rows.length;
+  // A narrow screen folds all filters away at once, so the button counts them all.
+  const count = roomy ? hidden : filtering + (filters.kind ? 1 : 0);
+  function shut() {
+    more(false);
+    opener.current?.focus({ preventScroll: true });
+  }
+  const filterButton = (
+    <button
+      className="ghost"
+      aria-expanded={showMore}
+      aria-controls="more-filters"
+      ref={opener}
+      onClick={() => more(!showMore)}
+    >
+      <SlidersHorizontal size={15} aria-hidden="true" /> Filters
+      {count > 0 && <span className="count">{count}</span>}
+    </button>
+  );
+  const quick = (
+    <>
+      <div className="browser-row">
+        <div className="segments" role="group" aria-label="Item kind">
+          {[
+            ["", "All"],
+            ["weapon", "Weapons"],
+            ["armor", "Armor"],
+          ].map(([value, label]) => (
+            <button
+              key={value}
+              aria-pressed={filters.kind === value}
+              onClick={() => filters.kind !== value && toggle("kind", value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {roomy && filterButton}
+      </div>
+      {armor ? (
+        <Toggles
+          group="slot"
+          label="Armor slot"
+          values={slots}
+          filters={filters}
+          pick={toggle}
+        />
+      ) : (
+        <div className="browser-row">
+          <Toggles
+            group="element"
+            label="Element"
+            values={elements}
+            filters={filters}
+            pick={toggle}
+            face={(v) => <GameImage path={game.damage[v]?.icon} />}
+          />
+          <Toggles
+            group="ammo"
+            label="Ammo"
+            values={Object.keys(ammoIcons)}
+            filters={filters}
+            pick={toggle}
+            face={icon(ammoIcons)}
+          />
+        </div>
+      )}
+    </>
+  );
+  const moreFilters = (
+    <div className="more-filters">
+      {!armor && (
+        <Toggles
+          group="type"
+          label="Weapon type"
+          values={types}
+          filters={filters}
+          pick={toggle}
+          face={(v) => (
+            <>
+              {icon(weaponIcons)(v)}
+              <small>{v}</small>
+            </>
+          )}
+        />
+      )}
+      {filters.kind !== "weapon" && (
+        <>
+          <h3>Class</h3>
+          <Toggles
+            group="class"
+            label="Class"
+            values={classes}
+            filters={filters}
+            pick={toggle}
+          />
+        </>
+      )}
+      {!filters.kind && (
+        <>
+          <h3>Armor</h3>
+          <Toggles
+            group="slot"
+            label="Armor slot"
+            values={slots}
+            filters={filters}
+            pick={toggle}
+          />
+        </>
+      )}
+      <h3>Rarity</h3>
+      <Toggles
+        group="rarity"
+        label="Rarity"
+        values={rarities}
+        filters={filters}
+        pick={toggle}
+      />
+      <label className="finder">
+        <Crosshair size={16} aria-hidden="true" />
+        <input
+          aria-label="Find roll"
+          aria-describedby="roll-help"
+          type="search"
+          value={filters.perks}
+          maxLength={160}
+          placeholder="Explosive Payload, Firefly"
+          onChange={(e) => show({ ...filters, perks: e.target.value }, true)}
+        />
+      </label>
+      <p className="quiet" id="roll-help">
+        {asked.length > 4 ? (
+          <span className="negative">Only the first four perks are used.</span>
+        ) : (
+          "Up to four, split by commas. They must fit on one roll."
+        )}
+      </p>
+    </div>
+  );
   const drawn: number[] = [];
   for (let i = seen[0]; i < Math.min(seen[1], length); i++) drawn.push(i);
   // The row in use and the one with the focus stay, in their place.
@@ -825,170 +986,80 @@ export function Database({
                 : ""}
             </span>
           </div>
-          <label className="finder">
-            <Search size={16} aria-hidden="true" />
-            <input
-              ref={finder}
-              aria-label="Search Database"
-              aria-keyshortcuts="/"
-              type="search"
-              placeholder="Name, type or hash"
-              value={filters.text}
-              maxLength={100}
-              onChange={(e) => show({ ...filters, text: e.target.value }, true)}
-              onKeyDown={(e) => {
-                if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  focusRow(at);
-                }
-                if (e.key === "Escape") eager.current = false;
-                if (e.key !== "Enter") return;
-                // The same press would go on to the Back button of the page.
-                e.preventDefault();
-                if (stale) {
-                  eager.current = true;
-                  type(false);
-                } else if (active) {
-                  focusRow(at);
-                  open(active.hash);
-                }
-              }}
-              onBlur={() => {
-                eager.current = false;
-              }}
-            />
-            <kbd aria-hidden="true">/</kbd>
-          </label>
-          <div className="browser-row">
-            <div className="segments" role="group" aria-label="Item kind">
-              {[
-                ["", "All"],
-                ["weapon", "Weapons"],
-                ["armor", "Armor"],
-              ].map(([value, label]) => (
-                <button
-                  key={value}
-                  aria-pressed={filters.kind === value}
-                  onClick={() =>
-                    filters.kind !== value && toggle("kind", value)
-                  }
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <button
-              className="ghost"
-              aria-expanded={showMore}
-              aria-controls="more-filters"
-              onClick={() => more(!showMore)}
-            >
-              <SlidersHorizontal size={15} aria-hidden="true" /> Filters
-              {hidden > 0 && <span className="count">{hidden}</span>}
-            </button>
-          </div>
-          {armor ? (
-            <Toggles
-              group="slot"
-              label="Armor slot"
-              values={slots}
-              filters={filters}
-              pick={toggle}
-            />
-          ) : (
-            <div className="browser-row">
-              <Toggles
-                group="element"
-                label="Element"
-                values={elements}
-                filters={filters}
-                pick={toggle}
-                face={(v) => <GameImage path={game.damage[v]?.icon} />}
-              />
-              <Toggles
-                group="ammo"
-                label="Ammo"
-                values={Object.keys(ammoIcons)}
-                filters={filters}
-                pick={toggle}
-                face={icon(ammoIcons)}
-              />
-            </div>
-          )}
-          {showMore && (
-            <div className="more-filters" id="more-filters">
-              {!armor && (
-                <Toggles
-                  group="type"
-                  label="Weapon type"
-                  values={types}
-                  filters={filters}
-                  pick={toggle}
-                  face={(v) => (
-                    <>
-                      {icon(weaponIcons)(v)}
-                      <small>{v}</small>
-                    </>
-                  )}
-                />
-              )}
-              {filters.kind !== "weapon" && (
-                <>
-                  <h3>Class</h3>
-                  <Toggles
-                    group="class"
-                    label="Class"
-                    values={classes}
-                    filters={filters}
-                    pick={toggle}
-                  />
-                </>
-              )}
-              {!filters.kind && (
-                <>
-                  <h3>Armor</h3>
-                  <Toggles
-                    group="slot"
-                    label="Armor slot"
-                    values={slots}
-                    filters={filters}
-                    pick={toggle}
-                  />
-                </>
-              )}
-              <h3>Rarity</h3>
-              <Toggles
-                group="rarity"
-                label="Rarity"
-                values={rarities}
-                filters={filters}
-                pick={toggle}
-              />
+          <div
+            className="finder-bar"
+            ref={bar}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && folded && e.target !== finder.current)
+                shut();
+            }}
+          >
+            <div className="finder-row">
               <label className="finder">
-                <Crosshair size={16} aria-hidden="true" />
+                <Search size={16} aria-hidden="true" />
                 <input
-                  aria-label="Find roll"
-                  aria-describedby="roll-help"
+                  ref={finder}
+                  aria-label="Search Database"
+                  aria-keyshortcuts="/"
                   type="search"
-                  value={filters.perks}
-                  maxLength={160}
-                  placeholder="Explosive Payload, Firefly"
+                  placeholder="Name, type or hash"
+                  value={filters.text}
+                  maxLength={100}
                   onChange={(e) =>
-                    show({ ...filters, perks: e.target.value }, true)
+                    show({ ...filters, text: e.target.value }, true)
                   }
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      focusRow(at);
+                    }
+                    if (e.key === "Escape") eager.current = false;
+                    if (e.key !== "Enter") return;
+                    // The same press would go on to the Back button of the page.
+                    e.preventDefault();
+                    if (stale) {
+                      eager.current = true;
+                      type(false);
+                    } else if (active) {
+                      focusRow(at);
+                      open(active.hash);
+                    }
+                  }}
+                  onBlur={() => {
+                    eager.current = false;
+                  }}
                 />
+                <kbd aria-hidden="true">/</kbd>
               </label>
-              <p className="quiet" id="roll-help">
-                {asked.length > 4 ? (
-                  <span className="negative">
-                    Only the first four perks are used.
-                  </span>
-                ) : (
-                  "Up to four, split by commas. They must fit on one roll."
-                )}
-              </p>
+              {!roomy && filterButton}
             </div>
-          )}
+            {folded && (
+              <div
+                className="filter-sheet"
+                id="more-filters"
+                role="group"
+                aria-label="Filters"
+              >
+                {quick}
+                {moreFilters}
+                <div className="sheet-foot">
+                  {filtering > 0 && (
+                    <button className="text-link" onClick={clear}>
+                      Clear filters
+                    </button>
+                  )}
+                  <button className="primary" onClick={shut}>
+                    Show results
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+          {/* On a phone the open filters lie over these. */}
+          <div className="quick-filters" inert={folded}>
+            {quick}
+          </div>
+          {roomy && showMore && <div id="more-filters">{moreFilters}</div>}
           {filtering > 0 && (
             <div className="active-filters">
               {chips.map(([group, label]) => (
@@ -1235,15 +1306,11 @@ export function Database({
             source: data.source,
             roll,
             owned,
-            enhanced: params?.get("enhanced") === "1",
-            // The roll in a link is its normal perks. A word beside it asks for
-            // the enhanced ones, so the link also opens where it is not known.
-            onRoll: (mods, enhanced) =>
+            onRoll: (mods) =>
               history.replaceState(
                 { ...history.state },
                 "",
-                rollLink(data.item.itemHash!, mods, data.version) +
-                  (enhanced ? "&enhanced=1" : ""),
+                rollLink(data.item.itemHash!, mods, data.version),
               ),
           }}
         />

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +10,8 @@ import {
 } from "@/lib/planner/catalog";
 import { createCatalogSearch } from "@/lib/planner/catalog-search";
 import type { Item } from "@/lib/planner/model";
-import { parseRoll } from "@/lib/planner/roll-link";
+import { choice } from "@/lib/planner/gear";
+import { rollLink } from "@/lib/planner/roll-link";
 import {
   ALL,
   details,
@@ -28,7 +30,7 @@ import {
 } from "./database-data";
 import { frameOf } from "./marks";
 import { Planner } from "./planner";
-import { enhancedRoll, perkColumns, title } from "./socket-board";
+import { convertRoll, perkColumns, title, twinOf } from "./socket-board";
 
 vi.mock("./stage3d", () => ({ Stage3D: () => null }));
 vi.mock("next/image", () => ({ default: () => null }));
@@ -288,25 +290,38 @@ describe("Database list", () => {
   });
 
   it("keeps a page size that was chosen before", async () => {
-    localStorage.setItem("d2bp:database:size", "80");
+    localStorage.setItem("d2bp:database:page-size", "80");
     tall = 100 * 56;
     await open();
     await until(() => rows().length === 80);
     expect(text(".browser-foot")).toContain("1–80 of 8,237");
     await fill("Items per page", String(ALL));
-    expect(localStorage.getItem("d2bp:database:size")).toBe("all");
+    expect(localStorage.getItem("d2bp:database:page-size")).toBe("all");
     expect(text(".browser-foot")).toContain("All 8,237 on one page");
   });
 
+  it("starts everyone on the whole list once", async () => {
+    // A size from before the whole list was the default.
+    localStorage.setItem("d2bp:database:size", "80");
+    await open();
+    expect(text(".browser-foot")).toContain("All 8,237 on one page");
+    await fill("Items per page", "120");
+    act(() => root.unmount());
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await open();
+    expect(text(".browser-foot")).toContain("of 8,237");
+    expect(text(".browser-foot")).toMatch(/^1–120/);
+  });
+
   it("loads a page in parts of 40 and remembers its size", async () => {
-    localStorage.setItem("d2bp:database:size", "40");
+    localStorage.setItem("d2bp:database:page-size", "40");
     tall = 1e5;
     await open();
     expect(rows()).toHaveLength(40);
     calls = [];
     await fill("Items per page", "120");
     await until(() => rows().length === 120);
-    expect(localStorage.getItem("d2bp:database:size")).toBe("120");
+    expect(localStorage.getItem("d2bp:database:page-size")).toBe("120");
     const offsets = () => searchCalls().map((c) => Number(c.get("offset")));
     // The first two parts were on hand.
     expect(offsets()).not.toContain(0);
@@ -360,7 +375,7 @@ describe("Database list", () => {
   });
 
   it("moves with the keys and has one Tab stop", async () => {
-    localStorage.setItem("d2bp:database:size", "40");
+    localStorage.setItem("d2bp:database:page-size", "40");
     tall = 1e5;
     await open();
     await act(async () => rows()[0].focus());
@@ -411,6 +426,36 @@ describe("Database list", () => {
     expect(document.querySelector(".show-head")).toBeNull();
   });
 
+  it("keeps the search and all filters at the top of a phone", async () => {
+    wide = false;
+    await open();
+    const bar = document.querySelector<HTMLElement>(".finder-bar")!;
+    expect(bar.querySelector('[aria-label="Search Database"]')).toBeTruthy();
+    const css = readFileSync("src/components/planner/database.css", "utf8");
+    expect(css).toMatch(/\.finder-bar \{\s*position: sticky;\s*top: 0;/);
+    // Deep in the list, which on a phone scrolls with the page.
+    vi.spyOn(
+      HTMLUListElement.prototype,
+      "getBoundingClientRect",
+    ).mockReturnValue({ top: -9000 } as DOMRect);
+    const moved = vi.fn();
+    vi.stubGlobal("scrollBy", moved);
+    await press(/^Filters/);
+    const sheet = bar.querySelector<HTMLElement>(".filter-sheet")!;
+    expect(moved).not.toHaveBeenCalled();
+    for (const name of ["Item kind", "Element", "Ammo", "Rarity", "Find roll"])
+      expect(sheet.querySelector(`[aria-label="${name}"]`)).toBeTruthy();
+    // The new list starts under the search box.
+    await act(async () =>
+      sheet.querySelector<HTMLElement>('[data-value="Void"]')!.click(),
+    );
+    expect(moved).toHaveBeenCalledWith(0, -9000);
+    expect(button(/^Filters/).textContent).toContain("1");
+    await press(/^Show results/);
+    expect(bar.querySelector(".filter-sheet")).toBeNull();
+    expect(document.activeElement).toBe(button(/^Filters/));
+  });
+
   it("offers a way out of no matches and of a failed request", async () => {
     await open();
     await fill("Search Database", "zzzz");
@@ -428,7 +473,7 @@ describe("Database list", () => {
 describe("Database list, on a bad day", () => {
   it("offers the rest of a page again when a later part fails", async () => {
     tall = 1e5;
-    localStorage.setItem("d2bp:database:size", "40");
+    localStorage.setItem("d2bp:database:page-size", "40");
     await open();
     broken = "80";
     await fill("Items per page", "120");
@@ -800,23 +845,112 @@ describe("Database item page", () => {
     expect(location.search).not.toMatch(/enhanced|roll/);
   });
 
-  it("keeps enhanced perks in the link", async () => {
-    await open("&item=" + TRUST);
+  const load = async (hash: number, roll: string) => {
+    const mods = roll.split(",").map((pair) => {
+      const [index, plug] = pair.split("-").map(Number);
+      return { index, hash: plug };
+    });
+    const { version } = catalogDetail(hash)!;
+    await open(rollLink(hash, mods, version).replace("/?view=catalog", ""));
     await until(() => document.querySelector(".perk-column"));
-    await press(/^Explosive Payload/);
+  };
+  const lever = () => button(/^Enhanced$/).getAttribute("aria-checked");
+  const stat = (name: string) =>
+    Array.from(document.querySelectorAll(".measure"))
+      .find((m) => m.textContent!.startsWith(name))!
+      .querySelector("b")!.textContent;
+
+  it("opens a link with enhanced perks as it is", async () => {
+    const roll = "1-1147230557,4-64866129";
+    await load(TRUST, roll);
+    expect(lever()).toBe("true");
+    expect(stat("Range")).toBe("49");
+    for (const name of [
+      /^Enhanced Hammer-Forged Rifling/,
+      /^Enhanced Explosive Payload/,
+    ])
+      expect(button(name).getAttribute("aria-pressed")).toBe("true");
+    expect(text(".inspect-mode")).toContain(
+      "Theoretical roll. Not every copy can be enhanced.",
+    );
+    // Both ways, with the hash of each perk in the link.
     await press(/^Enhanced$/);
-    const link = location.search;
-    expect(link).toContain("&enhanced=1");
-    // The roll itself stays one that every version of the site can read.
-    const { item, version } = catalogDetail(TRUST)!;
-    expect(parseRoll(new URLSearchParams(link), item, version)).toHaveLength(1);
+    expect(stat("Range")).toBe("47");
+    expect(location.search).toContain("1-3250034553");
+    expect(location.search).not.toContain("64866129");
+    await press(/^Enhanced$/);
+    expect(new URLSearchParams(location.search).get("roll")).toBe(roll);
+    expect(location.search).not.toContain("enhanced");
+  });
+
+  it("keeps a normal perk that a link mixes with enhanced ones", async () => {
+    const roll = "1-3250034553,4-64866129";
+    await load(TRUST, roll);
+    expect(lever()).toBe("true");
+    expect(button(/^Hammer-Forged Rifling/).dataset.picked).toBe("true");
+    expect(stat("Range")).toBe("47");
+    await press(/^Enhanced Hammer-Forged Rifling/);
+    expect(stat("Range")).toBe("49");
+    expect(location.search).toContain("1-1147230557");
+    await press(/^Undo choice/);
+    expect(new URLSearchParams(location.search).get("roll")).toBe(roll);
+  });
+
+  it("tells two perks with one name apart", async () => {
+    await load(2150643740, "2-3839493627");
+    const [chosen] = Array.from(
+      document.querySelectorAll<HTMLElement>(".perk"),
+    ).filter((b) => b.dataset.picked && b.dataset.preview);
+    expect(chosen.getAttribute("aria-label")).toMatch(
+      /^Enhanced Battery · Enhanced version/,
+    );
+    expect(chosen.querySelector(".perk-enhanced")).toBeTruthy();
+    await press(/^Enhanced$/);
+    const normal = Array.from(
+      document.querySelectorAll<HTMLElement>(".perk"),
+    ).filter((b) => b.dataset.picked && b.dataset.preview);
+    expect(normal).toHaveLength(1);
+    expect(normal[0].getAttribute("aria-label")).not.toContain("version");
+    expect(normal[0].querySelector(".perk-enhanced")).toBeNull();
+    expect(text(".roll-line")).toContain("Enhanced Battery");
+  });
+
+  it("lets a default that is enhanced be selected again", async () => {
+    const { item } = catalogDetail(3428521585)!; // Insidious
+    const slot = item.sockets.find((s) => s.index === 4)!;
+    expect(slot).toMatchObject({ name: "Turnabout", enhanced: true });
+    await open("&item=3428521585");
+    await until(() => document.querySelector(".perk-column"));
+    await press(/^Enhanced$/);
+    const original = button(/^Enhanced Turnabout/);
+    expect(original.getAttribute("aria-label")).toMatch(/Default/);
+    expect(original.dataset.original).toBe("true");
+    const other = Array.from(
+      original.closest(".perk-column")!.querySelectorAll("button"),
+    ).find((b) => b !== original)!;
+    await act(async () => other.click());
+    expect(original.dataset.picked).toBeUndefined();
+    expect(original.getAttribute("aria-label")).toMatch(/Default/);
+    expect(location.search).toMatch(/roll=[^&]*4-/);
+    await act(async () => original.click());
+    expect(original.dataset.picked).toBe("true");
+    expect(decodeURIComponent(location.search)).not.toMatch(/[=,]4-/);
+    await press(/^Enhanced$/);
+    expect(button(/^Enhanced Turnabout/).dataset.picked).toBe("true");
+  });
+
+  it("says when a weapon lists no enhanced traits", async () => {
+    await open("&item=2171478765");
+    await until(() => document.querySelector(".perk-column"));
+    expect(text(".enhance-note")).toBe("");
+    await press(/^Enhanced$/);
+    expect(text(".enhance-note")).toBe("No enhanced traits listed");
     act(() => root.unmount());
     root = createRoot(document.body.appendChild(document.createElement("div")));
-    await open(link.replace("?view=catalog", ""));
+    await open("&item=" + TRUST);
     await until(() => document.querySelector(".perk-column"));
-    expect(
-      button(/^Enhanced Explosive Payload/).getAttribute("aria-pressed"),
-    ).toBe("true");
+    await press(/^Enhanced$/);
+    expect(text(".enhance-note")).toBe("");
   });
 
   it("enhances only what the pool of the item lists", async () => {
@@ -826,12 +960,83 @@ describe("Database item page", () => {
         if (p !== slot) expect(slot.reusablePlugs).toContain(p);
     const magazine = perkColumns(item, [], true)[1].plugs;
     expect(magazine.find((p) => p.name === "Drop Mag")!.enhanced).toBeFalsy();
-    for (const m of enhancedRoll(item, []))
+    const lifted = convertRoll(item, [], true);
+    expect(lifted.length).toBeGreaterThan(0);
+    for (const m of lifted)
       expect(
         item.sockets
           .find((s) => s.index === m.index)!
           .reusablePlugs.find((p) => p.plugHash === m.hash)!.enhanced,
       ).toBe(true);
+    expect(convertRoll(item, lifted, false)).toEqual([]);
+  });
+
+  it("pairs both versions of Pulse Monitor", () => {
+    const { item } = catalogDetail(963732594)!;
+    const slot = item.sockets.find((s) => s.index === 3)!;
+    for (const hash of [1685378950, 320071920]) {
+      const mods = [{ index: 3, hash }];
+      const normal = convertRoll(item, mods, false);
+      expect(choice(slot, normal).enhanced).toBeFalsy();
+      expect(choice(slot, normal).name).toBe("Pulse Monitor");
+      expect(convertRoll(item, normal, true)).toEqual(mods);
+      expect(
+        perkColumns(item, mods, true)
+          .find((c) => c.slot === slot)!
+          .plugs.some((p) => p.plugHash === hash),
+      ).toBe(true);
+    }
+  });
+
+  it("leaves a copy with the perks it has", () => {
+    const item: Item = {
+      ...structuredClone(catalogDetail(TRUST)!.item),
+      id: "copy",
+      itemInstanceId: "copy",
+      location: "vault",
+    };
+    const slot = item.sockets.find((s) => s.index === 1)!;
+    const barrel = slot.reusablePlugs.find((p) => p.plugHash === 1147230557)!;
+    barrel.canInsert = false;
+    const normal = slot.reusablePlugs.find((p) => p.plugHash === 3250034553)!;
+    // Its card still tells what the enhanced version does.
+    expect(twinOf(item, slot, normal)).toBe(barrel);
+    expect(
+      perkColumns(item)
+        .find((c) => c.slot === slot)!
+        .plugs.includes(barrel),
+    ).toBe(true);
+  });
+
+  it("sizes fourteen perks for a small laptop", () => {
+    const css = readFileSync("src/components/planner/inspect.css", "utf8");
+    const block = css.slice(css.indexOf("(max-height: 860px)"));
+    const px = (name: string) =>
+      Number(block.match(RegExp("--" + name + ": (\\d+)px"))![1]);
+    expect(px("least")).toBeGreaterThanOrEqual(24);
+    expect(14 * (px("least") + px("gap")) + px("used")).toBeLessThanOrEqual(
+      720,
+    );
+    // Past that, the names stay in view.
+    expect(css).toMatch(/\.perk-column > small \{\s*position: sticky;/);
+    const stage = readFileSync("src/components/planner/database.css", "utf8");
+    expect(stage).toMatch(/--size: clamp\(24px,/);
+  });
+
+  it("shows Bungie's icon for a weapon stat that has one", async () => {
+    await open("&item=" + TRUST);
+    await until(() => document.querySelector(".measure"));
+    const rows = [".measure", ".show-stats > div"].map((s) =>
+      Array.from(document.querySelectorAll(s)),
+    );
+    for (const list of rows) {
+      const row = (name: string) =>
+        list.find((m) => m.textContent!.startsWith(name))!;
+      expect(row("Range").querySelector(".stat-glyph")!.innerHTML).toContain(
+        "weapon_upgrade_range",
+      );
+      expect(row("Zoom").querySelector(".stat-glyph")!.innerHTML).toBe("");
+    }
   });
 
   it("previews with one press and restores with another", async () => {

@@ -102,6 +102,10 @@
   gap: 8px;
   padding-bottom: 10px;
 }
+.planner .quick-filters {
+  display: grid;
+  gap: 8px;
+}
 .planner .browser-title {
   display: flex;
   align-items: baseline;
@@ -598,12 +602,9 @@
 /* One column per socket, all standing on the same line. */
 .planner .show-perks {
   --most: 34px;
-  --gap: 5px;
-  --size: clamp(
-    14px,
-    calc((100cqh - 28px) / var(--tall) - var(--gap)),
-    var(--most)
-  );
+  --pitch: calc((100cqh - 28px) / var(--tall));
+  --gap: clamp(2px, calc(var(--pitch) * 0.1), 5px);
+  --size: clamp(24px, calc(var(--pitch) - var(--gap)), var(--most));
   display: flex;
   flex: none;
 }
@@ -619,8 +620,7 @@
   margin-left: 12px;
   padding-left: 12px;
 }
-.planner .show-perks small,
-.planner .perk-column > small {
+.planner .show-perks small {
   display: block;
   color: var(--soft);
   font-size: 12px;
@@ -656,13 +656,28 @@
 }
 .planner .show-stats > div {
   display: grid;
-  grid-template-columns: 138px minmax(0, 1fr) 30px;
+  grid-template-columns: 16px 138px minmax(0, 1fr) 30px;
   align-items: center;
   gap: 10px;
   height: 21px;
   font-size: 13px;
 }
-.planner .show-stats > div > span:first-child {
+.planner .show-stats .stat-glyph {
+  width: 16px;
+  height: 16px;
+}
+/* The symbol fills about half of a weapon stat icon and is drawn dim. */
+.planner :is(.show-stats, .measure:not(.armor-measure), .figures) .stat-glyph {
+  overflow: hidden;
+}
+.planner
+  :is(.show-stats, .measure:not(.armor-measure), .figures)
+  .stat-glyph
+  img {
+  filter: brightness(1.6);
+  transform: scale(1.75);
+}
+.planner .show-stats > div > span:nth-child(2) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -744,7 +759,6 @@
   }
   .planner .show-perks {
     --most: 30px;
-    --gap: 4px;
   }
   .planner .show-perks > div + div {
     margin-left: 8px;
@@ -755,7 +769,7 @@
     min-width: 0;
   }
   .planner .show-stats > div {
-    grid-template-columns: 84px minmax(0, 1fr) 24px;
+    grid-template-columns: 14px 80px minmax(0, 1fr) 24px;
     gap: 8px;
   }
   .planner .show-meta span:last-child {
@@ -765,7 +779,6 @@
 @container stage (min-width: 1200px) {
   .planner .show-perks {
     --most: 42px;
-    --gap: 6px;
   }
   .planner .show-perks > div + div {
     margin-left: 18px;
@@ -864,6 +877,58 @@
   .planner .database {
     padding-top: 14px;
   }
+  /* The search box stays at the top while the page runs under it. That takes a
+     parent as long as the list, so the head has no box of its own. */
+  .planner .browser-head {
+    display: contents;
+  }
+  .planner :is(.quick-filters, .active-filters) {
+    margin-bottom: 8px;
+  }
+  .planner .finder-bar {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    margin: 2px calc(50% - 50vw) 2px;
+    padding: 6px calc(50vw - 50%);
+    background: var(--bg);
+  }
+  .planner .finder-row {
+    display: flex;
+    gap: 8px;
+  }
+  .planner .finder-row .finder {
+    flex: 1;
+  }
+  .planner .filter-sheet {
+    position: absolute;
+    inset: 100% 0 auto;
+    display: grid;
+    gap: 8px;
+    max-height: calc(100dvh - 100% - var(--tabs));
+    padding: 4px clamp(14px, 3.2vw, 52px) 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-bottom: 1px solid var(--line-strong);
+    background: var(--bg);
+    box-shadow: 0 16px 30px #000b;
+  }
+  /* Few results still leave room to bring the search box to the top. */
+  .planner .browser:has(.filter-sheet) {
+    min-height: calc(100dvh + 60px);
+  }
+  .planner .sheet-foot {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    justify-content: flex-end;
+    gap: 16px;
+    padding: 8px 0;
+    background: var(--bg);
+  }
+  .planner .sheet-foot .primary {
+    flex: 1;
+  }
   .planner .browser kbd {
     display: none;
   }
@@ -883,6 +948,7 @@
   }
   .planner .entry {
     padding-inline: 2px 6px;
+    scroll-margin-top: 60px;
   }
 }
 @media (pointer: coarse) {

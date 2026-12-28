@@ -19,23 +19,9 @@ import { PlugDescription, pairSockets, title } from "./socket-board";
 import type { NormalizedPlug, NormalizedStat } from "@/lib/destiny/inventory";
 
 type Row = NormalizedStat & { unsupported?: boolean };
-// The projection turns down enhanced perks on a definition. Here only the
-// Enhanced switch picks them, and only from the item's own pool, so they count
-// with the stats the game data gives them.
-const countEnhanced = (item: Item): Item => ({
-  ...item,
-  sockets: item.sockets.map((s) => ({
-    ...s,
-    reusablePlugs: s.reusablePlugs.map((p) =>
-      p.enhanced ? { ...p, enhanced: undefined } : p,
-    ),
-  })),
-});
 export function rows(item: Item, mods: Mod[]): Row[] {
   if (item.kind === "weapon")
-    return item.location === "catalog"
-      ? projectWeapon(mods.length ? countEnhanced(item) : item, mods, true)
-      : projectWeapon(item, mods);
+    return projectWeapon(item, mods, item.location === "catalog");
   const adjusted = selectedOption(item, mods)?.stats;
   return order.flatMap((i) => {
     const s = item.stats.find(
@@ -189,7 +175,7 @@ export function ItemStats({
               className={"measure" + (armor ? " armor-measure" : "")}
               key={s.hash}
             >
-              {armor && <StatIcon hash={s.hash} icon={s.icon} />}
+              <StatIcon hash={s.hash} icon={s.icon} />
               <span>{s.name}</span>
               <Bar stat={s} baseline={s.was} split={part?.base} />
               <b>{s.unsupported ? "—" : s.value}</b>
@@ -219,7 +205,10 @@ export function ItemStats({
         <dl className="figures">
           {figures.map((s) => (
             <div key={s.hash}>
-              <dt>{s.name}</dt>
+              <dt>
+                <StatIcon hash={s.hash} icon={s.icon} />
+                {s.name}
+              </dt>
               <dd>
                 {s.name === "Recoil Direction" && <Recoil value={s.value} />}
                 {s.unsupported ? "—" : s.value}

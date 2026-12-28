@@ -5,6 +5,7 @@ import type {
   NormalizedSocket as Socket,
 } from "@/lib/destiny/inventory";
 import {
+  canPreviewEnhanced,
   choice,
   formatDelta,
   game,
@@ -140,7 +141,11 @@ function area(s: Socket): Area {
 export function reason(item: Item, s: Socket, p: Plug, next: Mod[]) {
   if (!s.isEnabled || !p.isEnabled) return "Inactive socket or perk";
   if (p === s) return "";
-  if (item.location === "catalog" && p.enhanced)
+  if (
+    item.location === "catalog" &&
+    p.enhanced &&
+    !canPreviewEnhanced(item, s.index, p.plugHash)
+  )
     return "Enhanced variant · eligibility unverified";
   if (!p.canInsert) return "Unavailable on this copy";
   if (!selectedOption(item, next))
@@ -178,35 +183,63 @@ export const options = (s: Socket): Plug[] => [
 
 const blank = (p: Plug) =>
   !p.plugHash || /^Empty .+ Socket$|^Random Masterwork$/.test(p.name);
-// The enhanced copy of a perk in the same pool. A definition lists both.
-export function twinOf(s: Socket, p: Plug) {
-  return p.enhanced || !p.plugHash
-    ? undefined
-    : options(s).find(
-        (o) =>
-          o.enhanced && o.canInsert && o.isEnabled && plain(o) === plain(p),
-      );
+// Both versions of a perk in the pool of a definition. "Enhanced Battery" is the
+// name of both of its versions, so only the flag tells them apart, and Pulse
+// Monitor has two of each, which pair up in the order they are listed.
+const base = (p: Plug) => p.name.replace(/ Enhanced$/, "");
+const short = (p: Plug) =>
+  p.category?.includes("intrinsic") ? plain(p) : base(p);
+function versions(item: Item, s: Socket, p: Plug) {
+  const same = options(s).filter(
+    (o) => o.plugHash && o.category === p.category && base(o) === base(p),
+  );
+  return {
+    normal: same.filter((o) => !o.enhanced),
+    // The default can be the enhanced one. It needs no permission.
+    better: same.filter(
+      (o) =>
+        o.enhanced &&
+        (o === s || canPreviewEnhanced(item, s.index, o.plugHash)),
+    ),
+  };
 }
-const normalOf = (s: Socket, p: Plug) =>
-  (p.enhanced &&
-    options(s).find((o) => !o.enhanced && plain(o) === plain(p))) ||
-  p;
+const across = (from: Plug[], to: Plug[], p: Plug): Plug | undefined =>
+  to[Math.min(from.indexOf(p), to.length - 1)];
+// The enhanced version of a perk in the same pool.
+export function twinOf(item: Item, s: Socket, p: Plug) {
+  if (p.enhanced || !p.plugHash) return;
+  if (item.location !== "catalog")
+    return options(s).find((o) => o.enhanced && plain(o) === plain(p));
+  const { normal, better } = versions(item, s, p);
+  return across(normal, better, p);
+}
+function normalOf(item: Item, s: Socket, p: Plug) {
+  if (!p.enhanced || item.location !== "catalog") return;
+  const { normal, better } = versions(item, s, p);
+  return across(better, normal, p);
+}
 const perkSlots = (item: Item) =>
   item.sockets.filter((s) => s.isVisible && area(s) === "perks");
-// A roll is kept as its normal perks, which is also what a link holds. This is
-// that roll with every perk swapped for the enhanced one its pool lists.
-export function enhancedRoll(item: Item, mods: Mod[]): Mod[] {
-  const lifted = perkSlots(item).flatMap((s) => {
-    const twin = s.isEnabled && twinOf(s, choice(s, mods));
-    return twin ? [{ index: s.index, hash: twin.plugHash }] : [];
-  });
-  return [
-    ...mods.filter((m) => !lifted.some((l) => l.index === m.index)),
-    ...lifted,
-  ];
+// The roll with every perk swapped for its enhanced version, or back. A default
+// that is enhanced stays, because the definition has it that way.
+export function convertRoll(item: Item, mods: Mod[], enhanced: boolean): Mod[] {
+  return perkSlots(item).reduce((roll, s) => {
+    const p = choice(s, roll);
+    const to = enhanced
+      ? twinOf(item, s, p)
+      : p === s
+        ? undefined
+        : normalOf(item, s, p);
+    return s.isEnabled && to ? replaceChoice(roll, s, to) : roll;
+  }, mods);
 }
-export const canEnhance = (item: Item) =>
-  perkSlots(item).some((s) => options(s).some((p) => twinOf(s, p)));
+export const hasEnhanced = (item: Item, mods: Mod[]) =>
+  perkSlots(item).some((s) => {
+    const p = choice(s, mods);
+    return p !== s && p.enhanced;
+  });
+const enhanceable = (item: Item, s: Socket) =>
+  options(s).some((p) => twinOf(item, s, p));
 // Tiers 1 to 9 lead to the same masterwork, and a shaped weapon also lists
 // masterworks for stats it does not have.
 function fits(item: Item, p: Plug) {
@@ -230,15 +263,25 @@ function faces(item: Item, s: Socket, mods: Mod[] = [], enhanced = false) {
       if (p.enhanced && item.location === "catalog") continue;
       if (mw && !fits(item, p)) continue;
     }
-    const key = [title(p), p.description, JSON.stringify(p.investments)].join(
-      "|",
-    );
+    const key = [
+      p.enhanced,
+      title(p),
+      p.description,
+      JSON.stringify(p.investments),
+    ].join("|");
     if (!known.has(key) || p === active) known.set(key, p);
   }
   const plugs = Array.from(known.values());
-  return enhanced
-    ? Array.from(new Set(plugs.map((p) => twinOf(s, p) ?? p)))
-    : plugs;
+  if (!enhanced) return plugs;
+  // Enhanced versions take the place of the normal ones. A normal perk in use,
+  // from a link that mixes both, stays beside its enhanced version.
+  const swapped = plugs
+    .filter((p) => p === s || !normalOf(item, s, p))
+    .flatMap((p) => {
+      const twin = twinOf(item, s, p);
+      return twin ? (p === active ? [p, twin] : [twin]) : [p];
+    });
+  return Array.from(new Set([...swapped, active]));
 }
 export type PerkColumn = { slot: Socket; label: string; plugs: Plug[] };
 // One column per perk socket, in the order the game shows them.
@@ -327,9 +370,9 @@ export function useSocketBoard({
   enhance,
 }: {
   item: Item;
-  // Always the normal perks, also while the enhanced ones show.
   mods: Mod[];
   change: (mods: Mod[]) => void;
+  // Shows the enhanced version of every perk that has one.
   enhanced?: boolean;
   // Left out for a copy, which has the perks it has.
   enhance?: (on: boolean) => void;
@@ -342,16 +385,11 @@ export function useSocketBoard({
   const original = catalog ? "Default" : "Installed";
   const inArea = (name: Area) => sockets.filter((s) => area(s) === name);
   const label = (s: Socket) => labelIn(sockets, s);
-  const normal = (s: Socket, p: Plug) => (enhanced ? normalOf(s, p) : p);
-  const chosenIn = (s: Socket) => {
-    const p = choice(s, mods);
-    return (enhanced && twinOf(s, p)) || p;
-  };
   const blockedBy = (s: Socket, p: Plug) =>
-    reason(item, s, normal(s, p), replaceChoice(mods, s, normal(s, p)));
+    reason(item, s, p, replaceChoice(mods, s, p));
   function pick(s: Socket, p: Plug) {
-    if (chosenIn(s).plugHash === p.plugHash || blockedBy(s, p)) return;
-    change(replaceChoice(mods, s, normal(s, p)));
+    if (choice(s, mods).plugHash === p.plugHash || blockedBy(s, p)) return;
+    change(replaceChoice(mods, s, p));
   }
   function expand(s?: Socket) {
     narrow("");
@@ -359,17 +397,16 @@ export function useSocketBoard({
   }
   function detail(s: Socket, p: Plug) {
     const why = blockedBy(s, p);
-    const isActive = chosenIn(s).plugHash === p.plugHash;
-    const base = normal(s, p);
-    const isOriginal = base === s;
+    const isActive = choice(s, mods).plugHash === p.plugHash;
+    const isOriginal = p === s;
     return (
       <>
         <PlugDescription
           item={item}
           label={label(s)}
           plug={p}
-          twin={twinOf(s, p)}
-          normal={base === p ? undefined : base}
+          twin={twinOf(item, s, p)}
+          normal={normalOf(item, s, p)}
         />
         <p className="effect-action">
           {why ? (
@@ -393,8 +430,8 @@ export function useSocketBoard({
   }
   // What a choice says about itself besides its name.
   function facts(slot: Socket, plug: Plug) {
-    const picked = chosenIn(slot).plugHash === plug.plugHash;
-    const isOriginal = normal(slot, plug) === slot;
+    const picked = choice(slot, mods).plugHash === plug.plugHash;
+    const isOriginal = plug === slot;
     const blocked = blockedBy(slot, plug);
     const effect = impacts(item, plug)
       .slice(0, 3)
@@ -427,6 +464,10 @@ export function useSocketBoard({
         aria-pressed={picked}
         aria-label={[
           plug.plugHash ? title(plug) : "No " + label(slot).toLowerCase(),
+          // Both versions of these have the same name.
+          catalog && plug.enhanced && plug.name.startsWith("Enhanced ")
+            ? "Enhanced version"
+            : "",
           effect,
           tag,
           blocked,
@@ -452,7 +493,7 @@ export function useSocketBoard({
   }
   // The stop for Tab is the choice in use.
   function set(slot: Socket, plugs: Plug[], round: boolean) {
-    const picked = chosenIn(slot).plugHash;
+    const picked = choice(slot, mods).plugHash;
     const stop = plugs.find((p) => p.plugHash === picked) ?? plugs[0];
     return plugs.map((p) => face(slot, p, p === stop, round));
   }
@@ -670,7 +711,7 @@ export function useSocketBoard({
   }
   const frames = inArea("frame");
   const columns = perkColumns(item, mods, enhanced);
-  const swaps = !!enhance && canEnhance(item);
+  const lifts = columns.filter((c) => enhance && enhanceable(item, c.slot));
   const more = inArea("more");
   const frameButton = (slot: Socket, className: string) => (
     <PlugButton
@@ -712,17 +753,24 @@ export function useSocketBoard({
               ) : (
                 <span>{original}</span>
               )}
-              {swaps ? (
-                <button
-                  className="enhance"
-                  role="switch"
-                  aria-checked={enhanced}
-                  title="Use the enhanced version of every perk that has one"
-                  onClick={() => enhance(!enhanced)}
-                >
-                  <ChevronsUp size={15} aria-hidden="true" /> Enhanced
-                  <i aria-hidden="true" />
-                </button>
+              {lifts.length > 0 ? (
+                <>
+                  <button
+                    className="enhance"
+                    role="switch"
+                    aria-checked={enhanced}
+                    title="Use the enhanced version of every perk that has one"
+                    onClick={() => enhance?.(!enhanced)}
+                  >
+                    <ChevronsUp size={15} aria-hidden="true" /> Enhanced
+                    <i aria-hidden="true" />
+                  </button>
+                  <span className="enhance-note" role="status">
+                    {enhanced && !lifts.some((c) => /Trait/.test(c.label))
+                      ? "No enhanced traits listed"
+                      : ""}
+                  </span>
+                </>
               ) : (
                 enhance &&
                 columns.some((c) => c.plugs.length > 1) && (
@@ -759,10 +807,10 @@ export function useSocketBoard({
                   key={slot.index}
                   data-preview={choice(slot, mods) !== slot || undefined}
                 >
-                  {chosenIn(slot).enhanced && (
+                  {choice(slot, mods).enhanced && (
                     <ChevronsUp size={14} aria-label="Enhanced" />
                   )}
-                  {plain(chosenIn(slot))}
+                  {short(choice(slot, mods))}
                 </span>
               ))}
           </p>

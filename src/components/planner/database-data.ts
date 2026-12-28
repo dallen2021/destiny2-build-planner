@@ -443,7 +443,9 @@ export function warm(hash: number) {
   return details.hold(detailKey(hash));
 }
 
-const sizeKey = "d2bp:database:size";
+// A new name, so that a size saved before the whole list was the default does not
+// hide it. What is chosen from now on is kept.
+const sizeKey = "d2bp:database:page-size";
 const resized = new Set<() => void>();
 const onResize = (listener: () => void) => {
   resized.add(listener);

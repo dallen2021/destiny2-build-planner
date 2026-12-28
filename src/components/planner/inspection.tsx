@@ -35,7 +35,7 @@ import { GameImage, Icon, Select, statesBeyond, useDialog } from "./parts";
 import { Comparison, ItemStats } from "./item-stats";
 import { addPicks, overlay, sameMods, touched } from "./draft-changes";
 import { StatReasons } from "./stat-check";
-import { canEnhance, enhancedRoll, useSocketBoard } from "./socket-board";
+import { convertRoll, hasEnhanced, useSocketBoard } from "./socket-board";
 import { champion, ChampionIcon, ElementIcon } from "./marks";
 import { AmmoIcon, GlyphFilter, TypeIcon } from "./type-icon";
 import { growPage, type Origin } from "./zoom";
@@ -77,9 +77,7 @@ type Props = {
     roll: Mod[];
     versions: Summary[];
     open: (hash: number) => void;
-    onRoll: (mods: Mod[], enhanced: boolean) => void;
-    // Whether the link asks for enhanced perks.
-    enhanced?: boolean;
+    onRoll: (mods: Mod[]) => void;
     owned: (item: Item) => void;
     // Where the page grows from.
     from?: Origin;
@@ -289,9 +287,8 @@ export function Inspector({
   const [picks, setPicks] = useState<Mod[]>(start ?? []);
   const mods = overlay(roll, picks, item);
   const [enhanced, enhance] = useState(
-    () => !!catalog?.enhanced && canEnhance(item),
+    () => !!catalog && hasEnhanced(item, mods),
   );
-  const shown = enhanced ? enhancedRoll(item, mods) : mods;
   const [undo, record] = useState<{ picks: Mod[]; enhanced: boolean }[]>([]);
   const [against, compare] = useState(compareId ?? "");
   const [flip, invert] = useState(false);
@@ -327,7 +324,7 @@ export function Inspector({
   function show(next: Mod[], better: boolean) {
     setPicks(next);
     enhance(better);
-    catalog?.onRoll(overlay(roll, next, item), better);
+    catalog?.onRoll(overlay(roll, next, item));
     notify("");
   }
   function change(next: Mod[], better = enhanced) {
@@ -356,10 +353,13 @@ export function Inspector({
     mods,
     change,
     enhanced,
-    enhance: catalog && weapon ? (on) => change(mods, on) : undefined,
+    enhance:
+      catalog && weapon
+        ? (on) => change(convertRoll(item, mods, on), on)
+        : undefined,
   });
   const caveat = enhanced
-    ? "Not every roll shown can drop, and not every copy can be enhanced."
+    ? "Theoretical roll. Not every copy can be enhanced."
     : "Not every roll shown can drop.";
   const stuns = champion(item);
   const [from] = useState(catalog?.from);
@@ -367,9 +367,8 @@ export function Inspector({
     if (from) growPage(dialog.current!, from);
   }, [from, dialog]);
   const copies = all.filter((i) => i.itemHash === item.itemHash);
-  const wanted = shown.filter((m) => mods.some((o) => o.index === m.index));
   const matching = copies.filter((i) =>
-    wanted.every((m) =>
+    mods.every((m) =>
       i.sockets.some(
         (s) =>
           s.index === m.index &&
@@ -560,7 +559,7 @@ export function Inspector({
                   item={item}
                   gear={gear}
                   draft={draft}
-                  mods={shown}
+                  mods={mods}
                   baseline={baseline}
                 />
               </div>
