@@ -1,4 +1,4 @@
-// Build the read-only armory from the same English SQLite manifest as the sample.
+// Build the read-only Database from the same English SQLite manifest as the sample.
 // node scripts/index-gear.mjs /path/to/world_sql_content_….content <manifest version>
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -247,8 +247,19 @@ for (const d of records("InventoryItem")) {
     sampleItem = samples.get(d.hash),
     group = d.stats?.statGroupHash;
   const stats = scales(group);
+  const collectible = get("Collectible", d.collectibleHash);
+  // A collectible can instead say that a random roll cannot be reclaimed.
+  // Neither that warning nor a different edition's source is a drop source.
+  const source = collectible.sourceString?.trim();
   const row = {
     hash: d.hash,
+    source:
+      !collectible.redacted &&
+      collectible.itemHash === d.hash &&
+      source &&
+      !/^Random Perks:/i.test(source)
+        ? source
+        : undefined,
     name: label(d),
     type: d.itemTypeDisplayName,
     kind: armor ? "armor" : "weapon",
