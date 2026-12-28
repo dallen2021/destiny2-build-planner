@@ -1,4 +1,6 @@
 import {
+  memo,
+  useCallback,
   useDeferredValue,
   useLayoutEffect,
   useMemo,
@@ -7,20 +9,23 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { Archive, ArrowLeftRight, ChevronDown, X } from "lucide-react";
+import { Archive, ArrowLeftRight, ChevronDown, Copy, X } from "lucide-react";
 import type {
   CharacterSummary,
   CurrencySummary,
 } from "@/lib/destiny/inventory";
 import type { ItemTagMap } from "@/lib/destiny/tags";
+import type { ItemDropTarget } from "@/lib/destiny/item-actions";
 import { order } from "@/lib/planner/gear";
 import {
+  setName,
   SLOTS,
   STATS,
   WEAPONS,
   type Draft,
   type Item,
 } from "@/lib/planner/model";
+import { DragLayer, vaultId } from "./drag-items";
 import {
   ActiveFilters,
   FilterPanel,
@@ -32,17 +37,19 @@ import {
 } from "./inventory";
 import { useSheet } from "./item-popup";
 import {
-  champion,
   canPair,
-  frameOf,
+  GroupMark,
   inAccount,
   isGear,
   Tile,
   whereabouts,
 } from "./marks";
-import { ClassIcon, GameImage, Select, StatIcon } from "./parts";
+import type { Moves, Snapshot } from "./moves";
+import { ClassIcon, GameImage, StatIcon } from "./parts";
+import { TilePeek } from "./tile-peek";
+import { groupId, groupItems, sortItems } from "./vault-view";
+import { SortTools, useView, ViewMenu } from "./view-menu";
 
-const vaultId = "vault";
 const storeOf = (i: Item) =>
   i.location === "vault" ? vaultId : (i.characterId ?? "");
 // Stacks of one material share an ID, so each also counts its place among
@@ -62,16 +69,22 @@ export function tileKeys(items: Item[]) {
 const postmasterSize = 21;
 const engramSlots = 10;
 const isEngram = (i: Item) => i.kind === "engram" && i.location === "carried";
-type Row = { name: string; holds: (i: Item) => boolean };
+type Row = {
+  name: string;
+  slot?: string;
+  holds: (i: Item) => boolean;
+};
 const slotRow = (slot: string): Row => ({
   name: slot.replace(" Weapons", ""),
+  slot,
   holds: (i) => isGear(i) && i.slotName === slot,
 });
 const kindRow = (name: string, kind: Item["kind"]): Row => ({
   name,
   holds: (i) => i.kind === kind,
 });
-const sections: { name: string; rows: Row[]; closed?: boolean }[] = [
+type Section = { name: string; rows: Row[]; closed?: boolean };
+const sections: Section[] = [
   { name: "Weapons", rows: WEAPONS.map(slotRow) },
   { name: "Armor", rows: SLOTS.map(slotRow) },
   {
@@ -88,272 +101,138 @@ const sections: { name: string; rows: Row[]; closed?: boolean }[] = [
 const onBoard = (i: Item) =>
   i.location === "postmaster" ||
   sections.some((s) => s.rows.some((r) => r.holds(i)));
-// Instance IDs grow over time, so the longest and highest one is the newest.
-const newer = (a: Item, b: Item) =>
-  b.id.length - a.id.length || (b.id > a.id ? 1 : b.id < a.id ? -1 : 0);
-const rank = (i: Item) => (i.rarity === "Exotic" ? 1 : 0);
-const sorts: Record<string, (a: Item, b: Item) => number> = {
-  default: (a, b) =>
-    rank(b) - rank(a) ||
-    (b.gearTier ?? 0) - (a.gearTier ?? 0) ||
-    (b.power ?? 0) - (a.power ?? 0) ||
-    a.name.localeCompare(b.name) ||
-    newer(a, b),
-  newest: newer,
-  name: (a, b) => a.name.localeCompare(b.name) || newer(a, b),
-  power: (a, b) => (b.power ?? 0) - (a.power ?? 0) || newer(a, b),
-  total: (a, b) => b.statTotal - a.statTotal || newer(a, b),
-};
-const sortNames = [
-  ["default", "Rarity and tier"],
-  ["newest", "Newest"],
-  ["power", "Power"],
-  ["name", "Name"],
-  ["total", "Stat total"],
-];
-// The vault is split by weapon type, or by class for armor.
-const family = (i: Item) =>
-  i.kind === "weapon"
-    ? (i.family ?? "Other")
-    : i.kind === "armor"
-      ? i.className
-      : "";
+const every = sections.flatMap((s) => s.rows);
+// The items of one store, by row. The Postmaster has none.
+type Store = { all: Item[]; mail: Item[]; rows: Map<Row, Item[]> };
+const nearlyFull = 20;
 
-export function Board({
-  items,
-  keys,
-  characters,
-  guardian,
-  currencies,
-  tags,
-  draft,
-  selected,
-  used,
-  browse,
-  update,
-  identify,
-  open,
-  openId,
-  compare,
-  comparing,
-  find,
-  children,
-}: {
-  items: Item[];
-  // One key for each tile, from tileKeys.
+type Look = {
   keys: Map<Item, string>;
-  characters: CharacterSummary[];
-  // Whose build is open.
-  guardian: string;
-  currencies: CurrencySummary[];
+  // Where each item is, in words.
+  places: Map<Item, string>;
   tags: ItemTagMap;
   draft: Draft;
-  selected: Item[];
+  inDraft: Set<string>;
   used: Set<string>;
-  browse: Browse;
-  update: (patch: Partial<Browse>) => void;
-  identify: (i: Item) => string;
-  open: (item: Item, from: HTMLElement) => void;
-  openId?: string;
-  // The first item of a comparison. The next tile picked is compared with it.
+  hits?: Set<Item>;
   comparing?: Item;
-  compare: (item?: Item) => void;
-  find: (query: string) => void;
-  // The item popup is placed relative to the board.
-  children?: ReactNode;
-}) {
-  const root = useRef<HTMLElement>(null);
-  const top = useRef<HTMLDivElement>(null);
-  const narrow = useSheet();
-  const [filtering, showFilters] = useState(false);
-  const [cursor, moveCursor] = useState({ id: "", view: "" });
-  const [closed, close] = useState<string[]>(
-    sections.filter((s) => s.closed).map((s) => s.name),
-  );
-  // Phones and tablets show one column at a time.
-  // They start on the Guardian of the open build and follow it.
-  const [shown, setShown] = useState({ guardian, id: guardian });
-  const store = shown.guardian === guardian ? shown.id : guardian;
-  const show = (id: string) => setShown({ guardian, id });
-  const current = characters.some((c) => c.id === store) ? store : vaultId;
-  // With an item open, a narrower screen shows the column that item is in.
-  const [wasNarrow, turn] = useState(narrow);
-  if (wasNarrow !== narrow) {
-    turn(narrow);
-    const opened = narrow && items.find((i) => keys.get(i) === openId);
-    if (opened) show(storeOf(opened));
-  }
-  const { query, filters, sort, active, matches } = browse;
-  const searching = !!query.trim() || filters.length > 0;
-  const gear = useMemo(() => items.filter(isGear), [items]);
-  const drawn = useMemo(() => items.filter(onBoard), [items]);
-  const inDraft = useMemo(() => new Set(selected.map((i) => i.id)), [selected]);
-  // Typing stays quick while a thousand tiles catch up.
-  const lateQuery = useDeferredValue(query);
-  const hits = searching
-    ? new Set(
-        drawn.filter(
-          gearFilter({
-            items: gear,
-            browse: { query: lateQuery, filters, active },
-            tags,
-            draft,
-            used,
-            identify,
-            selected: inDraft,
-          }),
-        ),
-      )
-    : undefined;
-  const hidden = searching && matches;
-  // Sorted once. Every search and every arrow key draws the board again.
-  const stores = useMemo(() => {
-    const sorted = [...items].sort(sorts[sort] ?? sorts.default);
-    const map = new Map<string, Item[]>([[vaultId, []]]);
-    for (const c of characters) map.set(c.id, []);
-    for (const i of sorted) map.get(storeOf(i))?.push(i);
-    return map;
-  }, [items, characters, sort]);
-  const places = [...characters.map((c) => c.id), vaultId];
-  const held = (id: string) => stores.get(id) ?? [];
-  const inStock = (id: string, holds: Row["holds"]) =>
-    held(id).filter(
-      (i) =>
-        i.location !== "postmaster" && holds(i) && (!hidden || hits!.has(i)),
-    );
-  const waiting = (id: string) =>
-    held(id).filter(
-      (i) => i.location === "postmaster" && (!hidden || hits!.has(i)),
-    );
-  const shut = (name: string) => closed.includes(name);
-  // One Tab stop: the last tile used, or else the first one on screen.
-  const reachable = useMemo(() => {
-    const list = (narrow ? [current] : places).flatMap((id) => [
-      ...(shut("Postmaster") ? [] : waiting(id)),
-      ...sections.flatMap((s) =>
-        shut(s.name) ? [] : s.rows.flatMap((r) => inStock(id, r.holds)),
-      ),
-    ]);
-    return list;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- built from the values below
-  }, [stores, closed, hidden, hidden && hits, narrow, current]);
-  const lit = (i: Item) =>
-    (!comparing || canPair(comparing, i)) && (!hits || hits.has(i));
-  // A new search moves the Tab stop to a match. Arrow keys may leave it.
-  const view = [lateQuery, active, comparing?.id, ...filters].join("|");
-  const stop =
-    reachable.find(
-      (i) => keys.get(i) === cursor.id && (cursor.view === view || lit(i)),
-    ) ??
-    reachable.find(lit) ??
-    reachable[0];
-  // Keeps a tile reached by keyboard clear of the header, whatever it holds.
-  useLayoutEffect(() => {
-    if (typeof ResizeObserver === "undefined") return;
-    const header = top.current!;
-    const watch = new ResizeObserver(() =>
-      root.current?.style.setProperty("--top", header.offsetHeight + "px"),
-    );
-    watch.observe(header);
-    return () => watch.disconnect();
-  }, []);
+  openId?: string;
+  movingId?: string;
+};
+type RowsProps = {
+  characters: CharacterSummary[];
+  stores: Map<string, Store>;
+  // Vault groups by row, from the view the user picked.
+  groups: Map<Row, VaultGroup[]>;
+  look: Look;
+  // Only what a search found.
+  hidden: boolean;
+  closed: string[];
+  folded: string[];
+  toggle: (section: string) => void;
+  // The one Tab stop: a tile or a vault heading.
+  stop?: string;
+  current: string;
+};
+type VaultGroup = { id: string; by: string; name: string; items: Item[] };
 
-  const tileAt = (target: EventTarget) =>
-    (target as Element).closest<HTMLElement>(".tile");
+// Everything under the search. Typing draws only what the search changes.
+const Rows = memo(function Rows({
+  characters,
+  stores,
+  groups,
+  look,
+  hidden,
+  closed,
+  folded,
+  toggle,
+  stop,
+  current,
+}: RowsProps) {
+  const { hits, comparing, draft } = look;
+  const places = [...characters.map((c) => c.id), vaultId];
+  const shut = (name: string) => closed.includes(name);
+  const shown = (list: Item[]) =>
+    hidden ? list.filter((i) => hits!.has(i)) : list;
   function tile(i: Item) {
-    const id = keys.get(i)!;
-    const tag = tags[i.id]?.[0];
-    const element = i.damageType.name;
+    const id = look.keys.get(i)!;
     const picked = comparing?.id === i.id;
-    const faded = !picked && !lit(i);
-    const pinned = draft.pins.includes(i.id);
-    const excluded = draft.excluded.includes(i.id);
-    const label = [
-      picked && "Comparing",
-      faded &&
-        (comparing && !canPair(comparing, i)
-          ? "Can’t be compared"
-          : "Not a match"),
-      i.name,
-      isGear(i) && (i.family ?? i.slotName),
-      i.gearTier ? "Tier " + i.gearTier : "",
-      isGear(i) && i.power != null && i.power + " Power",
-      element,
-      champion(i),
-      i.kind === "armor" && frameOf(i)?.name,
-      i.quantity > 1 && i.quantity + " held",
-      whereabouts(i, identify),
-      inDraft.has(i.id) && "In build",
-      pinned && "Pinned",
-      excluded && "Excluded",
-      used.has(i.id) && "Saved",
-      ...(tags[i.id] ?? []),
-    ]
-      .filter(Boolean)
-      .join(" · ");
+    const faded = picked
+      ? undefined
+      : comparing && !canPair(comparing, i)
+        ? "Can’t be compared"
+        : hits && !hits.has(i)
+          ? "Not a match"
+          : undefined;
     return (
       <Tile
         key={id}
         id={id}
         item={i}
-        label={label}
-        tag={tag}
-        stop={stop === i}
-        isOpen={openId === id}
+        place={look.places.get(i)}
+        tags={look.tags[i.id]}
+        stop={stop === id}
+        isOpen={look.openId === id}
         faded={faded}
-        draft={inDraft.has(i.id)}
+        draft={look.inDraft.has(i.id)}
         picked={picked}
-        pinned={pinned}
-        excluded={excluded}
+        pinned={draft.pins.includes(i.id)}
+        excluded={draft.excluded.includes(i.id)}
+        saved={look.used.has(i.id)}
+        moving={look.movingId === i.id}
       />
     );
   }
-  function column(id: string, body: ReactNode, name = "") {
+  function column(id: string, body: ReactNode) {
     return (
-      <div
-        key={id}
-        className={"store " + name}
-        data-vault={id === vaultId || undefined}
-        data-current={id === current || undefined}
-      >
+      <Column key={id} id={id} current={current}>
         {body}
-      </div>
+      </Column>
     );
   }
-  function vaultGroups(list: Item[]) {
-    const groups = new Map<string, Item[]>();
-    for (const i of list)
-      groups.set(family(i), [...(groups.get(family(i)) ?? []), i]);
-    const names = Array.from(groups.keys()).sort((a, b) => a.localeCompare(b));
-    return names.map((name) => {
-      const list = groups.get(name)!;
-      return [
-        name && (
-          <div className="tile-family" key={name}>
-            {list[0].kind === "armor" && <ClassIcon cls={list[0].classType} />}
-            <h4>{name}</h4>
-            <small>{list.length}</small>
-          </div>
-        ),
-        ...list.map(tile),
-      ];
-    });
-  }
-  function toggle(name: string) {
-    close(shut(name) ? closed.filter((n) => n !== name) : [...closed, name]);
+  function group({ id, by, name, items }: VaultGroup) {
+    const list = shown(items);
+    if (hidden && !list.length) return null;
+    if (!name) return list.map(tile);
+    const fold = folded.includes(id);
+    // A folded group still says how much of a search it holds.
+    const found =
+      fold && hits && !hidden ? items.filter((i) => hits.has(i)).length : 0;
+    return [
+      <h4 key={"group:" + name}>
+        <button
+          className="tile-family"
+          data-group={id}
+          data-name={name}
+          data-found={found > 0 || undefined}
+          aria-expanded={!fold}
+          aria-label={
+            name + " · " + list.length + (found ? " · " + found + " found" : "")
+          }
+          tabIndex={stop === id ? 0 : -1}
+        >
+          <GroupMark by={by} name={name} item={items[0]} />
+          <small aria-hidden="true">
+            {found ? found + "/" + list.length : list.length}
+            <ChevronDown size={12} />
+          </small>
+        </button>
+      </h4>,
+      ...(fold ? [] : list.map(tile)),
+    ];
   }
   // A closed section still says how much of a search it holds.
-  const found = (name: string) => {
+  function found(name: string) {
     if (!hits || !shut(name)) return 0;
     const rows = sections.find((s) => s.name === name)?.rows;
-    return drawn.filter(
-      (i) =>
-        hits.has(i) &&
-        (rows
-          ? i.location !== "postmaster" && rows.some((r) => r.holds(i))
-          : i.location === "postmaster"),
-    ).length;
-  };
+    let count = 0;
+    for (const store of stores.values())
+      for (const list of rows
+        ? rows.map((r) => store.rows.get(r)!)
+        : [store.mail])
+        for (const i of list) if (hits.has(i)) count++;
+    return count;
+  }
   const heading = (name: string) => (
     <div className="board-row board-heading">
       <h2>
@@ -365,9 +244,403 @@ export function Board({
       </h2>
     </div>
   );
+  return (
+    <>
+      <section aria-label="Postmaster">
+        {heading("Postmaster")}
+        {!shut("Postmaster") && (
+          <div className="board-row">
+            {characters.map((c) => {
+              const { all, mail } = stores.get(c.id)!;
+              const engrams = all.filter(isEngram);
+              return column(
+                c.id,
+                <>
+                  <p
+                    className="mail-count"
+                    data-full={mail.length >= postmasterSize - 3 || undefined}
+                  >
+                    {mail.length}/{postmasterSize}
+                    {mail.length >= postmasterSize - 3 && " · Nearly full"}
+                  </p>
+                  <div
+                    className="engrams"
+                    role="img"
+                    aria-label={
+                      engrams.length +
+                      " of " +
+                      engramSlots +
+                      " engram slots used"
+                    }
+                  >
+                    {Array.from({ length: engramSlots }, (_, n) => (
+                      <span key={n} title={engrams[n]?.name}>
+                        <GameImage path={engrams[n]?.icon} lazy />
+                      </span>
+                    ))}
+                  </div>
+                  <div className="tiles">{shown(mail).map(tile)}</div>
+                </>,
+              );
+            })}
+            {column(vaultId, null)}
+          </div>
+        )}
+      </section>
+      {sections.map(({ name, rows }) => (
+        <section key={name} aria-label={name}>
+          {heading(name)}
+          {!shut(name) &&
+            rows.map((row) => {
+              const lists = places.map((id) =>
+                shown(stores.get(id)!.rows.get(row)!),
+              );
+              if (hidden && !lists.some((l) => l.length)) return null;
+              return (
+                <div
+                  key={row.name}
+                  className="board-row board-slot"
+                  role="group"
+                  aria-label={row.name || name}
+                  data-slot={row.slot}
+                >
+                  {row.name && <h3>{row.name}</h3>}
+                  {places.map((id, n) =>
+                    column(
+                      id,
+                      id === vaultId ? (
+                        <div className="tiles">
+                          {groups.get(row)!.map(group)}
+                        </div>
+                      ) : (
+                        <>
+                          <div className="worn">
+                            {lists[n].filter((i) => i.isEquipped).map(tile)}
+                          </div>
+                          <div className="tiles">
+                            {lists[n].filter((i) => !i.isEquipped).map(tile)}
+                          </div>
+                        </>
+                      ),
+                    ),
+                  )}
+                </div>
+              );
+            })}
+        </section>
+      ))}
+    </>
+  );
+});
+function Column({
+  id,
+  current,
+  children,
+}: {
+  id: string;
+  current: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className="store"
+      data-store={id}
+      data-vault={id === vaultId || undefined}
+      data-current={id === current || undefined}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function Board({
+  data,
+  moves,
+  keys,
+  guardian,
+  currencies,
+  tags,
+  draft,
+  selected,
+  used,
+  browse,
+  update,
+  identify,
+  open,
+  dismiss,
+  openId,
+  compare,
+  comparing,
+  find,
+  children,
+}: {
+  data: Snapshot & { manifestMissingDefinitionCount: number };
+  moves: Moves;
+  // One key for each tile, from tileKeys.
+  keys: Map<Item, string>;
+  // Whose build is open.
+  guardian: string;
+  currencies: CurrencySummary[];
+  tags: ItemTagMap;
+  draft: Draft;
+  selected: Item[];
+  used: Set<string>;
+  browse: Browse;
+  update: (patch: Partial<Browse>) => void;
+  identify: (i: Item) => string;
+  open: (item: Item, from: HTMLElement) => void;
+  // Closes the popup.
+  dismiss: () => void;
+  openId?: string;
+  // The first item of a comparison. The next tile picked is compared with it.
+  comparing?: Item;
+  compare: (item?: Item) => void;
+  find: (query: string) => void;
+  // The item popup is placed relative to the board.
+  children?: ReactNode;
+}) {
+  const { items, characters } = data;
+  const root = useRef<HTMLElement>(null);
+  const top = useRef<HTMLDivElement>(null);
+  const narrow = useSheet();
+  const [view, change] = useView();
+  const [filtering, showFilters] = useState(false);
+  const [cursor, moveCursor] = useState({ id: "", view: "" });
+  const [closed, close] = useState<string[]>(
+    sections.filter((s) => s.closed).map((s) => s.name),
+  );
+  // Phones and tablets show one column at a time.
+  // They start on the Guardian of the open build and follow it.
+  const [shown, setShown] = useState({ guardian, id: guardian });
+  const store = shown.guardian === guardian ? shown.id : guardian;
+  const show = (id: string) => setShown({ guardian, id });
+  const current = characters.some((c) => c.id === store) ? store : vaultId;
+  const byKey = useMemo(
+    () => new Map(Array.from(keys, ([item, id]) => [id, item])),
+    [keys],
+  );
+  // With an item open, a narrower screen shows the column that item is in.
+  const [wasNarrow, turn] = useState(narrow);
+  if (wasNarrow !== narrow) {
+    turn(narrow);
+    const opened = narrow && openId ? byKey.get(openId) : undefined;
+    if (opened) show(storeOf(opened));
+  }
+  const { query, filters, active, matches } = browse;
+  const gear = useMemo(() => items.filter(isGear), [items]);
+  const drawn = useMemo(() => items.filter(onBoard), [items]);
+  const inDraft = useMemo(() => new Set(selected.map((i) => i.id)), [selected]);
+  const copies = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const i of gear)
+      counts.set(i.itemHash, (counts.get(i.itemHash) ?? 0) + 1);
+    return counts;
+  }, [gear]);
+  const places = useMemo(
+    () => new Map(drawn.map((i) => [i, whereabouts(i, identify)])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- identify reads only the inventory
+    [drawn, characters],
+  );
+  // Typing stays quick while a thousand tiles catch up.
+  const lateQuery = useDeferredValue(query);
+  const lateFilters = useDeferredValue(filters);
+  const searching = !!lateQuery.trim() || lateFilters.length > 0;
+  const hits = useMemo(
+    () =>
+      searching
+        ? new Set(
+            drawn.filter(
+              gearFilter({
+                items: gear,
+                browse: { query: lateQuery, filters: lateFilters, active },
+                tags,
+                draft,
+                used,
+                identify,
+                selected: inDraft,
+              }),
+            ),
+          )
+        : undefined,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- identify reads only the inventory
+    [
+      searching,
+      drawn,
+      gear,
+      lateQuery,
+      lateFilters,
+      active,
+      tags,
+      draft,
+      used,
+      inDraft,
+      characters,
+    ],
+  );
+  const hidden = searching && matches;
+  // Sorted and split once. Every search and every arrow key draws the board
+  // again. Tags matter only to what is arranged by them.
+  const sortTags = view.sort === "tag" ? tags : undefined;
+  const stores = useMemo(() => {
+    const map = new Map<string, Store>();
+    for (const id of [vaultId, ...characters.map((c) => c.id)])
+      map.set(id, {
+        all: [],
+        mail: [],
+        rows: new Map(every.map((r) => [r, []])),
+      });
+    for (const i of sortItems(items, view.sort, view.reverse, sortTags)) {
+      const store = map.get(storeOf(i));
+      if (!store) continue;
+      store.all.push(i);
+      if (i.location === "postmaster") store.mail.push(i);
+      else store.rows.get(every.find((r) => r.holds(i))!)?.push(i);
+    }
+    return map;
+  }, [items, characters, view.sort, view.reverse, sortTags]);
+  const hasSets = useMemo(() => gear.some((i) => setName(i)), [gear]);
+  const armorBy = view.armor === "set" && !hasSets ? "class" : view.armor;
+  const groupTags =
+    view.weapons === "tag" || view.armor === "tag" ? tags : undefined;
+  const groups = useMemo(() => {
+    const { rows } = stores.get(vaultId)!;
+    return new Map(
+      every.map((row) => {
+        const by = !row.slot
+          ? "none"
+          : WEAPONS.includes(row.slot)
+            ? view.weapons
+            : armorBy;
+        return [
+          row,
+          groupItems(rows.get(row)!, by, groupTags).map((g) => ({
+            ...g,
+            by,
+            id: groupId(row.name, by, g.name),
+          })),
+        ];
+      }),
+    );
+  }, [stores, view.weapons, armorBy, groupTags]);
+  const movingId =
+    moves.move && moves.move.state !== "settled" ? moves.move.id : undefined;
+  const look = useMemo(
+    () => ({
+      keys,
+      places,
+      tags,
+      draft,
+      inDraft,
+      used,
+      hits,
+      comparing,
+      openId,
+      movingId,
+    }),
+    [
+      keys,
+      places,
+      tags,
+      draft,
+      inDraft,
+      used,
+      hits,
+      comparing,
+      openId,
+      movingId,
+    ],
+  );
+  // One Tab stop: the last one used, or else the first one on screen.
+  const reachable = useMemo(() => {
+    const here = hidden ? hits! : undefined;
+    const ids: { id: string; item?: Item }[] = [];
+    const add = (list: Item[]) => {
+      for (const item of list)
+        if (!here || here.has(item)) ids.push({ id: keys.get(item)!, item });
+    };
+    for (const id of narrow
+      ? [current]
+      : [...characters.map((c) => c.id), vaultId]) {
+      const { mail, rows } = stores.get(id)!;
+      if (!closed.includes("Postmaster")) add(mail);
+      for (const s of sections)
+        if (!closed.includes(s.name))
+          for (const row of s.rows)
+            if (id !== vaultId) add(rows.get(row)!);
+            else
+              for (const g of groups.get(row)!) {
+                if (g.name && (!here || g.items.some((i) => here.has(i))))
+                  ids.push({ id: g.id });
+                if (!view.closed.includes(g.id)) add(g.items);
+              }
+    }
+    return ids;
+  }, [
+    stores,
+    groups,
+    characters,
+    closed,
+    view.closed,
+    hidden,
+    hits,
+    narrow,
+    current,
+    keys,
+  ]);
+  const lit = ({ item }: { item?: Item }) =>
+    !!item &&
+    (!comparing || canPair(comparing, item)) &&
+    (!hits || hits.has(item));
+  // A new search moves the Tab stop to a match. Arrow keys may leave it.
+  const sight = [lateQuery, active, comparing?.id, ...lateFilters].join("|");
+  const stop = (
+    reachable.find(
+      (r) => r.id === cursor.id && (cursor.view === sight || lit(r)),
+    ) ??
+    reachable.find(lit) ??
+    reachable[0]
+  )?.id;
+  // Keeps a tile reached by keyboard clear of the header, whatever it holds.
+  useLayoutEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const header = top.current!;
+    const watch = new ResizeObserver(() =>
+      root.current?.style.setProperty("--top", header.offsetHeight + "px"),
+    );
+    watch.observe(header);
+    return () => watch.disconnect();
+  }, []);
+
+  const cellAt = (target: EventTarget) =>
+    (target as Element).closest<HTMLElement>(".tile, .tile-family");
+  const toggle = useCallback(
+    (name: string) =>
+      close((all) =>
+        all.includes(name) ? all.filter((n) => n !== name) : [...all, name],
+      ),
+    [],
+  );
+  const fold = (id: string) =>
+    change({
+      closed: view.closed.includes(id)
+        ? view.closed.filter((g) => g !== id)
+        : [...view.closed, id],
+    });
+  const column = (id: string, body: ReactNode) => (
+    <Column key={id} id={id} current={current}>
+      {body}
+    </Column>
+  );
   const clear = () =>
     update({ query: "", filters: [], active: false, matches: false });
-  const vaulted = held(vaultId).filter((i) => !inAccount(i)).length;
+  const vaulted = stores.get(vaultId)!.all.filter((i) => !inAccount(i)).length;
+  // Bungie sends the free space. The total holds only if every item is known.
+  const free =
+    data.partial || data.manifestMissingDefinitionCount
+      ? undefined
+      : data.itemSpace?.vault;
+  const size = free == null ? undefined : vaulted + free;
+  const doubles = filters.includes("Duplicates");
   return (
     <section
       ref={root}
@@ -375,18 +648,21 @@ export function Board({
       style={{ "--guardians": characters.length } as React.CSSProperties}
       aria-label="Inventory"
       data-filtering={filtering || undefined}
+      data-size={view.size}
       onClick={(e) => {
-        const from = tileAt(e.target);
-        const item = items.find((i) => keys.get(i) === from?.dataset.id);
+        const from = cellAt(e.target);
+        if (from?.dataset.group) fold(from.dataset.group);
+        const item = byKey.get(from?.dataset.id ?? "");
         if (from && item) open(item, from);
       }}
       onFocus={(e) => {
-        const id = tileAt(e.target)?.dataset.id;
-        if (id) moveCursor({ id, view });
+        const { id, group } = cellAt(e.target)?.dataset ?? {};
+        const at = id ?? group;
+        if (at) moveCursor({ id: at, view: sight });
       }}
       onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
         if (e.key === "Escape" && comparing && !openId) compare();
-        else moveFocus(e, root.current, ".tile");
+        else moveFocus(e, root.current, ".tile, .tile-family");
       }}
     >
       <div className="board-top" ref={top}>
@@ -397,17 +673,24 @@ export function Board({
             count={filters.length}
             toggle={() => showFilters(!filtering)}
           />
-          <Select
-            label="Sort gear"
-            value={sort in sorts ? sort : "default"}
-            onChange={(sort) => update({ sort })}
+          <button
+            className="ghost doubles"
+            aria-pressed={doubles}
+            aria-label="Duplicates"
+            title="Items you own more than once"
+            onClick={() =>
+              update({
+                filters: doubles
+                  ? filters.filter((f) => f !== "Duplicates")
+                  : [...filters, "Duplicates"],
+              })
+            }
           >
-            {sortNames.map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </Select>
+            <Copy size={16} aria-hidden="true" />
+            <span className="long">Duplicates</span>
+          </button>
+          <ViewMenu view={view} change={change} sets={hasSets} />
+          <SortTools view={view} change={change} label="Sort gear" />
         </div>
         {filtering && (
           <FilterPanel
@@ -435,6 +718,7 @@ export function Board({
           {characters.map((c) => (
             <button
               key={c.id}
+              data-store={c.id}
               aria-pressed={c.id === current}
               onClick={() => show(c.id)}
             >
@@ -443,6 +727,7 @@ export function Board({
             </button>
           ))}
           <button
+            data-store={vaultId}
             aria-pressed={current === vaultId}
             onClick={() => show(vaultId)}
           >
@@ -463,19 +748,37 @@ export function Board({
           )}
           {column(
             vaultId,
-            <div className="banner">
+            <div
+              className="banner"
+              data-full={(free != null && free <= nearlyFull) || undefined}
+            >
               <Archive size={20} aria-hidden="true" />
               <strong>Vault</strong>
-              <b aria-label={vaulted + " items"}>{vaulted}</b>
+              {free != null && free <= nearlyFull && (
+                <em>{free ? "Nearly full · " + free + " free" : "Full"}</em>
+              )}
+              <b aria-label={vaulted + (size ? " of " + size : "") + " items"}>
+                {vaulted}
+              </b>
+              {!!size && (
+                <>
+                  <small aria-hidden="true">/ {size}</small>
+                  <i className="room" aria-hidden="true">
+                    <i
+                      style={{ transform: "scaleX(" + vaulted / size + ")" }}
+                    />
+                  </i>
+                </>
+              )}
             </div>,
           )}
         </div>
       </div>
       <div className="board-row standings">
         {characters.map((c) => {
-          const subclass = held(c.id).find(
-            (i) => i.isEquipped && i.slotName === "Subclass",
-          );
+          const subclass = stores
+            .get(c.id)!
+            .all.find((i) => i.isEquipped && i.slotName === "Subclass");
           return column(
             c.id,
             <>
@@ -513,7 +816,7 @@ export function Board({
           </ul>,
         )}
       </div>
-      {searching && !hits!.size && (
+      {hits?.size === 0 && (
         <div className="blank">
           <h3>No gear matches</h3>
           <p>Nothing you own matches this search.</p>
@@ -529,87 +832,18 @@ export function Board({
           </div>
         </div>
       )}
-      <section aria-label="Postmaster">
-        {heading("Postmaster")}
-        {!shut("Postmaster") && (
-          <div className="board-row">
-            {characters.map((c) => {
-              const engrams = held(c.id).filter(isEngram);
-              const list = waiting(c.id);
-              const count = held(c.id).filter(
-                (i) => i.location === "postmaster",
-              ).length;
-              return column(
-                c.id,
-                <>
-                  <p
-                    className="mail-count"
-                    data-full={count >= postmasterSize - 3 || undefined}
-                  >
-                    {count}/{postmasterSize}
-                    {count >= postmasterSize - 3 && " · Nearly full"}
-                  </p>
-                  <div
-                    className="engrams"
-                    role="img"
-                    aria-label={
-                      engrams.length +
-                      " of " +
-                      engramSlots +
-                      " engram slots used"
-                    }
-                  >
-                    {Array.from({ length: engramSlots }, (_, n) => (
-                      <span key={n} title={engrams[n]?.name}>
-                        <GameImage path={engrams[n]?.icon} lazy />
-                      </span>
-                    ))}
-                  </div>
-                  <div className="tiles">{list.map(tile)}</div>
-                </>,
-              );
-            })}
-            {column(vaultId, null)}
-          </div>
-        )}
-      </section>
-      {sections.map(({ name, rows }) => (
-        <section key={name} aria-label={name}>
-          {heading(name)}
-          {!shut(name) &&
-            rows.map((row) => {
-              const lists = places.map((id) => inStock(id, row.holds));
-              if (hidden && !lists.some((l) => l.length)) return null;
-              return (
-                <div
-                  key={row.name}
-                  className="board-row board-slot"
-                  role="group"
-                  aria-label={row.name || name}
-                >
-                  {row.name && <h3>{row.name}</h3>}
-                  {places.map((id, n) =>
-                    column(
-                      id,
-                      id === vaultId ? (
-                        <div className="tiles">{vaultGroups(lists[n])}</div>
-                      ) : (
-                        <>
-                          <div className="worn">
-                            {lists[n].filter((i) => i.isEquipped).map(tile)}
-                          </div>
-                          <div className="tiles">
-                            {lists[n].filter((i) => !i.isEquipped).map(tile)}
-                          </div>
-                        </>
-                      ),
-                    ),
-                  )}
-                </div>
-              );
-            })}
-        </section>
-      ))}
+      <Rows
+        characters={characters}
+        stores={stores}
+        groups={groups}
+        look={look}
+        hidden={hidden}
+        closed={closed}
+        folded={view.closed}
+        toggle={toggle}
+        stop={stop}
+        current={current}
+      />
       {comparing && (
         <div className="pair-rail" role="status">
           <ArrowLeftRight size={16} aria-hidden="true" />
@@ -624,6 +858,23 @@ export function Board({
           </button>
         </div>
       )}
+      <TilePeek
+        board={root}
+        off={!!openId}
+        find={(id) => byKey.get(id)}
+        copies={(i) => copies.get(i.itemHash) ?? 1}
+        tags={(i) => tags[i.id] ?? []}
+      />
+      <DragLayer
+        board={root}
+        narrow={narrow}
+        characters={characters}
+        data={data}
+        busy={moves.busy}
+        find={(id) => byKey.get(id)}
+        picked={dismiss}
+        drop={(item: Item, target: ItemDropTarget) => moves.start(item, target)}
+      />
       {children}
     </section>
   );

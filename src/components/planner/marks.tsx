@@ -15,7 +15,9 @@ import type { ItemTag } from "@/lib/destiny/tags";
 import { game } from "@/lib/planner/gear";
 import type { Item } from "@/lib/planner/model";
 import frames from "./champion-frames.json";
-import { GameImage, statesBeyond } from "./parts";
+import { ammoIcons, weaponIcons } from "./game-icons";
+import { ClassIcon, GameImage, statesBeyond } from "./parts";
+import { frameOf } from "./vault-view";
 
 // Bungie's own icons, from DestinyBreakerTypeDefinition.
 const breaker = "/common/destiny2_content/icons/DestinyBreakerTypeDefinition_";
@@ -38,14 +40,6 @@ export function champion(item: Item): Champion | undefined {
     const found = byFrame.get(s.plugHash);
     if (found) return found;
   }
-}
-// The weapon frame or the armor archetype.
-export function frameOf(item: Item) {
-  return item.kind === "armor"
-    ? item.inspector?.archetype
-    : item.sockets.find(
-        (s) => s.role === "Intrinsic" || s.category === "intrinsics",
-      );
 }
 export function ElementIcon({ item }: { item: Item }) {
   const { name, icon } = item.damageType;
@@ -107,55 +101,76 @@ export function whereabouts(item: Item, identify: (i: Item) => string) {
   const place = identify(item);
   return [place, statesBeyond(item, place)].filter(Boolean).join(" · ");
 }
-type TileProps = {
-  id: string;
+// The mark above the count of a group in the vault. Without art of its own a
+// group shows its name.
+export function GroupMark({
+  by,
+  name,
+  item,
+}: {
+  by: string;
+  name: string;
   item: Item;
-  label: string;
+}) {
+  const text = <span className="group-name">{name}</span>;
+  const art = weaponIcons[name] ?? ammoIcons[name];
+  const Tag = tagIcons[name as ItemTag];
+  switch (by) {
+    case "type":
+    case "ammo":
+      return art ? (
+        <span className="type-icon">
+          <GameImage path={art} fallback={text} />
+        </span>
+      ) : (
+        text
+      );
+    case "class":
+      return item.classType == null || item.classType > 2 ? (
+        text
+      ) : (
+        <ClassIcon cls={item.classType} />
+      );
+    case "element":
+      return item.damageType.name ? <ElementIcon item={item} /> : text;
+    case "frame":
+    case "archetype":
+      return name === "Exotic" ? (
+        <i className="gem" data-rarity="exotic" />
+      ) : (
+        <GameImage path={frameOf(item)?.icon} fallback={text} />
+      );
+    case "set":
+      return (
+        <GameImage
+          path={item.inspector?.setBonus?.perks[0]?.icon}
+          fallback={text}
+        />
+      );
+    case "rarity":
+      return <i className="gem" data-rarity={name.toLowerCase()} />;
+    case "tier":
+      return item.gearTier ? <Tier item={item} /> : text;
+    case "tag":
+      return Tag ? <Tag size={24} /> : text;
+    default:
+      return text;
+  }
+}
+
+type FaceProps = {
+  item: Item;
   tag?: ItemTag;
-  stop: boolean;
-  isOpen: boolean;
-  faded: boolean;
-  draft: boolean;
-  picked: boolean;
   pinned: boolean;
   excluded: boolean;
 };
-// A vault holds over a thousand of these, so one only draws again when its own
-// state changes. The board handles its clicks.
-export const Tile = memo(function Tile({
-  id,
-  item,
-  label,
-  tag,
-  stop,
-  isOpen,
-  faded,
-  draft,
-  picked,
-  pinned,
-  excluded,
-}: TileProps) {
+// The art and the bar. A search changes neither, so typing leaves them alone.
+const Face = memo(function Face({ item, tag, pinned, excluded }: FaceProps) {
   const gear = isGear(item);
-  const { masterworked, locked, crafted } = item.state;
+  const { locked, crafted } = item.state;
   const Tag = tag && tagIcons[tag];
   return (
-    <button
-      type="button"
-      className="tile"
-      data-id={id}
-      data-rarity={item.rarity?.toLowerCase()}
-      data-kind={item.kind}
-      data-masterwork={(gear && masterworked) || undefined}
-      data-crafted={crafted || undefined}
-      data-draft={draft || undefined}
-      data-picked={picked || undefined}
-      data-faded={faded || undefined}
-      aria-label={label}
-      aria-haspopup="dialog"
-      aria-expanded={isOpen}
-      title={item.name}
-      tabIndex={stop ? 0 : -1}
-    >
+    <>
       <span className="tile-art">
         <GameImage
           path={item.icon}
@@ -181,13 +196,97 @@ export const Tile = memo(function Tile({
         )}
       </span>
       {(gear || item.quantity > 1) && (
-        <span className="tile-bar" aria-hidden="true">
+        <span
+          className="tile-bar"
+          data-tagged={!!Tag || undefined}
+          aria-hidden="true"
+        >
           {Tag && <Tag size={11} strokeWidth={2.6} />}
           <ChampionIcon type={champion(item)} />
           <ElementIcon item={item} />
           <b>{item.quantity > 1 ? item.quantity : item.power}</b>
         </span>
       )}
+    </>
+  );
+});
+
+type TileProps = Omit<FaceProps, "tag"> & {
+  id: string;
+  // Where it is, in words.
+  place?: string;
+  tags?: ItemTag[];
+  stop: boolean;
+  isOpen: boolean;
+  // Why it is faded.
+  faded?: string;
+  draft: boolean;
+  picked: boolean;
+  saved: boolean;
+  // A move in game has it, and isn't settled yet.
+  moving: boolean;
+};
+// A vault holds over a thousand of these, so one only draws again when its own
+// state changes. The board handles its clicks.
+export const Tile = memo(function Tile({
+  id,
+  item,
+  place,
+  tags,
+  stop,
+  isOpen,
+  faded,
+  draft,
+  picked,
+  pinned,
+  excluded,
+  saved,
+  moving,
+}: TileProps) {
+  const gear = isGear(item);
+  const { masterworked, crafted } = item.state;
+  const label = [
+    picked && "Comparing",
+    moving && "Moving",
+    faded,
+    item.name,
+    gear && (item.family ?? item.slotName),
+    item.gearTier ? "Tier " + item.gearTier : "",
+    gear && item.power != null && item.power + " Power",
+    item.damageType.name,
+    champion(item),
+    item.kind === "armor" && frameOf(item)?.name,
+    item.quantity > 1 && item.quantity + " held",
+    place,
+    draft && "In build",
+    pinned && "Pinned",
+    excluded && "Excluded",
+    saved && "Saved",
+    ...(tags ?? []),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <button
+      type="button"
+      className="tile"
+      data-id={id}
+      data-rarity={item.rarity?.toLowerCase()}
+      data-kind={item.kind}
+      data-masterwork={(gear && masterworked) || undefined}
+      data-crafted={crafted || undefined}
+      data-draft={draft || undefined}
+      data-picked={picked || undefined}
+      data-faded={!!faded || undefined}
+      data-moving={moving || undefined}
+      aria-label={label}
+      aria-haspopup="dialog"
+      aria-expanded={isOpen}
+      // Gear has a summary of its own.
+      title={gear ? undefined : item.name}
+      tabIndex={stop ? 0 : -1}
+    >
+      <Face item={item} tag={tags?.[0]} pinned={pinned} excluded={excluded} />
     </button>
   );
 });

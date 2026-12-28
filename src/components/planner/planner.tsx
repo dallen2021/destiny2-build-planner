@@ -408,6 +408,9 @@ function Workbench({
   };
   const slot = browse.slot;
   function updateBrowser(change: Partial<typeof browse>) {
+    // Perks tried in the popup last as long as its comparison.
+    if (change.pair && !change.pair.includes(rival?.id ?? ""))
+      compareWith(undefined);
     setBrowsers((all) => ({
       ...all,
       [browserKey]: { ...(all[browserKey] ?? browse), ...change },
@@ -418,7 +421,7 @@ function Workbench({
   }
   const [focus, focusItem] = useState<Item>();
   const [preview, peek] = useState<Item>();
-  // The item popup in the inventory, and the tile it belongs to.
+  // The item popup, and the tile or slot it belongs to.
   const [card, setCard] = useState<{ id: string; anchor: HTMLElement }>();
   const keys = useMemo(() => tileKeys(items), [items]);
   // The first copy of a comparison, with the perks tried on it.
@@ -574,7 +577,10 @@ function Workbench({
     : comparableToEquipped(statRows, equipped, counted);
   const sets = bonuses(counted);
   const misses = deficits(points, provenTargets(draft.targets, statRows));
-  const used = new Set(library.flatMap((e) => Object.values(e.draft.selected)));
+  const used = useMemo(
+    () => new Set(library.flatMap((e) => Object.values(e.draft.selected))),
+    [library],
+  );
   const incomplete = SLOTS.filter((s) => result.emptySlots.includes(s));
   const changes = checked.filter(
     (i) => baseline.selected[i.slotName] !== i.id || draft.mods[i.id]?.length,
@@ -704,10 +710,19 @@ function Workbench({
         location.href,
       );
   }
+  // The planner's tray keeps its own pair, so one item picked there counts too.
+  const first =
+    view !== "planner"
+      ? comparing
+      : browse.pair.length === 1
+        ? pool.find((i) => i.id === browse.pair[0])
+        : undefined;
+  const picksFor = (id?: string) => (rival?.id === id ? rival?.picks : []);
   function openCard(item: Item, anchor: HTMLElement) {
-    if (comparing && canPair(comparing, item)) {
+    if (first && canPair(first, item)) {
       compareWith(undefined);
-      if (comparing.id !== item.id) inspect(comparing, item.id, rival?.picks);
+      if (view === "planner") updateBrowser({ pair: [] });
+      if (first.id !== item.id) inspect(first, item.id, picksFor(first.id));
       return;
     }
     if (card && !covered) spend();
@@ -720,6 +735,20 @@ function Workbench({
       keepFocus();
       setCard(undefined);
     }
+  }
+  function comparePicked(item: Item, picks: Mod[]) {
+    const sheet = covered;
+    closeCard();
+    if (view === "planner") {
+      updateBrowser({ slot: item.slotName, pair: [item.id] });
+      // Going back from a sheet restores the scroll position first.
+      if (sheet)
+        window.addEventListener("popstate", () => setTimeout(showTray, 60), {
+          once: true,
+        });
+      else requestAnimationFrame(showTray);
+    }
+    compareWith(item, picks);
   }
   function nav(id: string) {
     pending.current = false;
@@ -761,12 +790,16 @@ function Workbench({
     setHistory(cached?.history ?? []);
     warn("");
     peek(undefined);
-
+    spend();
+    setCard(undefined);
     setPanel(null);
   }
   function pick(s: string) {
     setSlot(s);
     peek(undefined);
+    showTray();
+  }
+  function showTray() {
     const inventory = document.querySelector(".arsenal");
     if (
       inventory &&
@@ -954,7 +987,12 @@ function Workbench({
                 : undefined
         }
         issue={issue && { name: issue.name, note: reasonNote[issue.reason] }}
-        onInspect={() => item && inspect(item)}
+        openId={card?.id}
+        onOpen={(from) => {
+          if (!item) return;
+          setSlot(s);
+          openCard(item, from);
+        }}
         onPick={() => pick(s)}
       />
     );
@@ -1136,11 +1174,52 @@ function Workbench({
     const frame = requestAnimationFrame(() => dropCard());
     return () => cancelAnimationFrame(frame);
   }, [lostCard]);
+  const popup = card && shownCard && (
+    <ItemPopup
+      key={card.id}
+      item={shownCard}
+      tile={card.id}
+      anchor={card.anchor}
+      characters={characters}
+      character={character.classType}
+      active={character.id}
+      roll={draft.mods[shownCard.id] ?? []}
+      inDraft={selected.some((i) => i.id === shownCard.id)}
+      standing={
+        draft.pins.includes(shownCard.id)
+          ? "Pinned"
+          : draft.excluded.includes(shownCard.id)
+            ? "Excluded"
+            : undefined
+      }
+      buildName={draft.name}
+      identify={identify}
+      actions={itemActions}
+      data={data}
+      moves={moves}
+      fuel={items
+        .filter(
+          (i) =>
+            isGear(i) &&
+            i.slotName === shownCard.slotName &&
+            (i.kind === "weapon" || i.classType === shownCard.classType) &&
+            shownCard.power != null &&
+            i.power != null &&
+            i.power > shownCard.power,
+        )
+        .sort((a, b) => (b.power ?? 0) - (a.power ?? 0))}
+      used={savedIn(shownCard.id)}
+      close={closeCard}
+      compare={(picks) => comparePicked(shownCard, picks)}
+      inspect={(picks) => inspect(shownCard, undefined, picks)}
+      show={(i) => setCard({ id: keys.get(i)!, anchor: card.anchor })}
+    />
+  );
   const board = view === "inventory" && (
     <Board
-      items={items}
+      data={data}
+      moves={moves}
       keys={keys}
-      characters={characters}
       guardian={hero}
       currencies={data.currencies ?? []}
       tags={tagMap}
@@ -1151,6 +1230,7 @@ function Workbench({
       update={updateBrowser}
       identify={identify}
       open={openCard}
+      dismiss={() => card && closeCard()}
       openId={shownCard && card.id}
       comparing={comparing}
       compare={compareWith}
@@ -1159,57 +1239,16 @@ function Workbench({
         nav("catalog");
       }}
     >
-      {card && shownCard && (
-        <ItemPopup
-          key={card.id}
-          item={shownCard}
-          tile={card.id}
-          anchor={card.anchor}
-          characters={characters}
-          character={character.classType}
-          active={character.id}
-          roll={draft.mods[shownCard.id] ?? []}
-          inDraft={selected.some((i) => i.id === shownCard.id)}
-          standing={
-            draft.pins.includes(shownCard.id)
-              ? "Pinned"
-              : draft.excluded.includes(shownCard.id)
-                ? "Excluded"
-                : undefined
-          }
-          buildName={draft.name}
-          identify={identify}
-          actions={itemActions}
-          data={data}
-          moves={moves}
-          fuel={items
-            .filter(
-              (i) =>
-                isGear(i) &&
-                i.slotName === shownCard.slotName &&
-                (i.kind === "weapon" || i.classType === shownCard.classType) &&
-                shownCard.power != null &&
-                i.power != null &&
-                i.power > shownCard.power,
-            )
-            .sort((a, b) => (b.power ?? 0) - (a.power ?? 0))}
-          used={savedIn(shownCard.id)}
-          close={closeCard}
-          compare={(picks) => {
-            closeCard();
-            compareWith(shownCard, picks);
-          }}
-          inspect={(picks) => inspect(shownCard, undefined, picks)}
-          show={(i) => setCard({ id: keys.get(i)!, anchor: card.anchor })}
-        />
-      )}
+      {popup}
     </Board>
   );
   const gear = (
     <Inventory
       key={view + hero}
       items={pool}
-      inspect={inspect}
+      inspect={(i, other) => inspect(i, other, picksFor(i.id))}
+      open={isVault ? undefined : openCard}
+      openId={card?.id}
       selected={selected}
       choose={setSlot}
       slot={slot}
@@ -1646,6 +1685,7 @@ function Workbench({
         ) : (
           board || gear
         )}
+        {view === "planner" && popup}
         <footer>
           Independent Destiny 2 companion · Game data and icons © Bungie
           <span>

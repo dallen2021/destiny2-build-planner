@@ -274,7 +274,8 @@ export function GearSlot({
   slot,
   active,
   onPick,
-  onInspect,
+  onOpen,
+  openId,
   pinned,
   issue,
   status,
@@ -283,7 +284,9 @@ export function GearSlot({
   slot: string;
   active: boolean;
   onPick: () => void;
-  onInspect: () => void;
+  onOpen: (from: HTMLElement) => void;
+  // The item whose popup is open.
+  openId?: string;
   pinned: boolean;
   // Selected, but this copy could not be verified.
   issue?: { name: string; note: string };
@@ -294,7 +297,10 @@ export function GearSlot({
     <div className="slot" data-active={active || undefined}>
       <button
         className="slot-open"
-        onClick={item ? onInspect : onPick}
+        data-id={item?.id}
+        aria-haspopup={item && "dialog"}
+        aria-expanded={item && openId === item.id}
+        onClick={(e) => (item ? onOpen(e.currentTarget) : onPick())}
         aria-label={
           slot +
           " · " +

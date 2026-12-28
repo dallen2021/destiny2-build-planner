@@ -16,10 +16,11 @@
   clip-path: inset(50%);
 }
 .planner .board-top {
+  position: relative;
   z-index: 4;
   background: var(--bg);
 }
-.planner .board .tile {
+.planner .board :is(.tile, .tile-family) {
   scroll-margin-block: 20px 90px;
 }
 /* An open filter panel would leave no room for the gear it filters. */
@@ -28,11 +29,11 @@
     position: sticky;
     top: 0;
   }
-  .planner .board .tile {
+  .planner .board :is(.tile, .tile-family) {
     scroll-margin-block: calc(var(--top, 170px) + 20px) 20px;
   }
 }
-.planner .board:has(.pair-rail) .tile {
+.planner .board:has(.pair-rail) :is(.tile, .tile-family) {
   scroll-margin-bottom: calc(var(--tabs) + 160px);
 }
 .planner .board-top .filter-panel {
@@ -59,6 +60,95 @@
   .planner .standings .store > dl {
     grid-template-columns: repeat(3, auto);
   }
+}
+
+/* Tile sizes. Small fits one more in the same column and large one less. */
+.planner .board[data-size="S"] {
+  --tile: 45px;
+  --gap: 5px;
+  --column: calc(5 * var(--tile) + 4 * var(--gap));
+}
+.planner .board[data-size="L"] {
+  --tile: 72px;
+  --column: calc(3 * var(--tile) + 2 * var(--gap));
+}
+@media (min-width: 1001px) and (max-width: 1350px) {
+  .planner .board[data-size="S"] {
+    --tile: 42px;
+    --column: calc(4 * var(--tile) + 3 * var(--gap));
+  }
+  .planner .board[data-size="L"] {
+    --tile: 68px;
+    --column: calc(2 * var(--tile) + 1 * var(--gap));
+  }
+}
+@media (min-width: 1700px) {
+  .planner .board[data-size="L"] {
+    --column: calc(4 * var(--tile) + 3 * var(--gap));
+  }
+}
+
+/* The toolbar. */
+.planner .board .search-row {
+  position: relative;
+}
+.planner .finder kbd {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  font: 600 13px/1 var(--display);
+}
+.planner .finder:focus-within kbd {
+  visibility: hidden;
+}
+@media (pointer: coarse) {
+  .planner .finder kbd {
+    display: none;
+  }
+}
+.planner .sort-tools {
+  display: flex;
+  min-width: 0;
+}
+.planner .sort-tools .planner-select {
+  flex: 1;
+}
+.planner .sort-tools .square {
+  margin-left: -1px;
+}
+.planner .view-panel {
+  position: absolute;
+  top: calc(100% - 6px);
+  right: 0;
+  z-index: 6;
+  display: grid;
+  gap: 16px;
+  width: min(430px, 100%);
+  max-height: min(620px, 100dvh - 150px);
+  padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line-strong);
+  border-top: 2px solid var(--gold);
+  background: var(--surface);
+  box-shadow: 0 16px 50px #000c;
+  scrollbar-width: thin;
+}
+.planner .view-panel > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.planner .view-panel h3 {
+  flex-basis: 100%;
+  font-size: 15px;
+}
+.planner .view-panel .sort-tools {
+  flex: 1;
 }
 
 /* Column headings. */
@@ -101,6 +191,35 @@
   margin-left: auto;
   color: #ffe58a;
   font: 600 23px/1 var(--display);
+}
+.planner .banner small {
+  margin-left: -5px;
+  color: var(--soft);
+  font: 500 17px/1 var(--display);
+}
+.planner .banner em {
+  overflow: hidden;
+  color: var(--bad);
+  font-size: 13px;
+  font-style: normal;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.planner .room {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: #ffffff24;
+}
+.planner .room i {
+  display: block;
+  height: 100%;
+  background: #e8edf5;
+  transform-origin: left;
+}
+.planner .banner[data-full] .room i {
+  background: var(--bad);
 }
 .planner .standings {
   margin-bottom: 14px;
@@ -215,6 +334,10 @@
 .planner .store[data-vault] .tiles {
   padding-left: 1px;
 }
+.planner .worn {
+  align-self: start;
+  min-height: calc(var(--tile) + 18px);
+}
 .planner .worn .tile {
   outline: 2px solid #f2f5f9;
   outline-offset: 1px;
@@ -243,29 +366,124 @@
   display: block;
   width: 100%;
 }
+/* A vault group starts with a cell of its own: the mark and the count. */
+.planner .tiles > h4 {
+  font: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+}
 .planner .tile-family {
-  display: grid;
-  place-content: center;
-  place-items: center;
-  gap: 2px;
-  min-height: var(--tile);
-  color: var(--soft);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: var(--tile);
+  height: 100%;
+  min-height: calc(var(--tile) + 18px);
+  background: linear-gradient(#141c28, #0d131d);
+  box-shadow: inset 0 2px 0 #ffffff38;
+  color: #e6ebf2;
   text-align: center;
 }
-.planner .tile-family h4 {
-  max-width: var(--tile);
-  font-size: 13px;
-  line-height: 1.02;
-  letter-spacing: 0.03em;
-  overflow-wrap: anywhere;
+.planner .tile-family:hover {
+  box-shadow: inset 0 2px 0 var(--gold);
+  color: var(--gold-bright);
+}
+.planner .tile-family:focus-visible {
+  outline: 3px solid var(--gold-bright);
+  outline-offset: 2px;
+}
+.planner .tile-family[aria-expanded="false"] {
+  background: #1d2634;
+  box-shadow: inset 0 0 0 1px #ffffff2e;
 }
 .planner .tile-family small {
-  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  font: 600 17px/1 var(--display);
+}
+.planner .tile-family small svg {
+  width: 11px;
+  margin-right: -4px;
+  color: var(--soft);
+}
+.planner .tile-family[aria-expanded="false"] small svg {
+  transform: rotate(-90deg);
+}
+.planner .tile-family[data-found] small {
+  color: var(--gold);
+}
+.planner .tile-family > :is(img, svg) {
+  width: 52%;
+  height: auto;
+}
+.planner .tile-family > .element {
+  width: 44%;
+}
+/* Bungie's silhouettes sit in a faint grey frame. The crop loses the frame, and
+   the contrast turns the grey black, which "screen" then hides. */
+.planner .type-icon {
+  display: block;
+  width: 88%;
+  aspect-ratio: 1.3;
+  overflow: hidden;
+  isolation: isolate;
+  background: #111823;
+}
+.planner .tile-family[aria-expanded="false"] .type-icon {
+  background: #1d2634;
+}
+.planner .type-icon img {
+  display: block;
+  width: 100%;
+  margin-top: -11.5%;
+  transform: scale(1.22);
+  filter: grayscale(1) contrast(2.6);
+  mix-blend-mode: screen;
+}
+.planner .group-name {
+  max-width: 100%;
+  padding: 0 2px;
+  font: 600 13px/1.02 var(--display);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+.planner .tile-family .pips {
+  display: flex;
+  gap: 5px;
+  height: 22px;
+  align-items: center;
+}
+.planner .gem {
+  width: 20px;
+  height: 20px;
+  margin: 6px;
+  border: 1px solid #fff9;
+  background: #8b97a8;
+  transform: rotate(45deg);
+}
+.planner .gem[data-rarity="exotic"] {
+  background: #ceae33;
+}
+.planner .gem[data-rarity="legendary"] {
+  background: #6d3f86;
+}
+.planner .gem[data-rarity="rare"] {
+  background: #5076a3;
+}
+.planner .gem[data-rarity="uncommon"] {
+  background: #366f42;
 }
 
 /* Tiles. Square art with the marks players know, and a bar with the Champion,
    element and Power. A masterwork turns the frame and the bar gold. */
 .planner .tile {
+  -webkit-touch-callout: none;
+  user-select: none;
+  touch-action: manipulation;
   --rim: #54677a;
   --bar: #41515f;
   position: relative;
@@ -416,18 +634,18 @@
   height: 11px;
 }
 /* A tag, a Champion, an element and three digits fit in one tile. */
-.planner .tile-bar:has(svg) {
+.planner .tile-bar[data-tagged] {
   gap: 1px;
   padding: 0 1px;
 }
-.planner .tile-bar:has(svg) b {
+.planner .tile-bar[data-tagged] b {
   font-size: 15px;
 }
-.planner .tile-bar:has(svg) :is(img, svg) {
+.planner .tile-bar[data-tagged] :is(img, svg) {
   width: 10px;
   height: 10px;
 }
-.planner .tile-bar:has(svg) .champion {
+.planner .tile-bar[data-tagged] .champion {
   width: 9px;
   height: 9px;
 }
@@ -436,10 +654,10 @@
     width: 12px;
     height: 12px;
   }
-  .planner .tile-bar:has(svg) b {
+  .planner .tile-bar[data-tagged] b {
     font-size: 14px;
   }
-  .planner .tile-bar:has(svg) :is(img, svg) {
+  .planner .tile-bar[data-tagged] :is(img, svg) {
     width: 9px;
     height: 9px;
   }
@@ -487,6 +705,359 @@
   outline: 3px solid var(--gold-bright);
   outline-offset: 2px;
   z-index: 1;
+}
+
+.planner .board[data-size="S"] .tile-bar {
+  height: 16px;
+}
+.planner .board[data-size="S"] .tile-bar b {
+  font-size: 13.5px;
+}
+.planner .board[data-size="S"] .tile-bar img {
+  width: 10px;
+  height: 10px;
+}
+.planner .board[data-size="S"] .tile-bar[data-tagged] :is(img, svg) {
+  width: 8px;
+  height: 8px;
+}
+.planner .board[data-size="S"] .tile-bar[data-tagged] b {
+  font-size: 12px;
+}
+.planner .board[data-size="S"] .pips i {
+  width: 4px;
+  height: 4px;
+}
+.planner .board[data-size="L"] .tile-bar {
+  height: 21px;
+}
+.planner .board[data-size="L"] .tile-bar b {
+  font-size: 19px;
+}
+.planner .board[data-size="L"] .tile-bar:not([data-tagged]) img {
+  width: 15px;
+  height: 15px;
+}
+
+/* The summary beside the pointer or the focused tile. */
+.planner .tile-peek {
+  position: fixed;
+  z-index: 7;
+  width: 236px;
+  border-top: 3px solid #6b7c90;
+  background: #0f151f;
+  box-shadow:
+    0 0 0 1px #ffffff24,
+    0 14px 40px #000c;
+  font-size: 13px;
+  pointer-events: none;
+  animation: peek 0.1s ease-out;
+}
+@keyframes peek {
+  from {
+    opacity: 0;
+  }
+}
+.planner .tile-peek[data-plain] {
+  width: max-content;
+  padding: 5px 11px;
+  border-top: 2px solid var(--gold);
+  font: 600 15px/1.2 var(--display);
+  letter-spacing: 0.05em;
+}
+.planner .tile-peek[data-rarity="legendary"] {
+  border-color: #8a5aa6;
+}
+.planner .tile-peek[data-rarity="exotic"] {
+  border-color: #ceae33;
+}
+.planner .tile-peek header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px 7px;
+  background: #ffffff0d;
+}
+.planner .tile-peek header :is(strong, small) {
+  display: block;
+}
+.planner .tile-peek header strong {
+  font: 600 18px/1.1 var(--display);
+  letter-spacing: 0.02em;
+}
+.planner .tile-peek header small {
+  color: var(--soft);
+}
+.planner .tile-peek header b {
+  color: #ffe58a;
+  font: 600 23px/1 var(--display);
+}
+.planner .tile-peek .peek-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 11px;
+  padding: 7px 12px 5px;
+  color: var(--soft);
+}
+.planner .peek-line span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.planner .peek-line span:empty {
+  display: none;
+}
+.planner .peek-line img {
+  width: 14px;
+  height: 14px;
+}
+.planner .tile-peek .peek-perk {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 2px 12px;
+}
+.planner .peek-perk img {
+  width: 24px;
+  height: 24px;
+}
+.planner .tile-peek dl {
+  display: grid;
+  gap: 2px;
+  padding: 5px 12px 2px;
+}
+.planner .tile-peek dl > div {
+  display: grid;
+  grid-template-columns: 86px 22px 1fr;
+  align-items: center;
+  gap: 8px;
+  line-height: 1.3;
+}
+.planner .tile-peek dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--soft);
+}
+.planner .tile-peek .stat-glyph {
+  width: 14px;
+  height: 14px;
+}
+.planner .tile-peek dd {
+  font-weight: 640;
+  text-align: right;
+}
+.planner .tile-peek dl > div > i {
+  height: 5px;
+  background: #ffffff21;
+}
+.planner .tile-peek dl i i {
+  display: block;
+  height: 100%;
+  background: #eef1f6;
+}
+.planner .tile-peek .peek-total {
+  margin-top: 3px;
+  padding-top: 3px;
+  border-top: 1px solid var(--line);
+}
+.planner .tile-peek footer {
+  justify-content: flex-start;
+  gap: 2px 12px;
+  margin: 7px 0 0;
+  padding: 6px 12px;
+  color: var(--gold);
+  text-transform: capitalize;
+}
+.planner .tile-peek footer span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.planner .tile-peek > p:last-child {
+  padding-bottom: 9px;
+}
+
+/* Dragging. The tile left behind fades, and stores that take it light up. */
+.planner .board[data-dragging] * {
+  cursor: grabbing;
+}
+.planner .tile[data-lifted] {
+  opacity: 0.25;
+}
+.planner .drag-layer {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 12;
+  pointer-events: none;
+}
+.planner .drag-layer .ghost-tile {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  margin: 0;
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 2px;
+  opacity: 1;
+  box-shadow: 0 16px 34px #000d;
+  transform-origin: center;
+  will-change: transform;
+}
+.planner .drop-band {
+  position: fixed;
+  bottom: 0;
+  background: #05080e8c;
+  transition: background-color 0.1s;
+}
+.planner .drop-band[data-drop="same"] {
+  background: none;
+}
+.planner .drop-band[data-drop="ok"] {
+  background: linear-gradient(#f4cb822e, #f4cb820d 45%);
+  box-shadow: inset 0 0 0 1px #f4cb8259;
+}
+.planner .drop-band[data-drop="ok"][data-over] {
+  background: linear-gradient(#f4cb8259, #f4cb8226 45%);
+  box-shadow: inset 0 0 0 2px var(--gold);
+}
+.planner .drop-label {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  max-width: min(290px, 100vw - 20px);
+  padding: 8px 13px;
+  border-left: 3px solid var(--gold);
+  background: #111824f7;
+  box-shadow:
+    0 0 0 1px #ffffff2e,
+    0 12px 34px #000d;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.planner .drop-label[hidden] {
+  display: none;
+}
+.planner .drop-label :is(strong, span) {
+  display: block;
+}
+.planner .drop-label strong {
+  color: var(--gold-bright);
+  font: 600 18px/1.15 var(--display);
+  letter-spacing: 0.03em;
+}
+.planner .drop-label[data-tone="no"] {
+  border-color: var(--bad);
+}
+.planner .drop-label[data-tone="no"] strong {
+  color: var(--soft);
+}
+.planner .drop-label span,
+.planner .drop-dock [data-tone="no"] {
+  color: var(--bad);
+}
+.planner .worn[data-drop="ok"] {
+  box-shadow:
+    0 0 0 5px #f4cb8233,
+    0 0 0 6px var(--gold);
+}
+.planner .worn[data-drop="ok"][data-over] {
+  box-shadow:
+    0 0 0 6px var(--gold),
+    0 0 26px 6px #f4cb82a6;
+}
+.planner .drop-dock {
+  position: fixed;
+  inset: 0 0 auto;
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px 10px;
+  border-bottom: 2px solid var(--gold);
+  background: #0c121cfa;
+  box-shadow: 0 10px 40px #000d;
+  text-align: center;
+}
+.planner .drop-dock[data-low] {
+  inset: auto 0 0;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  border-top: 2px solid var(--gold);
+  border-bottom: 0;
+}
+.planner .drop-dock > small {
+  color: var(--soft);
+  text-align: left;
+}
+.planner .drop-dock > div {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 5px;
+}
+.planner .drop-dock > div > span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 58px;
+  border: 1px solid var(--line-strong);
+  font-size: 13px;
+  line-height: 1.1;
+}
+.planner .drop-dock [data-drop="ok"] {
+  border-color: var(--gold);
+  background: #f4cb821f;
+}
+.planner .drop-dock [data-drop="ok"][data-over] {
+  background: var(--gold);
+  color: var(--gold-ink);
+}
+.planner .drop-dock :is([data-drop="no"], [data-drop="same"]) {
+  border-style: dashed;
+  color: #8793a5;
+}
+.planner .drop-dock [data-drop="no"][data-over] {
+  border-color: var(--bad);
+}
+.planner .drop-dock p {
+  min-height: 38px;
+  align-content: center;
+  color: var(--paper);
+  font-size: 14px;
+  line-height: 1.3;
+}
+.planner .store-tabs [data-drop="ok"] {
+  background: #f4cb821f;
+}
+.planner .store-tabs [data-drop="ok"][data-over] {
+  background: var(--gold);
+  color: var(--gold-ink);
+}
+
+/* Bungie has a move for it, and the tile stays where it is until that ends. */
+.planner .tile[data-moving] .tile-art::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: auto;
+  background: #05080ea6;
+}
+.planner .tile[data-moving]::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 20px);
+  left: calc(50% - 11px);
+  width: 22px;
+  height: 22px;
+  border: 2px solid #ffffff4d;
+  border-top-color: var(--gold-bright);
+  z-index: 4;
+  border-radius: 50%;
+  animation: planner-spin 0.8s linear infinite;
 }
 
 /* The popup. Its gold strip is the one the game puts on a masterwork. */
@@ -1030,6 +1601,12 @@
   .planner .board {
     --tile: 62px;
   }
+  .planner .board[data-size="S"] {
+    --tile: 48px;
+  }
+  .planner .board[data-size="L"] {
+    --tile: 78px;
+  }
   .planner .engrams {
     max-width: 380px;
   }
@@ -1064,7 +1641,43 @@
     height: 46px;
   }
 }
+@media (max-width: 720px) {
+  .planner .board .search-row {
+    display: flex;
+  }
+  .planner .board .search-row > .finder {
+    flex: 1 0 100%;
+  }
+  .planner .board .search-row > :is(.ghost, .view-menu) {
+    flex: 1;
+  }
+  .planner .board .search-row > .view-menu {
+    padding: 0;
+  }
+  .planner .view-menu > .ghost {
+    width: 100%;
+  }
+  .planner .board .search-row > .ghost {
+    padding: 0 8px;
+  }
+  .planner .board .search-row > .doubles {
+    flex: 0 0 var(--control);
+  }
+  .planner .doubles .long {
+    display: none;
+  }
+  /* The sort is in the View menu too. */
+  .planner .board .search-row > .sort-tools {
+    display: none;
+  }
+}
 @media (max-width: 560px) {
+  .planner .pop-acts:has(button:nth-of-type(6)) {
+    grid-template-columns: repeat(5, 1fr);
+  }
+  .planner .pop-acts button {
+    text-align: center;
+  }
   .planner .store-tabs button {
     gap: 5px;
     font-size: 13px;

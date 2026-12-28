@@ -51,6 +51,11 @@ const press = (name: string | RegExp) =>
     target.focus();
     target.click();
   });
+// A slot opens the item popup, and that the full page.
+async function details(name: RegExp) {
+  await press(name);
+  await press("Full details");
+}
 const text = (selector: string) =>
   document.querySelector(selector)?.textContent?.replace(/\s+/g, " ");
 const saveButton = () => document.querySelector<HTMLButtonElement>(".save")!;
@@ -316,12 +321,12 @@ describe("weapon perks that are planned and already in game", () => {
     await press(new RegExp("^" + plug));
     if (find(/^(Preview|Restore)/)) await press(/^(Preview|Restore)/);
   }
-  const details = () => press(/^Energy Weapons · CALUS/);
+  const energy = () => details(/^Energy Weapons · CALUS/);
 
   it("stay when another perk of the same weapon changes", async () => {
     items = inserted;
     await open(entry("a", { mods: only(done) }));
-    await details();
+    await energy();
     await choosePerk(/^Trait 1/, "Threat Detector");
     await press("Apply preview");
     expect(await saved()).toEqual(plan);
@@ -330,7 +335,7 @@ describe("weapon perks that are planned and already in game", () => {
   it("stay when a refresh behind item details shows one was taken out", async () => {
     items = inserted;
     await open(entry("a", { mods: only(done) }));
-    await details();
+    await energy();
     await refresh(SAMPLE.items);
     await choosePerk(/^Trait 1/, "Threat Detector");
     await press("Apply preview");
@@ -340,7 +345,7 @@ describe("weapon perks that are planned and already in game", () => {
   it("go when the user resets a perk that a refresh then shows inserted", async () => {
     items = choices(SAMPLE.items);
     await open(entry("a", { mods: only(done) }));
-    await details();
+    await energy();
     await press("Reset roll");
     await refresh(choices(inserted));
     await press("Apply preview");
@@ -352,11 +357,11 @@ describe("weapon perks that are planned and already in game", () => {
   it("return when the user goes back to the saved, installed perk", async () => {
     items = choices(inserted);
     await open(entry("a", { mods: only(done) }));
-    await details();
+    await energy();
     await choosePerk(/^Magazine/, magazine.name);
     await press("Apply preview");
     expect(text(".draft-state")).toBe("Unsaved draft");
-    await details();
+    await energy();
     await press("Reset roll");
     await press("Apply preview");
     expect(text(".draft-state")).toBe("Saved");
@@ -365,11 +370,11 @@ describe("weapon perks that are planned and already in game", () => {
 
   it("stay when another choice is tried and the installed one restored", async () => {
     await open(entry("a"));
-    await details();
+    await energy();
     await choosePerk(/^Magazine/, "Extended Mag");
     await press("Apply preview");
     await refresh(choices(inserted));
-    await details();
+    await energy();
     await choosePerk(/^Magazine/, magazine.name);
     await choosePerk(/^Magazine/, "Extended Mag");
     await choosePerk(/^Trait 1/, "Threat Detector");
@@ -380,7 +385,7 @@ describe("weapon perks that are planned and already in game", () => {
   it("are not invented when a sync changes a perk that was tried and put back", async () => {
     items = choices(SAMPLE.items);
     await open(entry("a"));
-    await details();
+    await energy();
     await choosePerk(/^Magazine/, "Extended Mag");
     await choosePerk(/^Magazine/, magazine.name);
     await refresh(choices(inserted));
@@ -394,7 +399,7 @@ describe("weapon perks that are planned and already in game", () => {
 
   it("leave no preview to discard once a sync installs the previewed perk", async () => {
     await open(entry("a"));
-    await details();
+    await energy();
     await choosePerk(/^Magazine/, "Extended Mag");
     await refresh(inserted);
     await press("Done");
@@ -420,7 +425,7 @@ describe("weapon perks that are planned and already in game", () => {
     expect(document.body.textContent).toContain(
       "aren’t available on: CALUS Mini-Tool",
     );
-    await details();
+    await energy();
     await press("Reset roll");
     await press("Apply preview");
     expect(text(".draft-state")).toBe("Unsaved draft");
@@ -431,7 +436,7 @@ describe("weapon perks that are planned and already in game", () => {
       ...entry("b"),
       draft: { ...draft, name: "Other" },
     });
-    await details();
+    await energy();
     await choosePerk(/^Magazine/, "Extended Mag");
     await press("Apply preview");
     await refresh(inserted);
@@ -446,7 +451,7 @@ describe("weapon perks that are planned and already in game", () => {
     await open(entry("a"));
     await press("Reset build");
     await press("Reset draft");
-    await details();
+    await energy();
     await choosePerk(/^Magazine/, "Extended Mag");
     await press("Apply preview");
     expect(text(".draft-state")).toBe("Unsaved draft");
@@ -477,7 +482,7 @@ it("counts armor mods already in game when mod changes are turned off", async ()
 
 it("does not add an item that a refresh behind its details removed", async () => {
   await open(entry("a"));
-  await press(/^Energy Weapons · CALUS/);
+  await details(/^Energy Weapons · CALUS/);
   await refresh(items.filter((i) => i.id !== draft.selected["Energy Weapons"]));
   expect(text("dialog")).toContain("Not in your latest inventory");
   expect(find("Use in draft")).toBeUndefined();
@@ -507,6 +512,7 @@ it("brings back an installed planned mod when its piece returns", async () => {
       document.querySelectorAll<HTMLElement>(".open-gear"),
     ).find((b) => b.ariaLabel!.startsWith(i.name))!;
     await act(async () => tile.click());
+    await press("Full details");
     await press("Use in draft");
   }
   expect(text(".draft-state")).toBe("Saved");
@@ -634,7 +640,7 @@ it("keeps a planned armor mod in game through an optimizer result", async () => 
   // Another helmet takes the plan with it, and says so.
   await press(/^Helmet · Celestial Nighthawk/);
   await press("Unpin");
-  await press(/^Helmet · Celestial Nighthawk/);
+  await details(/^Helmet · Celestial Nighthawk/);
   await press("Try this piece");
   await wait();
   await press(/^Without Celestial/);
@@ -643,7 +649,7 @@ it("keeps a planned armor mod in game through an optimizer result", async () => 
 
 it("says that a Without result drops the pin, then drops it", async () => {
   await open(entry("a", { pins: [nighthawk.id] }));
-  await press(/^Helmet · Celestial Nighthawk.*Pinned/);
+  await details(/^Helmet · Celestial Nighthawk.*Pinned/);
   await press("Try this piece");
   await wait();
   await press(/^Without Celestial/);
@@ -694,7 +700,7 @@ it("keeps a build saved here open when another tab deletes a different one", asy
 it("keeps an item's draft mod when it is pinned after a refresh", async () => {
   const mods = options(nighthawk, true).find((o) => o.mods.length)!.mods;
   await open(entry("a", { mods: { [nighthawk.id]: mods } }));
-  await press(/^Helmet · Celestial Nighthawk/);
+  await details(/^Helmet · Celestial Nighthawk/);
   // The same gear, but new objects, as after a real refresh.
   await refresh(structuredClone(SAMPLE.items));
   await press("Pin");
@@ -763,6 +769,7 @@ describe("a saved build while Bungie is still syncing", () => {
       document.querySelectorAll<HTMLElement>(".open-gear"),
     ).find((b) => b.ariaLabel!.startsWith(item.name))!;
     await act(async () => tile.click());
+    await press("Full details");
     await press("Use in draft");
   }
   async function start(change: Partial<typeof draft>, ...gone: string[]) {
@@ -1039,7 +1046,7 @@ describe("a saved build while Bungie is still syncing", () => {
     await wait();
     expect(text("dialog")).not.toContain("Loses Techsec");
     await press("Cancel");
-    await press(/^Legs · /);
+    await details(/^Legs · /);
     expect(text("dialog")).toContain("Partial totals.");
     await press("Done");
     await press(/^Saved builds/);
@@ -1259,7 +1266,7 @@ describe("armor stats that can't be verified", () => {
     const reported = hunter.stats.find((s) => s.name === "Weapons")!.value;
     expect(line("Weapons")).toBe("Weapons" + reported + "~82——");
     await press("Close");
-    await press(/^Legs · /);
+    await details(/^Legs · /);
     const cells = Array.from(
       document.querySelectorAll(".armor-measure strong"),
     );
@@ -1335,7 +1342,7 @@ describe("armor stats that can't be verified", () => {
     expect(primary().disabled).toBe(true);
     // A piece that is tried goes through the same check.
     await press("Close");
-    await press(/^Helmet · /);
+    await details(/^Helmet · /);
     await press("Try this piece");
     expect(searches).toEqual([]);
     expect(text("dialog")).toContain("Can’t rank by Grenade yet.");
@@ -1505,7 +1512,7 @@ describe("armor stats that can't be verified", () => {
 
   it("calls a piece that can't fit just that", async () => {
     await open(entry("a", { sets: { Bushido: 5 } }));
-    await press(/^Helmet · /);
+    await details(/^Helmet · /);
     await press("Try this piece");
     await wait();
     expect(text("dialog .options")).toContain("No combination");
@@ -1518,6 +1525,7 @@ describe("armor stats that can't be verified", () => {
       document.querySelectorAll<HTMLElement>(".open-gear"),
     ).find((b) => b.ariaLabel!.startsWith("Wormhusk Crown"))!;
     await act(async () => tile.click());
+    await press("Full details");
     await press("Try this piece");
     await wait();
     expect(text("dialog h2")).toBe("Try this piece");
@@ -1616,4 +1624,51 @@ it("keeps the stats bar and its focus across the phone width", async () => {
     expect(matches ? bar.nextSibling : bar.previousSibling).toBe(stage);
     expect(document.activeElement).toBe(optimize);
   }
+});
+
+describe("the item popup on the planner", () => {
+  const popup = () => document.querySelector(".item-popup");
+  it("opens from a slot, selects it and closes on Escape", async () => {
+    await open(entry("a"));
+    const slot = button(/^Helmet · Celestial Nighthawk/);
+    await press(/^Helmet · Celestial Nighthawk/);
+    expect(popup()!.textContent).toContain("Celestial Nighthawk");
+    expect(document.querySelector("dialog.item-screen")).toBeNull();
+    expect(slot.getAttribute("aria-expanded")).toBe("true");
+    expect(slot.parentElement!.dataset.active).toBe("true");
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(popup()).toBeNull();
+    expect(document.activeElement).toBe(slot);
+  });
+
+  it("opens from the tray, and closes with another Guardian", async () => {
+    guardians = SAMPLE.characters;
+    await open(entry("a"));
+    const tile = document.querySelector<HTMLElement>(".open-gear")!;
+    await act(async () => tile.click());
+    expect(popup()).not.toBeNull();
+    expect(tile.getAttribute("aria-expanded")).toBe("true");
+    const other = SAMPLE.characters.find((c) => c.id !== hunter.id);
+    if (other) {
+      await press(new RegExp("^" + other.className));
+      expect(popup()).toBeNull();
+    }
+  });
+
+  it("compares with the next item picked in the tray", async () => {
+    await open(entry("a"));
+    await press(/^Helmet · Celestial Nighthawk/);
+    await press("Compare");
+    expect(popup()).toBeNull();
+    const other = Array.from(
+      document.querySelectorAll<HTMLElement>(".open-gear"),
+    ).find((b) => b.dataset.id !== nighthawk.id)!;
+    await act(async () => other.click());
+    expect(popup()).toBeNull();
+    expect(text("dialog.item-screen")).toContain("Celestial Nighthawk");
+  });
 });

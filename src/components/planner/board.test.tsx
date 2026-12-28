@@ -603,7 +603,7 @@ it("searches within a comparison", async () => {
 it("keeps the Tab stop on a faded tile the arrow keys reached", async () => {
   await open();
   await type(weapon().name);
-  const stop = () => all(".tile").filter((t) => t.tabIndex === 0);
+  const stop = () => all(".tile, .tile-family").filter((t) => t.tabIndex === 0);
   await act(async () => stop()[0].focus());
   for (let n = 0; n < 9 && !stop()[0].dataset.faded; n++)
     await key("ArrowRight");
@@ -743,4 +743,118 @@ it("doesn’t guess when Bungie leaves Power or lock out", async () => {
   expect(text(".pop-moves")).toContain("Lock unknown");
   await click(button("Infuse"));
   expect(text(".pop-fuel")).toContain("Bungie sent no Power");
+});
+
+const headings = () => all<HTMLButtonElement>(".tile-family");
+const named = (name: string) =>
+  headings().find((h) => h.dataset.name === name)!;
+const row = (name: string) =>
+  document.querySelector<HTMLElement>(
+    '.board-slot[aria-label="' + name + '"]',
+  )!;
+
+it("folds a vault group and remembers it", async () => {
+  await open();
+  const { family } = weapon();
+  const h = named(family!);
+  // The count shows, and the name is there for screen readers.
+  expect(h.getAttribute("aria-label")).toMatch(
+    new RegExp("^" + family + " · \\d+$"),
+  );
+  expect(h.textContent).toMatch(/^\D*\d+$/);
+  const id = h.dataset.group;
+  await click(h);
+  const again = () => headings().find((x) => x.dataset.group === id)!;
+  expect(again().getAttribute("aria-expanded")).toBe("false");
+  expect(all(".tile").some((t) => t.dataset.id === weapon().id)).toBe(false);
+  expect(popup()).toBeNull();
+  act(() => root.unmount());
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await open();
+  expect(again().getAttribute("aria-expanded")).toBe("false");
+  // A search still says what the folded group holds.
+  await type(weapon().name);
+  expect(again().getAttribute("aria-label")).toMatch(/ · \d+ found$/);
+  await click(again());
+  tile(weapon().id);
+});
+
+it("regroups and resorts the vault from one menu", async () => {
+  await open();
+  await click(button("View"));
+  const chips = document.querySelector('[aria-label="Group weapons by"]')!;
+  await click(button("Element", chips));
+  const element = weapon().damageType.name!;
+  expect(named(element)).toBeDefined();
+  await click(button("Nothing", chips));
+  expect(
+    row(weapon().slotName.replace(" Weapons", "")).querySelector(
+      ".tile-family",
+    ),
+  ).toBeNull();
+  await key("Escape");
+  expect(document.querySelector(".view-panel")).toBeNull();
+  expect(document.activeElement).toBe(button("View"));
+  const sort = document.querySelector<HTMLSelectElement>(
+    'select[aria-label="Sort gear"]',
+  )!;
+  await act(async () => {
+    sort.value = "name";
+    sort.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const names = () =>
+    Array.from(
+      row("Energy").querySelectorAll<HTMLElement>("[data-vault] .tile"),
+      (t) => items.find((i) => i.id === t.dataset.id)!.name,
+    );
+  const first = names();
+  expect(first).toEqual([...first].sort((a, b) => a.localeCompare(b)));
+  await click(button("Sort gear, reversed"));
+  expect(names()[0]).toBe(first.at(-1));
+});
+
+it("finds the search with a slash and clears it with Escape", async () => {
+  await open();
+  await key("/", document.body);
+  const input = document.activeElement as HTMLInputElement;
+  expect(input.getAttribute("aria-label")).toBe("Search gear and perks");
+  await type("zzz");
+  await key("Escape");
+  expect(input.value).toBe("");
+  expect(document.activeElement).toBe(input);
+});
+
+it("shows only what you own more than once", async () => {
+  const twin = {
+    ...weapon(),
+    id: "69175290999",
+    itemInstanceId: "69175290999",
+  };
+  items = [...items, twin];
+  await open();
+  await click(button("Duplicates"));
+  expect(button("Duplicates").getAttribute("aria-pressed")).toBe("true");
+  expect(tile(twin.id).dataset.faded).toBeUndefined();
+  expect(tile(weapon().id).dataset.faded).toBeUndefined();
+  await click(button("Duplicates"));
+  expect(button("Duplicates").getAttribute("aria-pressed")).toBe("false");
+});
+
+it("shows a summary beside a focused tile", async () => {
+  await open();
+  const matches = Element.prototype.matches;
+  vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+    this: Element,
+    selector: string,
+  ) {
+    return selector === ":focus-visible" || matches.call(this, selector);
+  });
+  await act(async () => tile(weapon().id).focus());
+  await wait(300);
+  expect(text(".tile-peek")).toContain(weapon().name);
+  expect(document.querySelector(".tile-peek")!.ariaHidden).not.toBe("false");
+  await click(tile(weapon().id));
+  await wait(300);
+  expect(document.querySelector(".tile-peek")).toBeNull();
+  expect(popup()).not.toBeNull();
 });
