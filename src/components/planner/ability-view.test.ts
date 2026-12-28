@@ -233,11 +233,14 @@ describe("ability history", () => {
   });
   it("counts typing a number as one step", () => {
     let state = commit(untouched, a);
-    for (const points of [1, 12]) state = commit(state, { ...a, points }, true);
+    state = commit(state, { ...a, points: 1 }, "first");
+    state = commit(state, { ...a, points: 12 }, "more");
     expect(undo(state).setup).toBe(a);
     // A later number is a step of its own.
-    state = commit(state, a);
-    state = commit(state, { ...a, points: 3 }, true);
-    expect(state.past).toHaveLength(4);
+    state = commit(state, { ...a, points: 3 }, "first");
+    expect(undo(state).setup?.points).toBe(12);
+    // So is a digit typed after an undo.
+    state = commit(undo(state), { ...a, points: 4 }, "more");
+    expect(undo(state).setup?.points).toBe(12);
   });
 });

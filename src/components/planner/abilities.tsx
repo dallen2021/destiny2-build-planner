@@ -136,9 +136,9 @@ export function Abilities({
       evaluation,
       find,
       apply: (plan, message) => put({ ...setup, plan }, message),
-      setPoints: (points) => {
+      setPoints: (points, typing) => {
         say("");
-        change((from) => commit(from, { ...setup, points }, true));
+        change((from) => commit(from, { ...setup, points }, typing));
       },
       undo: back,
     };

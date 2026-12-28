@@ -50,6 +50,8 @@ const linkOf = (board: Board, hash: number): Recommendation | undefined =>
 export function PointsField({ board }: { board: Board }) {
   const { points, setPoints } = board;
   const id = useId();
+  // Set on focus, since closing the screen from the field skips blur.
+  const fresh = useRef(true);
   const step = (by: number) =>
     setPoints(Math.max(0, Math.floor((points ?? 0) + by)));
   return (
@@ -72,9 +74,14 @@ export function PointsField({ board }: { board: Board }) {
           step={1}
           placeholder="?"
           value={points ?? ""}
-          onChange={(e) =>
-            setPoints(e.target.value === "" ? undefined : +e.target.value)
-          }
+          onFocus={() => (fresh.current = true)}
+          onChange={(e) => {
+            setPoints(
+              e.target.value === "" ? undefined : +e.target.value,
+              fresh.current ? "first" : "more",
+            );
+            fresh.current = false;
+          }}
         />
         <button
           className="ghost square"

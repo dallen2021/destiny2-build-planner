@@ -551,6 +551,46 @@ describe("the artifact", () => {
     await tab("Advice");
     expect(text(".champions")).toContain("BarrierNot checked, no points left");
   });
+  it("undoes a typed number, a button press and a later number one by one", async () => {
+    await start(prismaticHunter());
+    await tab("Artifact");
+    const field = () =>
+      document.querySelector<HTMLInputElement>(".points-field input")!;
+    const visit = async (...numbers: string[]) => {
+      await act(async () => field().focus());
+      for (const n of numbers) await type(".points-field input", n);
+    };
+    await visit("1", "12");
+    await act(async () => field().blur());
+    await press("One point more");
+    await press("One point more");
+    expect(field().value).toBe("14");
+    await press("Undo ability change");
+    expect(field().value).toBe("13");
+    await press("Undo ability change");
+    expect(field().value).toBe("12");
+    // A screen closed from the field never reports a blur.
+    await act(async () => field().focus());
+    await act(async () => {
+      document
+        .querySelector(".ability-screen")!
+        .dispatchEvent(new Event("cancel", { cancelable: true }));
+    });
+    await until(() => !document.querySelector(".ability-screen"));
+    await press(/^Subclass · /);
+    await tab("Artifact");
+    await visit("3", "30");
+    await press("Undo ability change");
+    expect(field().value).toBe("12");
+    await press("Undo ability change");
+    expect(field().value).toBe("");
+    // Two visits with nothing between them.
+    await visit("5");
+    await act(async () => field().blur());
+    await visit("6");
+    await press("Undo ability change");
+    expect(field().value).toBe("5");
+  });
   it("says that it is a simulation", async () => {
     await start(prismaticHunter());
     await tab("Artifact");

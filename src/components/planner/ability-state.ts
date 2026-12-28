@@ -16,19 +16,20 @@ export type AbilityTab = "subclass" | "artifact" | "advice" | "stats";
 export const untouched: Abilities = { setup: null, past: [] };
 const limit = 60;
 
-// Typing a number is one step, however many digits it takes.
+// Typing a number is one step, however many digits it takes. Its first digit
+// starts a new step, so two visits to the field stay apart.
 export function commit(
   from: Abilities,
   setup: Setup | null,
-  typing = false,
+  typing?: "first" | "more",
 ): Abilities {
   return {
     setup,
     past:
-      typing && from.typing
+      typing === "more" && from.typing
         ? from.past
         : [...from.past, from.setup].slice(-limit),
-    typing,
+    typing: !!typing,
   };
 }
 export function undo(from: Abilities): Abilities {

@@ -45,7 +45,8 @@ export type Board = {
   evaluation: Evaluation;
   find: Lookup;
   apply: (plan: AbilityPlan, said: string) => void;
-  setPoints: (points?: number) => void;
+  // Digits typed after the first one belong to the same change.
+  setPoints: (points?: number, typing?: "first" | "more") => void;
   undo?: () => void;
 };
 
