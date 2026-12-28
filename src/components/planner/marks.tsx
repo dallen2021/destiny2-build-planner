@@ -19,6 +19,8 @@ import { ammoIcons, weaponIcons } from "./game-icons";
 import { ClassIcon, GameImage, statesBeyond } from "./parts";
 import { frameOf } from "./vault-view";
 
+export { frameOf };
+
 // Bungie's own icons, from DestinyBreakerTypeDefinition.
 const breaker = "/common/destiny2_content/icons/DestinyBreakerTypeDefinition_";
 export const champions = {
