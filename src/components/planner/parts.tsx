@@ -1,6 +1,8 @@
 /* eslint-disable @next/next/no-img-element -- Bungie PNG layers are already sized and served from their CDN. */
 import { shownStat, unproven, whyUnproven, type StatRows } from "./stat-check";
 import {
+  useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -139,6 +141,28 @@ export function StatIcon({
       <GameImage path={asset(icon) ? icon : stat?.icon} />
     </span>
   );
+}
+// Escape closes what opened last. Without this it reaches the dialog around a
+// list, which closes and drops its unsaved edits.
+export function useEscape(open: boolean, close: () => void) {
+  const leave = useEffectEvent((e: Event) => {
+    if (e instanceof KeyboardEvent && (e.key !== "Escape" || e.isComposing))
+      return;
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+  });
+  useEffect(() => {
+    if (!open) return;
+    const listen = (e: Event) => leave(e);
+    // A phone's Back gesture only sends a cancel to the dialog.
+    document.addEventListener("keydown", listen, true);
+    document.addEventListener("cancel", listen, true);
+    return () => {
+      document.removeEventListener("keydown", listen, true);
+      document.removeEventListener("cancel", listen, true);
+    };
+  }, [open]);
 }
 export function useDialog() {
   const ref = useRef<HTMLDialogElement>(null);
@@ -308,7 +332,9 @@ export function GearSlot({
   // Tag and Champion icons, and the gear tier.
   marks?: { line: ReactNode; tier: ReactNode; champion?: string };
 }) {
-  const label = slot.replace(" Weapons", "");
+  // "Kinetic" and "Energy" name a slot. The damage type of a weapon can differ.
+  const label = slot.replace(" Weapons", " slot");
+  const element = item?.damageType.name && item.damageType.name + " damage";
   // The group already says these are weapons. Their type tells more.
   const kind = item?.kind === "weapon" && item.family;
   return (
@@ -328,6 +354,7 @@ export function GearSlot({
           (item?.power != null ? " · " + item.power + " Power" : "") +
           (kind ? " · " + kind : "") +
           (item?.gearTier ? " · Tier " + item.gearTier : "") +
+          (element ? " · " + element : "") +
           (marks?.champion ? " · " + marks.champion : "") +
           tags.map((t) => " · " + t).join("") +
           (pinned ? " · Pinned" : "") +
@@ -349,13 +376,18 @@ export function GearSlot({
         )}
         <span className="slot-text">
           <small>
-            <GameImage
-              // The live path is one this app does not load.
-              path={
-                game.damage[item?.damageType.name ?? ""]?.icon ??
-                item?.damageType.icon
-              }
-            />
+            {element && (
+              <span className="slot-element" title={element}>
+                <GameImage
+                  // The live path is one this app does not load.
+                  path={
+                    game.damage[item.damageType.name!]?.icon ??
+                    item.damageType.icon
+                  }
+                  fallback={item.damageType.name}
+                />
+              </span>
+            )}
             {item?.power != null && <b className="slot-power">{item.power}</b>}
             {marks?.line}
             {!kind && label}

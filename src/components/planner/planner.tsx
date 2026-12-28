@@ -85,7 +85,8 @@ import {
   champion,
   ChampionIcon,
   isGear,
-  tagIcons,
+  TagMark,
+  tagOrder,
   Tier,
   totalPower,
 } from "./marks";
@@ -128,7 +129,7 @@ import { goalSentence, hasRanks } from "./stat-ranks";
 import { Database } from "./database";
 import { readLocal } from "@/lib/planner/storage";
 import { order } from "@/lib/planner/gear";
-import { BuildDiff, Goals, Results } from "./optimize";
+import { BuildDiff, Goals, Results, type FormView } from "./optimize";
 import {
   applyMatch,
   detach,
@@ -686,8 +687,16 @@ function Workbench({
       return "Refresh your inventory to check your equipped subclass.";
   }
   // Goals left open to look at the abilities.
-  const [openGoals, keepGoals] = useState<Draft>();
+  const [openGoals, keepGoals] = useState<{ draft: Draft; view: FormView }>();
   const resume = useRef(false);
+  // Suggestions follow the targets being edited, less any that can't be read.
+  const edited = panel === "subclass" ? openGoals?.draft : undefined;
+  const abilityGoals = edited
+    ? {
+        ...edited,
+        targets: edited.targets.map((n) => (n >= 0 && n <= 200 ? n | 0 : 0)),
+      }
+    : draft;
   const collections = useCollections(hero, data, signedIn && !sample);
   const canPreview =
     preview &&
@@ -988,9 +997,11 @@ function Workbench({
     setPanel("goals");
   }
   // Fills the screen, so Back should close it like item detail.
-  function openAbilities(tab: AbilityTab) {
+  function openAbilities(tab: AbilityTab, from?: typeof openGoals) {
     setAbilityTab(tab);
     if (panel === "subclass") return;
+    keepGoals(from);
+    resume.current = !!from;
     window.history.pushState(
       { ...window.history.state, gearDetail: true, gearCard: false },
       "",
@@ -1216,7 +1227,7 @@ function Workbench({
         slot={s}
         active={slot === s}
         pinned={!!item && draft.pins.includes(item.id)}
-        tags={item && tagMap[item.id]}
+        tags={item && tagOrder(tagMap[item.id])}
         marks={
           item && {
             champion: champion(item),
@@ -1224,18 +1235,7 @@ function Workbench({
             line: (
               <>
                 <ChampionIcon type={champion(item)} />
-                {(tagMap[item.id] ?? []).slice(0, 1).map((tag) => {
-                  const Tag = tagIcons[tag];
-                  return (
-                    <Tag
-                      key={tag}
-                      size={14}
-                      // A star reads best as a solid one.
-                      fill={tag === "peak" ? "currentColor" : "none"}
-                      aria-hidden="true"
-                    />
-                  );
-                })}
+                <TagMark tags={tagMap[item.id]} size={14} />
               </>
             ),
           }
@@ -2048,7 +2048,7 @@ function Workbench({
               rows: verifiedRows,
               gear: checked,
             }}
-            goals={draft}
+            goals={abilityGoals}
             state={abilityPlan}
             problem={abilityProblem}
             change={changeAbilities}
@@ -2370,7 +2370,8 @@ function Workbench({
             {panel === "goals" && (
               <Goals
                 draft={draft}
-                start={openGoals}
+                start={openGoals?.draft}
+                view={openGoals?.view}
                 plan={plan}
                 current={verified}
                 draftRows={statRows}
@@ -2383,11 +2384,9 @@ function Workbench({
                   data.partial || data.manifestMissingDefinitionCount > 0
                 }
                 abilities={{ view: abilityView, problem: abilityProblem }}
-                editAbilities={(d) => {
-                  keepGoals(d);
-                  resume.current = true;
-                  openAbilities("subclass");
-                }}
+                editAbilities={(draft, view) =>
+                  openAbilities("subclass", { draft, view })
+                }
                 collections={
                   <CollectionsPart collections={collections} reload={reload} />
                 }

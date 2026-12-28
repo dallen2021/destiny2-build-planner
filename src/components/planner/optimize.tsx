@@ -1,5 +1,5 @@
 import { order } from "@/lib/planner/gear";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight,
   Check,
@@ -182,9 +182,14 @@ export function BuildDiff({
   );
 }
 
+export type FormView = { scroll: number; folds: boolean[] };
+const foldsIn = (dialog: Element) =>
+  Array.from(dialog.querySelectorAll("details"));
+
 export function Goals({
   draft,
   start = draft,
+  view,
   plan,
   current,
   draftRows,
@@ -202,6 +207,8 @@ export function Goals({
   draft: Draft;
   // Edits that were left open to look at the abilities.
   start?: Draft;
+  // How the form looked then. The abilities button had the focus.
+  view?: FormView;
   // The draft with the mods that are already in game. Those go as well.
   plan: Draft;
   current: number[];
@@ -216,11 +223,25 @@ export function Goals({
   partial: boolean;
   // The planned abilities, and why a search can't count them.
   abilities: { view: ReactNode; problem?: string };
-  editAbilities: (d: Draft) => void;
+  editAbilities: (d: Draft, view: FormView) => void;
   collections: ReactNode;
   onSave: (d: Draft, run: boolean) => void;
 }) {
   const [goal, set] = useState(start);
+  const toAbilities = useRef<HTMLButtonElement>(null);
+  const [resumed] = useState(view);
+  useEffect(() => {
+    const button = toAbilities.current;
+    if (!resumed || !button) return;
+    button.focus({ preventScroll: true });
+    const dialog = button.closest("dialog");
+    if (dialog) {
+      foldsIn(dialog).forEach((f, i) => (f.open = !!resumed.folds[i]));
+      dialog.scrollTop = resumed.scroll;
+    }
+    // The form can be shorter now, when something in it has changed.
+    button.scrollIntoView?.({ block: "nearest" });
+  }, [resumed]);
   const sets = bonuses(items);
   const valid = goal.targets.every(
     (n) => Number.isInteger(n) && n >= 0 && n <= 200,
@@ -401,7 +422,14 @@ export function Goals({
           <button
             type="button"
             className="text-link"
-            onClick={() => editAbilities(goal)}
+            ref={toAbilities}
+            onClick={(e) => {
+              const dialog = e.currentTarget.closest("dialog")!;
+              editAbilities(goal, {
+                scroll: dialog.scrollTop,
+                folds: foldsIn(dialog).map((f) => f.open),
+              });
+            }}
           >
             {abilities.view ? "Edit abilities" : "Plan abilities"}
             <ChevronRight size={15} aria-hidden="true" />
@@ -751,8 +779,8 @@ export function Results({
               onClick={() => choose(i)}
             >
               <strong>Option {i + 1}</strong>
+              <small>{outcome(m)}</small>
               <small>
-                {outcome(m)} ·{" "}
                 {
                   m.ids.filter((id) => !selected.some((s) => s.id === id))
                     .length

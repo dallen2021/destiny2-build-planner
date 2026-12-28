@@ -1088,6 +1088,51 @@ describe("a plan next to the rest of the planner", () => {
     expect(text(".goal-order strong")).toBe("Only Melee counts.");
     expect(text(".goal-abilities")).toContain("Planned abilities");
   });
+  it("suggests fragments for the targets being edited", async () => {
+    await start(setup());
+    await back();
+    await press("Edit targets");
+    await act(async () => find("Plan abilities")!.click());
+    await press("Suggest fragments");
+    expect(text(".suggest")).toContain("You haven’t set any yet");
+    // Back to the form, which keeps its edits.
+    await press("Set armor targets");
+    await until(() => document.querySelector(".goal-order"));
+    await act(async () =>
+      document
+        .querySelectorAll<HTMLInputElement>(
+          '[aria-label="Melee rank"] input',
+        )[1]
+        .click(),
+    );
+    await act(async () => find("Plan abilities")!.click());
+    await press("Suggest fragments");
+    expect(text(".suggest")).not.toContain("You haven’t set any yet");
+    await back();
+    await until(() => document.querySelector(".goal-order"));
+    // Edits that were dropped don't count for a later visit.
+    await act(async () =>
+      document
+        .querySelector<HTMLElement>('dialog [aria-label="Close"]')!
+        .click(),
+    );
+    await press(/^Subclass · /);
+    await press("Suggest fragments");
+    expect(text(".suggest")).toContain("You haven’t set any yet");
+  });
+  it("returns to the abilities button and the scroll position of the targets", async () => {
+    await start(setup());
+    await back();
+    await press("Edit targets");
+    document.querySelector("dialog")!.scrollTop = 420;
+    await act(async () => find("Plan abilities")!.click());
+    await until(() => document.querySelector(".ability-screen"));
+    await back();
+    await until(() => document.querySelector(".goal-order"));
+    await wait();
+    expect(document.activeElement!.textContent).toBe("Plan abilities");
+    expect(document.querySelector("dialog")!.scrollTop).toBe(420);
+  });
   it("closes with the browser's Back button", async () => {
     await start(setup());
     await act(async () => window.history.back());

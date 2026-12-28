@@ -1723,6 +1723,53 @@ describe("ranked stats and the armor pool", () => {
     expect(library()[0].draft.exoticHash).toBeUndefined();
   });
 
+  const escape = () =>
+    act(async () => {
+      const e = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      });
+      const at = document.activeElement!;
+      // The browser cancels the dialog unless the key press was used up.
+      if (at.dispatchEvent(e))
+        at.closest("dialog")?.dispatchEvent(
+          new Event("cancel", { cancelable: true }),
+        );
+    });
+
+  it("closes an open list with Escape before the dialog", async () => {
+    await open(entry("a"));
+    await press("Edit targets");
+    await pick("Weapons", 1);
+    const toggle = document.querySelector<HTMLElement>(".exotic-now button")!;
+    for (const from of [
+      toggle,
+      document.querySelector<HTMLElement>('[aria-label="Health minimum"]')!,
+    ]) {
+      await act(async () => toggle.click());
+      await act(async () => from.focus());
+      expect(document.querySelector(".exotic-list")).not.toBeNull();
+      await escape();
+      expect(document.querySelector(".exotic-list")).toBeNull();
+      expect(sentence()).toBe("Only Weapons counts.");
+      expect(document.activeElement).toBe(from);
+    }
+    const reason = Array.from(
+      document.querySelectorAll<HTMLElement>(".pool-reasons button"),
+    )[0];
+    await act(async () => {
+      reason.focus();
+      reason.click();
+    });
+    expect(document.querySelector(".pool-list")).not.toBeNull();
+    await escape();
+    expect(document.querySelector(".pool-list")).toBeNull();
+    expect(sentence()).toBe("Only Weapons counts.");
+    await escape();
+    expect(document.querySelector("dialog")).toBeNull();
+  });
+
   it("explains a required Exotic that is gone", async () => {
     await open(entry("a", { exoticHash: 12345 }));
     await press("Edit targets");
@@ -2247,5 +2294,94 @@ describe("importing builds", () => {
     const over = await choose([saved("b", "Second")], "x.json", MAX_FILE + 1);
     expect(over).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain("too large");
+  });
+});
+
+describe("marks on the planner's gear", () => {
+  const helmet = draft.selected.Helmet;
+  const star = (box: Element | null | undefined) =>
+    box?.querySelector(".tag-mark svg")?.getAttribute("class");
+  beforeEach(() =>
+    localStorage.setItem(
+      "d2bp:item-tags:v1:3:1000",
+      JSON.stringify({ [helmet]: ["build", "keep", "peak"] }),
+    ),
+  );
+
+  it("always shows the star in the slot and in the gear list", async () => {
+    await open(entry("a"));
+    await press("Browse Helmet");
+    const at = (kind: string) =>
+      document.querySelector(`${kind}[data-id="${helmet}"]`);
+    expect(star(at(".slot-open"))).toContain("lucide-star");
+    expect(star(at(".open-gear"))).toContain("lucide-star");
+  });
+
+  it("always shows the star in Vault Clean", async () => {
+    await open(entry("a"));
+    await press(/^Vault Clean/);
+    expect(
+      star(document.querySelector(`.open-gear[data-id="${helmet}"]`)),
+    ).toContain("lucide-star");
+  });
+
+  it("says when a stat total in the gear list is partial", async () => {
+    const piece = SAMPLE.items.find((i) => i.id === helmet)!;
+    const stats = piece.stats.filter((s) => s.name !== "Super");
+    items = SAMPLE.items.map((i) => (i === piece ? { ...i, stats } : i));
+    await open(entry("a"));
+    await press("Browse Helmet");
+    expect(text(`.open-gear[data-id="${helmet}"] .cell-info`)).toContain(
+      stats.reduce((n, s) => n + s.value, 0) + " from 5 of 6 stats",
+    );
+  });
+
+  it("tells the slot of a weapon from its element", async () => {
+    items = SAMPLE.items.map((i) =>
+      i.id === kinetic
+        ? {
+            ...i,
+            family: undefined,
+            damageType: { ...i.damageType, name: "Strand" },
+          }
+        : i,
+    );
+    await open(entry("a"));
+    const slot = document.querySelector(`.slot-open[data-id="${kinetic}"]`)!;
+    expect(slot.getAttribute("aria-label")).toContain(" · Strand damage");
+    expect(slot.querySelector("small")!.textContent).toContain("Kinetic slot");
+    expect(slot.querySelector<HTMLElement>(".slot-element")!.title).toBe(
+      "Strand damage",
+    );
+  });
+
+  it("compares the Power of the build with the equipped gear", async () => {
+    const other = SAMPLE.items.find(
+      (i) =>
+        i.slotName === "Helmet" &&
+        i.classType === hunter.classType &&
+        i.id !== helmet &&
+        i.rarity !== "Exotic",
+    )!;
+    const power = (n: number) => {
+      items = SAMPLE.items.map((i) =>
+        i.id === other.id ? { ...i, power: n } : i,
+      );
+    };
+    const selected = { ...draft.selected, Helmet: other.id };
+    const swapped = snapshot(
+      "a",
+      { ...draft, selected },
+      SAMPLE.items.filter((i) => Object.values(selected).includes(i.id)),
+      hunter.id,
+      SAMPLE.manifestVersion,
+      activeSubclass(SAMPLE.items, hunter.id),
+    );
+    power(440);
+    await open(swapped);
+    expect(text(".total-power")).toBe("405Total Power+5 from 400 equipped");
+    power(360);
+    await refresh(items);
+    expect(text(".total-power")).toBe("395Total Power−5 from 400 equipped");
   });
 });

@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Item } from "@/lib/planner/model";
+import { STATS, type Item } from "@/lib/planner/model";
 import { SAMPLE } from "@/lib/planner/sample";
 import { ItemPopup } from "./item-popup";
 import { champion } from "./marks";
@@ -935,4 +935,109 @@ it("shows a summary beside a focused tile", async () => {
   await wait(300);
   expect(document.querySelector(".tile-peek")).toBeNull();
   expect(popup()).not.toBeNull();
+});
+
+const tagKey = "d2bp:item-tags:v1:3:1000";
+const mark = (box: Element) =>
+  box.querySelector(".tag-mark svg")?.getAttribute("class");
+
+it("shows the star before any older tag, and hints at the rest", async () => {
+  const [a, b] = gear().filter((i) => i.location === "vault");
+  localStorage.setItem(
+    tagKey,
+    JSON.stringify({ [a.id]: ["keep", "infusion", "peak"], [b.id]: ["keep"] }),
+  );
+  await open();
+  await wait();
+  expect(mark(tile(a.id))).toContain("lucide-star");
+  expect(tile(a.id).querySelector(".tag-mark")!.hasAttribute("data-more")).toBe(
+    true,
+  );
+  expect(mark(tile(b.id))).toContain("lucide-thumbs-up");
+  expect(tile(b.id).querySelector(".tag-mark")!.hasAttribute("data-more")).toBe(
+    false,
+  );
+});
+
+// Opens the summary the way a keyboard does.
+async function summary(id: string) {
+  const matches = Element.prototype.matches;
+  vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+    this: Element,
+    selector: string,
+  ) {
+    return selector === ":focus-visible" || matches.call(this, selector);
+  });
+  await act(async () => tile(id).focus());
+  await wait(300);
+  return document.querySelector(".tile-peek")!;
+}
+const readings = (box: Element, row: string) =>
+  Array.from(box.querySelectorAll<HTMLElement>(row)).map((r) =>
+    r.textContent!.replace(/\s+/g, " ").trim(),
+  );
+const storedArmor = () =>
+  items.find((i) => i.kind === "armor" && i.location === "vault")!;
+function without(...names: string[]) {
+  const piece = storedArmor();
+  const kept = piece.stats
+    .filter((s) => !names.includes(s.name))
+    .map((s) => (s.name === "Weapons" ? { ...s, value: 34 } : s));
+  items = items.map((i) => (i === piece ? { ...i, stats: kept } : i));
+  return { ...piece, stats: kept };
+}
+
+it("fills a summary bar against the reported maximum", async () => {
+  const piece = without();
+  await open();
+  const box = await summary(piece.id);
+  const row = Array.from(box.querySelectorAll("dl > div")).find((r) =>
+    r.textContent!.startsWith("Weapons"),
+  )!;
+  expect(row.querySelector<HTMLElement>("i i")!.style.width).toBe("75.6%");
+  expect(readings(box, ".peek-total")).toEqual([
+    "Total" + piece.stats.reduce((n, s) => n + s.value, 0),
+  ]);
+});
+
+it("shows a dash and a partial total for a missing reading", async () => {
+  const piece = without("Grenade");
+  const sum = piece.stats.reduce((n, s) => n + s.value, 0);
+  await open();
+  const box = await summary(piece.id);
+  expect(readings(box, "dl > div")).toContain("Grenade—");
+  expect(readings(box, ".peek-total")).toEqual(["5 of 6 stats" + sum]);
+  await click(tile(piece.id));
+  expect(readings(popup()!, ".pop-stats > div")).toContain("Grenade—");
+  expect(readings(popup()!, ".pop-total")).toEqual(["5 of 6 stats" + sum]);
+});
+
+it("doesn’t add up armor without any reading", async () => {
+  const piece = without(...STATS);
+  await open();
+  const box = await summary(piece.id);
+  expect(readings(box, ".peek-total")).toEqual(["Total—"]);
+  await click(tile(piece.id));
+  expect(readings(popup()!, ".pop-total")).toEqual(["Total—"]);
+});
+
+it("puts the game’s icon beside a weapon stat, and none where it has none", async () => {
+  const w = items.find(
+    (i) =>
+      i.kind === "weapon" &&
+      i.location === "vault" &&
+      i.stats.some((s) => s.name === "Range") &&
+      i.stats.some((s) => s.name === "Zoom"),
+  )!;
+  await open();
+  const box = await summary(w.id);
+  expect(readings(box, "dl > div").join()).toContain("Range");
+  expect(readings(box, "dl > div").join()).not.toContain("Zoom");
+  await click(tile(w.id));
+  const row = (name: string) =>
+    Array.from(popup()!.querySelectorAll(".pop-stats > div")).find((r) =>
+      r.textContent!.startsWith(name),
+    )!;
+  expect(row("Range").querySelector("img")!.src).toContain("range");
+  expect(row("Zoom").querySelector("img")).toBeNull();
 });

@@ -12,15 +12,15 @@ import {
   ThumbsUp,
   Trash2,
 } from "lucide-react";
-import type { ItemTag } from "@/lib/destiny/tags";
+import { isItemTag, type ItemTag } from "@/lib/destiny/tags";
 import { game } from "@/lib/planner/gear";
 import { SLOTS, WEAPONS, type Item } from "@/lib/planner/model";
 import frames from "./champion-frames.json";
 import { ammoIcons, weaponIcons } from "./game-icons";
 import { ClassIcon, GameImage, statesBeyond } from "./parts";
-import { frameOf } from "./vault-view";
+import { frameOf, tagOrder } from "./vault-view";
 
-export { frameOf };
+export { frameOf, tagOrder };
 
 // Bungie's own icons, from DestinyBreakerTypeDefinition.
 const breaker = "/common/destiny2_content/icons/DestinyBreakerTypeDefinition_";
@@ -80,7 +80,7 @@ export function Tier({ item }: { item: Item }) {
     </span>
   ) : null;
 }
-export const tagIcons: Record<ItemTag, typeof Star> = {
+const tagIcons: Record<ItemTag, typeof Star> = {
   peak: Star,
   keep: ThumbsUp,
   review: Eye,
@@ -88,6 +88,33 @@ export const tagIcons: Record<ItemTag, typeof Star> = {
   infusion: ArrowUpFromDot,
   build: Layers,
 };
+export function TagIcon({ tag, size }: { tag: ItemTag; size: number }) {
+  const Icon = tagIcons[tag];
+  return (
+    <Icon
+      size={size}
+      strokeWidth={size < 13 ? 2.6 : undefined}
+      // A star reads best as a solid one.
+      fill={tag === "peak" ? "currentColor" : "none"}
+      aria-hidden="true"
+    />
+  );
+}
+// Room for one tag. A dot says that there are more, and the tooltip names them.
+export function TagMark({ tags, size }: { tags?: ItemTag[]; size: number }) {
+  const all = tagOrder(tags);
+  if (!all.length) return null;
+  return (
+    <span
+      className="tag-mark"
+      data-more={all.length > 1 || undefined}
+      title={"Tagged " + all.join(", ")}
+      aria-hidden="true"
+    >
+      <TagIcon tag={all[0]} size={size} />
+    </span>
+  );
+}
 
 // The game shows one number for a Guardian: the average of the eight pieces,
 // each with the same weight, rounded down. No number while one is unknown.
@@ -136,7 +163,6 @@ export function GroupMark({
     </span>
   );
   const art = weaponIcons[name] ?? ammoIcons[name];
-  const Tag = tagIcons[name as ItemTag];
   switch (by) {
     case "type":
     case "ammo":
@@ -179,7 +205,7 @@ export function GroupMark({
     case "tier":
       return item.gearTier ? <Tier item={item} /> : text;
     case "tag":
-      return Tag ? <Tag size={24} /> : text;
+      return isItemTag(name) ? <TagIcon tag={name} size={24} /> : text;
     default:
       return text;
   }
@@ -187,7 +213,7 @@ export function GroupMark({
 
 type FaceProps = {
   item: Item;
-  tag?: ItemTag;
+  tags?: ItemTag[];
   pinned: boolean;
   excluded: boolean;
   // Says that a Guardian wears it, where the place alone doesn’t.
@@ -196,14 +222,13 @@ type FaceProps = {
 // The art and the bar. A search changes neither, so typing leaves them alone.
 export const Face = memo(function Face({
   item,
-  tag,
+  tags,
   pinned,
   excluded,
   worn,
 }: FaceProps) {
   const gear = isGear(item);
   const { locked, crafted } = item.state;
-  const Tag = tag && tagIcons[tag];
   return (
     <>
       <span className="tile-art">
@@ -234,16 +259,10 @@ export const Face = memo(function Face({
       {(gear || item.quantity > 1) && (
         <span
           className="tile-bar"
-          data-tagged={!!Tag || undefined}
+          data-tagged={!!tags?.length || undefined}
           aria-hidden="true"
         >
-          {Tag && (
-            <Tag
-              size={11}
-              strokeWidth={2.6}
-              fill={tag === "peak" ? "currentColor" : "none"}
-            />
-          )}
+          <TagMark tags={tags} size={11} />
           <ChampionIcon type={champion(item)} />
           <ElementIcon item={item} />
           <b>{item.quantity > 1 ? item.quantity : item.power}</b>
@@ -253,11 +272,10 @@ export const Face = memo(function Face({
   );
 });
 
-type TileProps = Omit<FaceProps, "tag" | "worn"> & {
+type TileProps = Omit<FaceProps, "worn"> & {
   id: string;
   // Where it is, in words.
   place?: string;
-  tags?: ItemTag[];
   stop: boolean;
   isOpen: boolean;
   // Why it is faded.
@@ -304,7 +322,7 @@ export const Tile = memo(function Tile({
     pinned && "Pinned",
     excluded && "Excluded",
     saved && "Saved",
-    ...(tags ?? []),
+    ...tagOrder(tags),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -328,7 +346,7 @@ export const Tile = memo(function Tile({
       title={gear ? undefined : item.name}
       tabIndex={stop ? 0 : -1}
     >
-      <Face item={item} tag={tags?.[0]} pinned={pinned} excluded={excluded} />
+      <Face item={item} tags={tags} pinned={pinned} excluded={excluded} />
     </button>
   );
 });

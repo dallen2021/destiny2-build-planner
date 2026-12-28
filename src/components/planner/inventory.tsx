@@ -20,14 +20,17 @@ import {
 import { ITEM_TAGS, type ItemTagMap } from "@/lib/destiny/tags";
 import { reviewVault } from "@/lib/destiny/vault-clean";
 import {
+  reportedStat,
   SLOTS,
+  STATS,
   WEAPONS,
   setName,
   type Draft,
   type Item,
 } from "@/lib/planner/model";
 import { game, selectedRoll } from "@/lib/planner/gear";
-import { champion, champions, Face, type Champion } from "./marks";
+import { champion, champions, Face, tagOrder, type Champion } from "./marks";
+import { pieceTotal } from "./stat-check";
 import { GameImage, Select, statesBeyond } from "./parts";
 import { ammoTypes, elements } from "./vault-view";
 
@@ -223,6 +226,15 @@ export function moveFocus(
   } else return;
   e.preventDefault();
   next?.focus();
+}
+// The stat total, unless a reading is missing.
+function totalText(item: Item) {
+  const { label, value } = pieceTotal(
+    STATS.map((_, i) => reportedStat(item, i)),
+  );
+  return value === "—"
+    ? "No stats"
+    : value + (label === "Total" ? "" : " from " + label);
 }
 const chosenAfter = (filters: string[], v: string) =>
   filters.includes(v) ? filters.filter((f) => f !== v) : [...filters, v];
@@ -508,7 +520,7 @@ export function Inventory({
       pinned && "Pinned",
       draft.excluded.includes(i.id) && "Excluded",
       used.has(i.id) && "Saved",
-      ...(tags[i.id] ?? []).map(facetLabel),
+      ...tagOrder(tags[i.id]).map(facetLabel),
     ].filter((m): m is string => !!m);
     const hit = needle ? perkMatch(i, needle, active) : undefined;
     const hitText =
@@ -581,7 +593,7 @@ export function Inventory({
           >
             <Face
               item={i}
-              tag={tags[i.id]?.[0]}
+              tags={tags[i.id]}
               pinned={pinned}
               excluded={draft.excluded.includes(i.id)}
               worn={i.isEquipped}
@@ -594,7 +606,7 @@ export function Inventory({
             </strong>
             <small>
               {identify(i)}
-              {i.kind === "armor" ? " · " + i.statTotal : ""}
+              {i.kind === "armor" ? " · " + totalText(i) : ""}
               {!list && pinned && <Pin size={11} aria-hidden="true" />}
             </small>
             {hitText && <small className="hit">{hitText}</small>}

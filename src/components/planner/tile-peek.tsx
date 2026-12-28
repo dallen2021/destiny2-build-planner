@@ -7,17 +7,25 @@ import {
   type RefObject,
 } from "react";
 import type { ItemTag } from "@/lib/destiny/tags";
-import { order, selectedRoll } from "@/lib/planner/gear";
-import { setName, STATS, type Item } from "@/lib/planner/model";
+import {
+  armorHashes,
+  asset,
+  game,
+  order,
+  selectedRoll,
+} from "@/lib/planner/gear";
+import { reportedStat, setName, STATS, type Item } from "@/lib/planner/model";
 import {
   champion,
   ChampionIcon,
   ElementIcon,
   isGear,
-  tagIcons,
+  TagIcon,
+  tagOrder,
   Tier,
 } from "./marks";
 import { GameImage, StatIcon } from "./parts";
+import { pieceTotal } from "./stat-check";
 import { frameOf } from "./vault-view";
 
 // A summary of the tile the mouse rests on or the keyboard is at. It only
@@ -187,6 +195,18 @@ export function TilePeek({
   );
 }
 
+// The stats of a weapon that have an icon in game. Item detail lists them all.
+const barStats = (item: Item) =>
+  item.stats
+    .filter(
+      (s) =>
+        s.maximum &&
+        s.display !== "number" &&
+        asset(game.stats[s.hash]?.icon) &&
+        !/ Time$/.test(s.name),
+    )
+    .map((s) => ({ ...s, value: s.value as number | null }));
+
 function Summary({
   item,
   copies,
@@ -205,6 +225,15 @@ function Summary({
         // An empty socket is no perk.
         (p) => p.name !== frame?.name && !/^(Default|Empty) /.test(p.name),
       );
+  const stats = armor
+    ? order.map((n) => ({
+        hash: armorHashes[n] as number,
+        name: STATS[n] as string,
+        value: reportedStat(item, n),
+        maximum: item.stats.find((s) => s.hash === armorHashes[n])?.maximum,
+      }))
+    : barStats(item);
+  const total = pieceTotal(stats.map((s) => s.value));
   return (
     <>
       <header>
@@ -244,47 +273,51 @@ function Summary({
           {p.name}
         </p>
       ))}
-      {armor && (
+      {stats.length > 0 && (
         <dl>
-          {order.map((n) => {
-            const value =
-              item.stats.find((s) => s.name === STATS[n])?.value ?? 0;
-            return (
-              <div key={n}>
-                <dt>
-                  <StatIcon index={n} />
-                  {STATS[n]}
-                </dt>
-                <dd>{value}</dd>
+          {stats.map(({ hash, name, value, maximum }) => (
+            <div key={hash}>
+              <dt>
+                <StatIcon hash={hash} />
+                {name}
+              </dt>
+              <dd>{value ?? "—"}</dd>
+              {value !== null && !!maximum && (
                 <i>
                   <i
                     style={{
-                      width: Math.max(0, Math.min(100, value * 2)) + "%",
+                      width:
+                        Math.max(
+                          0,
+                          Math.min(
+                            100,
+                            Math.round((value * 1000) / maximum) / 10,
+                          ),
+                        ) + "%",
                     }}
                   />
                 </i>
-              </div>
-            );
-          })}
-          <div className="peek-total">
-            <dt>Total</dt>
-            <dd>{item.statTotal}</dd>
-          </div>
+              )}
+            </div>
+          ))}
+          {armor && (
+            <div className="peek-total">
+              <dt>{total.label}</dt>
+              <dd>{total.value}</dd>
+            </div>
+          )}
         </dl>
       )}
       {(setName(item) || copies > 1 || tags.length > 0) && (
         <footer>
           {setName(item) && <span>{setName(item)}</span>}
           {copies > 1 && <span>{copies} copies</span>}
-          {tags.map((tag) => {
-            const Mark = tagIcons[tag];
-            return (
-              <span key={tag}>
-                <Mark size={12} />
-                {tag}
-              </span>
-            );
-          })}
+          {tagOrder(tags).map((tag) => (
+            <span key={tag}>
+              <TagIcon tag={tag} size={12} />
+              {tag}
+            </span>
+          ))}
         </footer>
       )}
     </>

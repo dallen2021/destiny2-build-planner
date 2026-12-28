@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { ArmorCandidate, armorPool } from "@/lib/planner/armor-pool";
 import { SLOTS, type Item } from "@/lib/planner/model";
 import { Face } from "./exotic-picker";
+import { useEscape } from "./parts";
 import { listed } from "./stat-check";
 
 type Pool = ReturnType<typeof armorPool>;
@@ -81,9 +82,22 @@ export function PoolView({
     return list.length ? [{ reason, name, note, list }] : [];
   });
   const open = why.find((w) => w.reason === shown);
+  const [inside, enter] = useState(false);
+  const chips = useRef<HTMLDivElement>(null);
+  useEscape(inside && !!open, () => {
+    chips.current
+      ?.querySelector<HTMLElement>('[aria-pressed="true"]')
+      ?.focus({ preventScroll: true });
+    show(undefined);
+  });
   const others = owned.filter((r) => r.reason === "class").length;
   return (
-    <details className="fold pool" open={startOpen}>
+    <details
+      className="fold pool"
+      open={startOpen}
+      onFocus={() => enter(true)}
+      onBlur={() => enter(false)}
+    >
       <summary>
         Armor searched{" "}
         <small>
@@ -155,7 +169,7 @@ export function PoolView({
       {why.length > 0 && (
         <>
           <h4>Left out, and why</h4>
-          <div className="pool-reasons">
+          <div className="pool-reasons" ref={chips}>
             {why.map((w) => (
               <button
                 key={w.reason}

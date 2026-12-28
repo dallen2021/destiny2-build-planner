@@ -1,8 +1,8 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, Search, X } from "lucide-react";
 import type { armorPool } from "@/lib/planner/armor-pool";
 import { SLOTS } from "@/lib/planner/model";
-import { GameImage } from "./parts";
+import { GameImage, useEscape } from "./parts";
 
 export type ExoticChoice = ReturnType<typeof armorPool>["exotics"][number];
 export const ownedText = ({ owned, collections }: ExoticChoice) =>
@@ -40,7 +40,17 @@ export function ExoticPicker({
   const [open, show] = useState(false);
   const [query, search] = useState("");
   const toggle = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   const list = useId();
+  // It opens below its button, often under the bar at the foot of the dialog.
+  useEffect(() => {
+    if (open) box.current?.scrollIntoView?.({ block: "nearest" });
+  }, [open]);
+  useEscape(open, () => {
+    // Only what goes away has to hand its focus on.
+    if (box.current?.contains(document.activeElement)) toggle.current?.focus();
+    show(false);
+  });
   const chosen = exotics.find((e) => e.itemHash === value);
   const missing = value !== undefined && !chosen;
   const found = exotics
@@ -107,18 +117,7 @@ export function ExoticPicker({
         )}
       </div>
       {open && (
-        <div
-          id={list}
-          className="exotic-list"
-          onKeyDown={(e) => {
-            if (e.key !== "Escape") return;
-            // Closes the list and not the dialog around it.
-            e.preventDefault();
-            e.stopPropagation();
-            show(false);
-            toggle.current?.focus();
-          }}
-        >
+        <div id={list} className="exotic-list" ref={box}>
           {exotics.length > 8 && (
             <label className="finder">
               <Search size={16} aria-hidden="true" />

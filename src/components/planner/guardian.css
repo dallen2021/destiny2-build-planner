@@ -86,6 +86,9 @@
   width: 15px;
   height: 15px;
 }
+.planner .slot-element {
+  display: inline-flex;
+}
 .planner .slot-text small svg {
   color: var(--gold);
 }
