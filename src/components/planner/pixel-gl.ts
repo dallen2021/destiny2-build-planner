@@ -1,14 +1,16 @@
-import type { Jelly } from "./pixel-field";
 import {
-  looks,
+  chunkFragment,
+  chunkVertex,
+  copy,
   moteFragment,
   moteVertex,
   noise,
   quad,
   sceneShader,
 } from "./pixel-shaders";
-import { createQuality } from "./pixel-quality";
-import { scenes, type Theme } from "./pixel-scenes";
+import { createQuality, levels } from "./pixel-quality";
+import { looks, type Theme } from "./pixel-scenes";
+import { clamp, type Shatter } from "./pixel-shatter";
 
 // Draws the pixel scenes on the graphics card. One context serves the whole
 // page: the background shows its canvas and the thumbnails copy from it.
@@ -27,6 +29,41 @@ export type View = {
   // How far to dim behind titles and gear, from 0 to 1.
   dim: number;
 };
+
+// How a screen of some size sees a scene. coarse makes the blocks larger.
+export function frameView(
+  width: number,
+  height: number,
+  density = 1,
+  coarse = 1,
+): View {
+  const phone = width <= 720;
+  // Blocks cover whole screen pixels, or their sizes would beat.
+  const pixel =
+    Math.round(
+      Math.max(Math.round(2 * density), Math.round((width * density) / 760)) *
+        coarse,
+    ) / density;
+  // Scenes grow a little on large screens, like the Guardian does.
+  const scale = phone
+    ? 4.2
+    : 5 * clamp(Math.min(width / 1440, height / 860), 0.85, 1.7);
+  return {
+    cols: Math.max(1, Math.ceil(width / pixel)),
+    rows: Math.max(1, Math.ceil(height / pixel)),
+    pixel,
+    unit: pixel / scale,
+    focus: (width * middleOf(width)) / pixel,
+    place: placeOf(width),
+    phone,
+    dim: 1,
+  };
+}
+export const placeOf = (width: number): [number, number] =>
+  width <= 720 ? [0.3, 26] : [clamp(width / 1440, 0.72, 1), 0];
+export const middleOf = (width: number) =>
+  width <= 720 ? 0.2 : width > 1100 ? 0.37 : 0.5;
+
 export type Engine = NonNullable<ReturnType<typeof createEngine>>;
 
 const kinds = { star: 0, flake: 1, petal: 2, spark: 3 };
@@ -104,9 +141,12 @@ function createEngine() {
   const quality = createQuality(software);
   const changed = new Set<() => void>();
   // The last picture shown, kept to fade from.
-  let shown: { theme: Theme; jelly?: Jelly } | undefined;
+  let shown: Theme | undefined;
   let since = -Infinity;
-  let jellySize = "";
+  // What the intact picture behind flying chunks shows, to draw it no more often
+  // than the scene itself needs.
+  let kept = "";
+  let keptAt = 0;
   let lost = false;
   // Marks the end of the last frame, to learn when the card has finished it.
   let fence: WebGLSync | null = null;
@@ -143,7 +183,6 @@ function createEngine() {
       gl.UNSIGNED_BYTE,
       null,
     );
-    const jelly = texture(gl.LINEAR, gl.CLAMP_TO_EDGE);
     const calm = texture(gl.LINEAR, gl.CLAMP_TO_EDGE);
     gl.texImage2D(
       gl.TEXTURE_2D,
@@ -159,20 +198,31 @@ function createEngine() {
     const before = texture(gl.NEAREST, gl.CLAMP_TO_EDGE);
     const spare = texture(gl.NEAREST, gl.CLAMP_TO_EDGE);
     const small = texture(gl.NEAREST, gl.CLAMP_TO_EDGE);
+    const whole = texture(gl.NEAREST, gl.CLAMP_TO_EDGE);
     const frame = gl.createFramebuffer();
-    gl.bindVertexArray(gl.createVertexArray());
+    const chunks = gl.createBuffer();
+    const listed = gl.createVertexArray();
+    gl.bindVertexArray(listed);
+    gl.bindBuffer(gl.ARRAY_BUFFER, chunks);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+    const plain = gl.createVertexArray();
+    gl.bindVertexArray(plain);
     // Rows of three-byte colors and floats are always tightly packed here.
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     return {
       gl,
       parallel,
       tile,
-      jelly,
       calm,
       before,
       spare,
       small,
+      whole,
       frame,
+      chunks,
+      listed,
+      plain,
       tiled: false,
       programs: new Map<string, Program>(),
       tables: new Map<Theme, WebGLTexture | null>(),
@@ -215,6 +265,8 @@ function createEngine() {
     program("noise", quad, noise),
     program("motes", moteVertex, moteFragment),
     program(theme, quad, sceneShader(theme)),
+    program("chunks", chunkVertex, chunkFragment),
+    program("copy", quad, copy),
   ];
   // Programs compile in the background where the browser allows it.
   function status(theme: Theme) {
@@ -283,12 +335,20 @@ function createEngine() {
     );
   }
 
+  function bind({ program, spots }: Program) {
+    gl!.useProgram(program);
+    return (name: string) => {
+      if (!spots.has(name))
+        spots.set(name, gl!.getUniformLocation(program, name));
+      return spots.get(name)!;
+    };
+  }
+
   function render(
     theme: Theme,
     view: View,
     t: number,
     look: readonly [number, number],
-    jelly: Jelly | undefined,
     fade: number,
   ) {
     const g = gl!;
@@ -314,27 +374,18 @@ function createEngine() {
       g.deleteFramebuffer(once);
       resources.tiled = true;
     }
-    const { motes: style } = scenes[theme];
+    const { motes: style } = looks[theme].scene;
     const colors = table(theme);
     g.activeTexture(g.TEXTURE0);
     g.bindTexture(g.TEXTURE_2D, resources.tile);
-    g.activeTexture(g.TEXTURE1);
-    g.bindTexture(g.TEXTURE_2D, jelly ? resources.jelly : resources.calm);
     g.activeTexture(g.TEXTURE2);
     g.bindTexture(g.TEXTURE_2D, fade < 1 ? resources.before : resources.calm);
     g.activeTexture(g.TEXTURE3);
     g.bindTexture(g.TEXTURE_3D, colors);
     g.viewport(0, 0, view.cols, view.rows);
     for (const pass of [scene, motes]) {
-      const { program, spots } = pass;
-      const spot = (name: string) => {
-        if (!spots.has(name))
-          spots.set(name, g.getUniformLocation(program, name));
-        return spots.get(name)!;
-      };
-      g.useProgram(program);
+      const spot = bind(pass);
       g.uniform1i(spot("noise"), 0);
-      g.uniform1i(spot("jelly"), 1);
       g.uniform1i(spot("before"), 2);
       g.uniform1i(spot("colors"), 3);
       g.uniform2f(spot("size"), view.cols, view.rows);
@@ -344,7 +395,6 @@ function createEngine() {
       g.uniform1f(spot("unit"), view.unit);
       g.uniform1f(spot("pixel"), view.pixel);
       g.uniform1f(spot("t"), t);
-      g.uniform1f(spot("cell"), jelly ? view.cols / jelly.cols : 0);
       g.uniform1f(spot("phone"), view.phone ? 1 : 0);
       g.uniform1f(spot("dim"), view.dim);
       if (pass === scene) {
@@ -374,13 +424,42 @@ function createEngine() {
     }
   }
 
+  // Shows the picture with some of its chunks out of place.
+  function scatter(theme: Theme, view: View, pieces: Shatter) {
+    const g = gl!;
+    const { chunks, listed, plain, whole } = resources;
+    const { cols, rows } = view;
+    target(null);
+    g.viewport(0, 0, cols, rows);
+    g.activeTexture(g.TEXTURE1);
+    g.bindTexture(g.TEXTURE_2D, whole);
+    const [, , , moved, same] = parts(theme);
+    // Not a blit. In Chrome a blit alone left the rest of the canvas black after
+    // the frame before it had been shown.
+    g.uniform1i(bind(same)("whole"), 1);
+    g.drawArrays(g.TRIANGLES, 0, 3);
+    g.bindVertexArray(listed);
+    g.bindBuffer(g.ARRAY_BUFFER, chunks);
+    g.bufferData(g.ARRAY_BUFFER, pieces.pack(), g.STREAM_DRAW);
+    const spot = bind(moved);
+    g.uniform1i(spot("whole"), 1);
+    g.uniform2f(spot("size"), cols, rows);
+    g.uniform1f(spot("part"), pieces.part);
+    // Every hole first, or one could cover a chunk that has landed on it.
+    for (const hole of [1, 0]) {
+      g.uniform1f(spot("hole"), hole);
+      g.drawArrays(g.POINTS, 0, pieces.count);
+    }
+    g.bindVertexArray(plain);
+  }
+
   // Shows the scene. Says whether it could, and whether it is still fading in.
   function draw(
     theme: Theme,
     view: View,
     t: number,
     look: readonly [number, number] = [0, 0],
-    jelly?: Jelly,
+    pieces?: Shatter,
     fades = false,
   ) {
     if (lost || status(theme) !== "ready") return false;
@@ -389,12 +468,12 @@ function createEngine() {
       canvas.height = view.rows;
       since = -Infinity;
     }
-    if (shown?.theme !== theme) {
+    if (shown !== theme) {
       if (fades) {
         // A change in the middle of another starts from the mix on screen.
         const { before, spare } = resources;
         target(spare, view.cols, view.rows);
-        if (shown) render(shown.theme, view, t, look, shown.jelly, progress());
+        if (shown) render(shown, view, t, look, progress());
         else {
           gl!.clearColor(10 / 255, 15 / 255, 28 / 255, 1);
           gl!.clear(gl!.COLOR_BUFFER_BIT);
@@ -405,40 +484,25 @@ function createEngine() {
       }
     }
     if (!fades) since = -Infinity;
-    const awake = jelly?.awake ? jelly : undefined;
-    if (awake) {
-      const key = awake.cols + "x" + awake.rows;
-      gl!.activeTexture(gl!.TEXTURE1);
-      gl!.bindTexture(gl!.TEXTURE_2D, resources.jelly);
-      if (jellySize !== key) {
-        gl!.texImage2D(
-          gl!.TEXTURE_2D,
-          0,
-          gl!.RGBA16F,
-          awake.cols,
-          awake.rows,
-          0,
-          gl!.RGBA,
-          gl!.FLOAT,
-          awake.pack(),
-        );
-        jellySize = key;
-      } else
-        gl!.texSubImage2D(
-          gl!.TEXTURE_2D,
-          0,
-          0,
-          0,
-          awake.cols,
-          awake.rows,
-          gl!.RGBA,
-          gl!.FLOAT,
-          awake.pack(),
-        );
+    const fade = progress();
+    if (pieces?.awake) {
+      const key = [theme, view.cols, view.rows].join();
+      const age = Math.abs(t - keptAt) * 1000;
+      const anew = kept !== key;
+      if (anew || fade < 1 || age > levels[quality.level].frame - 9) {
+        target(resources.whole, ...(anew ? [view.cols, view.rows] : []));
+        render(theme, view, t, look, fade);
+        // The last picture of a fade is not finished yet.
+        kept = fade < 1 ? "" : key;
+        keptAt = t;
+      } else target(resources.whole);
+      scatter(theme, view, pieces);
+    } else {
+      kept = "";
+      target(null);
+      render(theme, view, t, look, fade);
     }
-    target(null);
-    render(theme, view, t, look, awake, progress());
-    shown = { theme, jelly: awake };
+    shown = theme;
     if (fence) gl!.deleteSync(fence);
     fence = gl!.fenceSync(gl!.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl!.flush();
@@ -474,7 +538,7 @@ function createEngine() {
     if (lost || status(theme) !== "ready") return;
     const { cols, rows } = view;
     target(resources.small, cols, rows);
-    render(theme, view, t, [0, 0], undefined, 1);
+    render(theme, view, t, [0, 0], 1);
     const pixels = new Uint8ClampedArray(cols * rows * 4);
     gl!.readPixels(0, 0, cols, rows, gl!.RGBA, gl!.UNSIGNED_BYTE, pixels);
     target(null);
@@ -496,7 +560,7 @@ function createEngine() {
   function restore() {
     resources = setup(gl!);
     shown = undefined;
-    jellySize = "";
+    kept = "";
     lost = false;
     quality.reset();
     changed.forEach((f) => f());
@@ -511,10 +575,12 @@ function createEngine() {
     changed.clear();
     canvas.remove();
     lost = true;
-    const { tile, jelly, calm, before, spare, small } = resources;
-    const { frame, programs, tables } = resources;
-    for (const texture of [tile, jelly, calm, before, spare, small])
+    const { tile, calm, before, spare, small, whole } = resources;
+    const { frame, chunks, listed, plain, programs, tables } = resources;
+    for (const texture of [tile, calm, before, spare, small, whole])
       gl!.deleteTexture(texture);
+    gl!.deleteBuffer(chunks);
+    for (const list of [listed, plain]) gl!.deleteVertexArray(list);
     for (const texture of tables.values()) gl!.deleteTexture(texture);
     for (const { program } of programs.values()) gl!.deleteProgram(program);
     gl!.deleteFramebuffer(frame);

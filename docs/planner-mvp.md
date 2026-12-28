@@ -42,17 +42,18 @@ production credentials separate.
 
 ### Rendering and motion
 
-The background is drawn live on a small 2D canvas and scaled up into pixel
-blocks. `pixel-scenes.ts` holds the colors, clouds and world for all nine
-scenes. `pixel-field.ts` draws a scene and moves its blocks. `horizon.tsx`
-sizes it to the screen and connects the mouse. Moving the mouse pushes the
-picture, dragging stretches it, and it springs back. Buttons, gear and panels
+The background is drawn live on a small canvas and scaled up into pixel
+blocks. Each of the ten scenes has its own file in `pixel-looks/`.
+`horizon.tsx` sizes it to the screen and connects the mouse. Moving the mouse
+breaks the picture into chunks that scatter, then drift back and snap in. A
+click bursts a larger area and a drag tears a trail. Buttons, gear and panels
 keep their own clicks and drags. Dragging the Guardian only turns it. Dragging
-the space beside it turns it and stretches the picture. Only the 3D viewer needs WebGL.
+the space beside it turns it and tears the picture.
 
-Every scene animates by default. Pause holds the current frame, turns off the
-mouse effects and saves the motion preference. A reduced motion setting
-prevents autoplay. Scenes brighten around the Guardian and stay dim behind
+Every scene animates by default. Pause holds the current frame and saves the
+motion preference. The Interactive switch in the theme picker turns the mouse
+effects off or on, whether or not the scene is playing. A reduced motion setting
+starts with both off. Scenes brighten around the Guardian and stay dim behind
 text, so check text contrast after changing a scene's colors.
 
 A shared link like `/?theme=starfall` shows the scene without changing a

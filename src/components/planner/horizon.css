@@ -84,6 +84,21 @@
   gap: 7px;
   padding-top: 5px;
 }
+/* With an odd number in a group, the first takes a whole row. */
+.planner .theme-picker .theme-group button:first-of-type:nth-last-of-type(odd) {
+  display: grid;
+  grid-column: 1/-1;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.planner
+  .theme-picker
+  .theme-group
+  button:first-of-type:nth-last-of-type(odd)
+  > span {
+  align-self: center;
+  padding: 0;
+}
 .planner .theme-picker .theme-panel > button {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -93,9 +108,61 @@
   align-self: center;
   padding: 0;
 }
+/* The switch sits above the pictures and looks like the game's settings. */
+.planner .theme-picker .theme-panel > .theme-switch {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.planner .theme-picker .theme-panel > .theme-switch > span {
+  display: block;
+  padding: 0;
+}
+.planner .theme-switch strong,
+.planner .theme-switch small {
+  display: block;
+}
+.planner .theme-switch strong {
+  font-weight: 560;
+}
+.planner .theme-switch small {
+  color: var(--soft);
+  font-size: 12.5px;
+}
+.planner .theme-switch i {
+  position: relative;
+  flex: none;
+  width: 42px;
+  height: 22px;
+  border: 1px solid var(--line-strong);
+}
+.planner .theme-switch i::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: 16px;
+  background: var(--soft);
+  transition: transform 0.15s;
+}
+.planner .theme-switch[aria-checked="true"] i {
+  border-color: var(--gold);
+  background: #d9b36a2e;
+}
+.planner .theme-switch[aria-checked="true"] i::before {
+  background: var(--gold);
+  transform: translateX(18px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .planner .theme-switch i::before {
+    transition: none;
+  }
+}
 /* Dragging the scene must not select the page's text. */
-[data-stretching] .planner,
-[data-stretching] .planner * {
+[data-tearing] .planner,
+[data-tearing] .planner * {
   user-select: none;
   cursor: grabbing;
 }

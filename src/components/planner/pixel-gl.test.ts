@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createJelly } from "./pixel-field";
 import {
   borrowEngine,
   colorTable,
+  frameView,
   returnEngine,
   type Engine,
   type View,
 } from "./pixel-gl";
-import { looks } from "./pixel-shaders";
-import { scenes, themes } from "./pixel-scenes";
+import { looks, themes, type Theme } from "./pixel-scenes";
+import { createShatter } from "./pixel-shatter";
 
 const view: View = {
   cols: 64,
@@ -86,11 +86,11 @@ it("snaps every mixed color to one from the palette", () => {
 });
 
 it.each(themes.map((t) => t.id))("has a scene and a palette for %s", (id) => {
-  const { palette, paint } = looks[id];
+  const { palette, paint, scene } = looks[id];
   for (const ramp of palette)
     expect(ramp).toMatch(/^#[0-9a-f]{6}( #[0-9a-f]{6})*$/);
   expect(paint).toContain("vec3 scene(vec2 p)");
-  expect(scenes[id].motes.colors.split(" ")).toHaveLength(3);
+  expect(scene.motes.colors.split(" ")).toHaveLength(3);
 });
 
 it("offers no engine without WebGL or with a context that does not work", () => {
@@ -120,26 +120,49 @@ it("shares one context and drops it only after the last user has left", () => {
   vi.runAllTimers();
   expect(count("loseContext")).toBe(1);
   expect(count("deleteTexture")).toBe(7);
-  expect(count("deleteProgram")).toBe(3);
+  expect(count("deleteProgram")).toBe(5);
   expect(first.lost).toBe(true);
   expect(borrow()).not.toBe(first);
 });
 
-it("sends the jelly only while it moves", () => {
-  const { gl, count } = fakeGl();
+it("draws flying chunks over a picture that it does not redraw each time", () => {
+  const { gl, calls } = fakeGl();
   offer(gl);
   const engine = borrow()!;
-  const jelly = createJelly({ cols: 20, rows: 12, fps: 60 });
-  const uploads = () => count("texSubImage2D");
-  engine.draw("europa", view, 1, [0, 0], jelly);
-  expect(uploads()).toBe(0);
-  jelly.burst(10, 6, 7);
-  engine.draw("europa", view, 1, [0, 0], jelly);
-  engine.draw("europa", view, 1, [0, 0], jelly);
-  expect(uploads()).toBe(1);
-  while (jelly.awake) jelly.step();
-  engine.draw("europa", view, 1, [0, 0], jelly);
-  expect(uploads()).toBe(1);
+  const pieces = createShatter({ cols: 20, rows: 12, part: 4 });
+  // Every scene is drawn with its motes, and every copy of one with its chunks.
+  const drawn = () =>
+    calls
+      .filter(([n]) => n === "drawArrays")
+      .map(([, kind]) => (kind === "TRIANGLES" ? "full" : "points"))
+      .join(" ");
+  const next = (theme: Theme, t: number) => {
+    calls.length = 0;
+    engine.draw(theme, view, t, [0, 0], pieces);
+    return drawn();
+  };
+  const scene = "full points";
+  const chunks = "full points points";
+  next("europa", 1);
+  expect(next("europa", 1)).toBe(scene);
+  pieces.burst(10, 6, 5);
+  expect(next("europa", 1)).toBe(scene + " " + chunks);
+  expect(calls).toContainEqual(["drawArrays", "POINTS", 0, pieces.count]);
+  // The scene keeps its calm pace while chunks move faster.
+  expect(next("europa", 1.016)).toBe(chunks);
+  expect(next("europa", 1.033)).toBe(scene + " " + chunks);
+  expect(next("nessus", 1.033)).toBe(scene + " " + chunks);
+  while (pieces.awake) pieces.step();
+  expect(next("nessus", 1.033)).toBe(scene);
+});
+
+it("sizes blocks to whole screen pixels", () => {
+  for (const density of [1, 1.25, 1.5, 2]) {
+    const { pixel, cols } = frameView(1440, 900, density);
+    expect((pixel * density) % 1).toBeCloseTo(0);
+    expect(cols * pixel).toBeGreaterThanOrEqual(1440);
+  }
+  expect(frameView(390, 844).phone).toBe(true);
 });
 
 it("fades between themes only when asked to", () => {
@@ -173,8 +196,6 @@ it("starts a new fade from the mix on screen", () => {
   offer(gl);
   const engine = borrow()!;
   const now = vi.spyOn(performance, "now").mockReturnValue(1000);
-  const jelly = createJelly({ cols: 20, rows: 12, fps: 60 });
-  jelly.burst(10, 6, 7);
   // Uniforms are looked up by name, so the fade can be read back.
   Object.assign(gl, { getUniformLocation: (_: unknown, name: string) => name });
   const drawn = (name: string) =>
@@ -182,14 +203,13 @@ it("starts a new fade from the mix on screen", () => {
       .filter(([call, at]) => call === "uniform1f" && at === name)
       .map((c) => c[2]);
   engine.draw("red-sands", view, 1);
-  engine.draw("europa", view, 1, [0, 0], jelly, true);
+  engine.draw("europa", view, 1, [0, 0], undefined, true);
   now.mockReturnValue(1140);
-  engine.draw("europa", view, 1, [0, 0], jelly, true);
+  engine.draw("europa", view, 1, [0, 0], undefined, true);
   calls.length = 0;
   engine.draw("red-sands", view, 1, [0, 0], undefined, true);
-  // First the half-faded mix with its stretch, then the next theme over it.
+  // First the half-faded mix, then the next theme over it.
   expect(drawn("fade")).toEqual([0.5, 0]);
-  expect(drawn("cell")[0]).toBeGreaterThan(0);
   const textures = calls.filter(([call]) => call === "framebufferTexture2D");
   expect(textures).toHaveLength(1);
 });
