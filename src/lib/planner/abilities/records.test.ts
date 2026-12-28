@@ -11,6 +11,7 @@ import { baseDraft, type Draft } from "../model";
 import { SAMPLE } from "../sample";
 import { readLocal } from "../storage";
 import {
+  abilityDraftFailure,
   createPlan,
   evaluatePlan,
   openAbilityDraft,
@@ -173,6 +174,76 @@ describe("ability plans saved with gear", () => {
 
 describe("working copy", () => {
   const open = () => openAbilityDraft(localStorage, SAMPLE, hero.id);
+  function failure(run: () => void) {
+    try {
+      run();
+    } catch (error) {
+      return abilityDraftFailure(error);
+    }
+    throw Error("Expected an ability draft failure");
+  }
+  it.each(["{broken", JSON.stringify(choices())])(
+    "replaces in one write and preserves the exact prior bytes on quota failure %#",
+    (old) => {
+      const { key } = open();
+      localStorage.setItem(key, old);
+      const copy = open();
+      const next = { ...choices(), artifactPoints: 5 };
+      const remove = vi.spyOn(Storage.prototype, "removeItem");
+      const set = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementationOnce(() => {
+          throw new DOMException("Quota", "QuotaExceededError");
+        });
+      expect(failure(() => copy.replace(next))).toBe("full");
+      expect(localStorage.getItem(key)).toBe(old);
+      copy.replace(next);
+      expect(open().initial).toEqual({ status: "stored", value: next });
+      expect(set).toHaveBeenCalledTimes(2);
+      expect(remove).not.toHaveBeenCalled();
+      copy.save(choices());
+      copy.clear();
+      expect(open().initial.status).toBe("none");
+    },
+  );
+  it("keeps unreadable bytes through routine saves and rejects stale recovery", () => {
+    const { key } = open();
+    localStorage.setItem(key, "{");
+    const first = open();
+    expect(failure(() => first.save(choices()))).toBe("unreadable");
+    expect(localStorage.getItem(key)).toBe("{");
+    const other = { ...choices(), artifactPoints: 7 };
+    open().replace(other);
+    expect(failure(() => first.replace(choices()))).toBe("changed");
+    expect(failure(() => first.clear())).toBe("changed");
+    expect(open().initial).toEqual({ status: "stored", value: other });
+  });
+  it("rejects a wrong class or invalid replacement before writing", () => {
+    const copy = open();
+    copy.save(choices());
+    const other = choices();
+    other.plan.classType = hero.classType === 0 ? 1 : 0;
+    const bad = { ...choices(), artifactPoints: -1 };
+    const write = vi.spyOn(Storage.prototype, "setItem");
+    expect(failure(() => copy.replace(other))).toBe("invalid");
+    expect(failure(() => copy.replace(bad))).toBe("invalid");
+    expect(failure(() => copy.save(bad))).toBe("invalid");
+    expect(write).not.toHaveBeenCalled();
+    expect(open().initial).toEqual({ status: "stored", value: choices() });
+  });
+  it("distinguishes storage denial from quota and conflicts without reading again", () => {
+    const copy = open();
+    const get = vi
+      .spyOn(Storage.prototype, "getItem")
+      .mockImplementationOnce(() => {
+        throw new DOMException("Denied", "SecurityError");
+      });
+    expect(failure(() => copy.save(choices()))).toBe("unavailable");
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(abilityDraftFailure(Error("Quota"))).toBe("unavailable");
+    copy.save(choices());
+    expect(open().initial.status).toBe("stored");
+  });
   it("isolates Guardians and memberships, including sample and adjacent 64-bit account IDs", () => {
     const first = open();
     expect(first.initial.status).toBe("none");
