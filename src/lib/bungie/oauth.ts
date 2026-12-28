@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { BungieApiError, bungieRetryDelay } from "./client";
 
 export const BUNGIE_AUTHORIZATION_URL =
   "https://www.bungie.net/en/OAuth/Authorize";
@@ -24,6 +25,7 @@ export type BungieTokenResponse = {
   expires_in: number;
   refresh_expires_in?: number;
   membership_id?: string;
+  // Optional metadata only. A normal token response can omit this.
   scope?: string;
 };
 
@@ -58,12 +60,6 @@ export function normalizeOAuthScopes(
     .filter(Boolean);
 }
 
-export function hasMoveEquipScope(
-  scopes: string | readonly string[] | undefined,
-): boolean {
-  return normalizeOAuthScopes(scopes).includes("MoveEquipDestinyItems");
-}
-
 export async function exchangeAuthorizationCode({
   apiKey,
   clientId,
@@ -92,6 +88,8 @@ export async function requestToken(
 ): Promise<BungieTokenResponse> {
   const response = await fetch(BUNGIE_TOKEN_URL, {
     method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(10_000),
     cache: "no-store",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
@@ -99,9 +97,20 @@ export async function requestToken(
     },
     body: new URLSearchParams(form),
   });
-  if (!response.ok) throw new Error("Token exchange failed");
+  if (!response.ok)
+    throw new BungieApiError(
+      "Token exchange failed",
+      response.status,
+      undefined,
+      bungieRetryDelay(response),
+    );
   const token = (await response.json()) as BungieTokenResponse;
-  if (!token.access_token || !(token.expires_in > 0))
+  if (
+    typeof token.access_token !== "string" ||
+    !token.access_token ||
+    !Number.isFinite(token.expires_in) ||
+    !(token.expires_in > 0)
+  )
     throw new Error("Incomplete token");
   return token;
 }
