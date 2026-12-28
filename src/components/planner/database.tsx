@@ -258,6 +258,7 @@ function StageFacts({ row, detail }: { row: Row; detail?: Detail }) {
         </div>
       )}
       <p className="flavor">{item?.flavor}</p>
+      {detail?.source && <p className="source">{detail.source}</p>}
     </>
   );
 }
@@ -1057,6 +1058,7 @@ export function Database({
             open,
             from,
             versions: data.versions,
+            source: data.source,
             roll,
             owned,
             onRoll: (mods) =>

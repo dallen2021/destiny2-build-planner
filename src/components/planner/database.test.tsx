@@ -2,10 +2,18 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { catalogDetail, catalogSearch } from "@/lib/planner/catalog";
+import {
+  catalogDetail,
+  catalogIndex,
+  catalogSearch,
+} from "@/lib/planner/catalog";
+import { createCatalogSearch } from "@/lib/planner/catalog-search";
 import type { Item } from "@/lib/planner/model";
 import {
   details,
+  dropIndex,
+  loadIndex,
+  matches,
   noFilters,
   plan,
   rarities,
@@ -32,6 +40,8 @@ let broken: string;
 // While set, answers wait until answer() is called.
 let asked: Promise<void> | undefined;
 let answer: () => void;
+// Whether the browser gets its own copy of the Database.
+let indexed: boolean;
 let calls: URLSearchParams[];
 const text = (selector: string) =>
   document.querySelector(selector)?.textContent?.replace(/\s+/g, " ") ?? "";
@@ -95,12 +105,15 @@ async function open(search = "") {
 const holdAnswers = () => {
   asked = new Promise((done) => (answer = done));
 };
-const searchCalls = () => calls.filter((c) => !c.has("hash"));
+const searchCalls = () =>
+  calls.filter((c) => !c.has("hash") && !c.has("index"));
 
 beforeEach(() => {
   wide = true;
   offline = false;
   broken = "";
+  indexed = false;
+  dropIndex();
   asked = undefined;
   calls = [];
   searches.clear();
@@ -125,6 +138,10 @@ beforeEach(() => {
     if (init?.signal?.aborted) throw new DOMException("", "AbortError");
     if (offline || (broken && params.get("offset") === broken))
       return Response.json({}, { status: 500 });
+    if (params.has("index"))
+      return indexed
+        ? Response.json(catalogIndex())
+        : Response.json({}, { status: 409 });
     const hash = params.get("hash");
     return Response.json(
       hash
@@ -399,6 +416,90 @@ describe("Database list, on a bad day", () => {
         (b) => b.textContent,
       ),
     ).toEqual(types);
+  });
+});
+
+describe("Database search in the browser", () => {
+  it("answers each letter at once, without the server", async () => {
+    indexed = true;
+    await open();
+    await act(loadIndex);
+    calls = [];
+    for (const typed of ["t", "tr", "trust"])
+      await fill("Search Database", typed);
+    expect(text(".entry strong")).toBe("Trust");
+    await fill("Items per page", "200");
+    await fill("Search Database", "");
+    expect(rows()).toHaveLength(200);
+    await press(/^Next page/);
+    expect(text(".browser-foot")).toContain("201–400 of 8,237");
+    expect(searchCalls()).toEqual([]);
+  });
+
+  it("finds what the server finds, in the same order", async () => {
+    const run = createCatalogSearch(catalogIndex());
+    for (const wanted of [
+      {},
+      { text: "fatebringer" },
+      { element: "Solar", type: "Hand Cannon" },
+      { kind: "armor", class: "Titan" },
+      { perks: "firefly, explosive payload" },
+    ]) {
+      const req = request({ ...noFilters, ...wanted });
+      const all = matches(run, req);
+      const params = new URLSearchParams(req.key);
+      const perks = params.get("perks")!.split(",").filter(Boolean);
+      const page = catalogSearch(
+        params.get("q")!,
+        perks,
+        params.get("kind")!,
+        0,
+      );
+      expect(all.count).toBe(page.count);
+      expect(all.rows.slice(0, 40)).toEqual(page.results);
+    }
+    const fusion = matches(
+      run,
+      request({ ...noFilters, type: "Fusion Rifle" }),
+    );
+    expect(new Set(fusion.rows.map((r) => r.type))).toEqual(
+      new Set(["Fusion Rifle"]),
+    );
+  });
+
+  it("says where an item comes from", async () => {
+    const { source } = catalogDetail(ODDS)!;
+    expect(source).toBeTruthy();
+    await open("&item=" + ODDS);
+    await until(() => text(".item-screen .source") === source);
+  });
+
+  it("takes over when the server stops answering", async () => {
+    await open();
+    offline = true;
+    await fill("Search Database", "sunshot");
+    await until(() => text(".blank").includes("Couldn’t load"));
+    offline = false;
+    indexed = true;
+    await press(/^Retry/);
+    await until(() => text(".entry strong") === "Sunshot");
+  });
+
+  it("asks again without a version the server no longer has", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      asked.push(url);
+      return url.includes("version=")
+        ? Response.json({}, { status: 409 })
+        : Response.json({ ok: true });
+    });
+    const store = new Store<unknown>(2);
+    store.hold("hash=1&version=old");
+    await until(() => store.peek("hash=1&version=old"));
+    expect(asked).toEqual([
+      "/api/destiny/catalog?hash=1&version=old",
+      "/api/destiny/catalog?hash=1",
+    ]);
   });
 });
 
