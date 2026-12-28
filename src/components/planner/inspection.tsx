@@ -35,7 +35,7 @@ import { GameImage, Icon, Select, statesBeyond, useDialog } from "./parts";
 import { Comparison, ItemStats } from "./item-stats";
 import { addPicks, overlay, sameMods, touched } from "./draft-changes";
 import { StatReasons } from "./stat-check";
-import { useSocketBoard } from "./socket-board";
+import { convertRoll, hasEnhanced, useSocketBoard } from "./socket-board";
 import { champion, ChampionIcon, ElementIcon } from "./marks";
 import { AmmoIcon, GlyphFilter, TypeIcon } from "./type-icon";
 import { growPage, type Origin } from "./zoom";
@@ -286,7 +286,10 @@ export function Inspector({
   const roll = linked ?? draft.mods[item.id] ?? [];
   const [picks, setPicks] = useState<Mod[]>(start ?? []);
   const mods = overlay(roll, picks, item);
-  const [undo, record] = useState<Mod[][]>([]);
+  const [enhanced, enhance] = useState(
+    () => !!catalog && hasEnhanced(item, mods),
+  );
+  const [undo, record] = useState<{ picks: Mod[]; enhanced: boolean }[]>([]);
   const [against, compare] = useState(compareId ?? "");
   const [flip, invert] = useState(false);
   const [onOther, target] = useState(false);
@@ -318,19 +321,21 @@ export function Inspector({
   const previewing = !sameMods(roll, mods);
   const report = useEffectEvent((on: boolean) => onPreview?.(on));
   useEffect(() => report(previewing), [previewing]);
-  function show(next: Mod[]) {
+  function show(next: Mod[], better: boolean) {
     setPicks(next);
+    enhance(better);
     catalog?.onRoll(overlay(roll, next, item));
     notify("");
   }
-  function change(next: Mod[]) {
-    record([...undo.slice(-19), picks]);
-    show(addPicks(picks, touched(mods, next, item), roll, item));
+  function change(next: Mod[], better = enhanced) {
+    record([...undo.slice(-19), { picks, enhanced }]);
+    show(addPicks(picks, touched(mods, next, item), roll, item), better);
   }
   function undoChoice() {
-    if (!undo.length) return;
+    const last = undo.at(-1);
+    if (!last) return;
     record(undo.slice(0, -1));
-    show(undo[undo.length - 1]);
+    show(last.picks, last.enhanced);
   }
   function pairWith(id: string) {
     compare(id);
@@ -343,7 +348,19 @@ export function Inspector({
     pairWith("");
     chooser.current?.focus();
   }
-  const { frame, board } = useSocketBoard({ item, mods, change });
+  const { frame, board } = useSocketBoard({
+    item,
+    mods,
+    change,
+    enhanced,
+    enhance:
+      catalog && weapon
+        ? (on) => change(convertRoll(item, mods, on), on)
+        : undefined,
+  });
+  const caveat = enhanced
+    ? "Theoretical roll. Not every copy can be enhanced."
+    : "Not every roll shown can drop.";
   const stuns = champion(item);
   const [from] = useState(catalog?.from);
   useLayoutEffect(() => {
@@ -394,7 +411,7 @@ export function Inspector({
           </button>
           <div className="inspect-mode">
             {catalog
-              ? "Database" + (weapon ? " · Not every roll shown can drop." : "")
+              ? "Database" + (weapon ? " · " + caveat : "")
               : comparing
                 ? "Compare gear"
                 : item.id.startsWith("sample-")
@@ -531,9 +548,7 @@ export function Inspector({
                   joins={!!catalog || !!baseline}
                 />
                 {catalog && weapon && (
-                  <p className="quiet no-proof">
-                    Not every roll shown can drop.
-                  </p>
+                  <p className="quiet no-proof">{caveat}</p>
                 )}
                 {used?.length ? (
                   <p className="quiet">Saved in {used.join(", ")}</p>
@@ -662,9 +677,9 @@ export function Inspector({
                 </button>
                 <button
                   className="ghost"
-                  aria-disabled={!mods.length}
+                  aria-disabled={!mods.length && !enhanced}
                   aria-label="Reset roll"
-                  onClick={() => mods.length && change([])}
+                  onClick={() => (mods.length || enhanced) && change([], false)}
                 >
                   <RotateCcw size={16} /> Reset
                 </button>

@@ -5,6 +5,7 @@ import type {
   NormalizedSocket as Socket,
 } from "@/lib/destiny/inventory";
 import {
+  canPreviewEnhanced,
   choice,
   formatDelta,
   game,
@@ -140,7 +141,11 @@ function area(s: Socket): Area {
 export function reason(item: Item, s: Socket, p: Plug, next: Mod[]) {
   if (!s.isEnabled || !p.isEnabled) return "Inactive socket or perk";
   if (p === s) return "";
-  if (item.location === "catalog" && p.enhanced)
+  if (
+    item.location === "catalog" &&
+    p.enhanced &&
+    !canPreviewEnhanced(item, s.index, p.plugHash)
+  )
     return "Enhanced variant · eligibility unverified";
   if (!p.canInsert) return "Unavailable on this copy";
   if (!selectedOption(item, next))
@@ -178,12 +183,63 @@ export const options = (s: Socket): Plug[] => [
 
 const blank = (p: Plug) =>
   !p.plugHash || /^Empty .+ Socket$|^Random Masterwork$/.test(p.name);
-// The enhanced copy of a perk in the same pool. A definition lists both.
-function twinOf(s: Socket, p: Plug) {
-  return p.enhanced
-    ? undefined
-    : options(s).find((o) => o.enhanced && plain(o) === plain(p));
+// Both versions of a perk in the pool of a definition. "Enhanced Battery" is the
+// name of both of its versions, so only the flag tells them apart, and Pulse
+// Monitor has two of each, which pair up in the order they are listed.
+const base = (p: Plug) => p.name.replace(/ Enhanced$/, "");
+const short = (p: Plug) =>
+  p.category?.includes("intrinsic") ? plain(p) : base(p);
+function versions(item: Item, s: Socket, p: Plug) {
+  const same = options(s).filter(
+    (o) => o.plugHash && o.category === p.category && base(o) === base(p),
+  );
+  return {
+    normal: same.filter((o) => !o.enhanced),
+    // The default can be the enhanced one. It needs no permission.
+    better: same.filter(
+      (o) =>
+        o.enhanced &&
+        (o === s || canPreviewEnhanced(item, s.index, o.plugHash)),
+    ),
+  };
 }
+const across = (from: Plug[], to: Plug[], p: Plug): Plug | undefined =>
+  to[Math.min(from.indexOf(p), to.length - 1)];
+// The enhanced version of a perk in the same pool.
+export function twinOf(item: Item, s: Socket, p: Plug) {
+  if (p.enhanced || !p.plugHash) return;
+  if (item.location !== "catalog")
+    return options(s).find((o) => o.enhanced && plain(o) === plain(p));
+  const { normal, better } = versions(item, s, p);
+  return across(normal, better, p);
+}
+function normalOf(item: Item, s: Socket, p: Plug) {
+  if (!p.enhanced || item.location !== "catalog") return;
+  const { normal, better } = versions(item, s, p);
+  return across(better, normal, p);
+}
+const perkSlots = (item: Item) =>
+  item.sockets.filter((s) => s.isVisible && area(s) === "perks");
+// The roll with every perk swapped for its enhanced version, or back. A default
+// that is enhanced stays, because the definition has it that way.
+export function convertRoll(item: Item, mods: Mod[], enhanced: boolean): Mod[] {
+  return perkSlots(item).reduce((roll, s) => {
+    const p = choice(s, roll);
+    const to = enhanced
+      ? twinOf(item, s, p)
+      : p === s
+        ? undefined
+        : normalOf(item, s, p);
+    return s.isEnabled && to ? replaceChoice(roll, s, to) : roll;
+  }, mods);
+}
+export const hasEnhanced = (item: Item, mods: Mod[]) =>
+  perkSlots(item).some((s) => {
+    const p = choice(s, mods);
+    return p !== s && p.enhanced;
+  });
+const enhanceable = (item: Item, s: Socket) =>
+  options(s).some((p) => twinOf(item, s, p));
 // Tiers 1 to 9 lead to the same masterwork, and a shaped weapon also lists
 // masterworks for stats it does not have.
 function fits(item: Item, p: Plug) {
@@ -197,7 +253,7 @@ function fits(item: Item, p: Plug) {
   );
 }
 // The choices worth a circle or a square of their own.
-function faces(item: Item, s: Socket, mods: Mod[] = []) {
+function faces(item: Item, s: Socket, mods: Mod[] = [], enhanced = false) {
   const active = choice(s, mods);
   const mw = socketTitle(s) === "Masterwork";
   const known = new Map<string, Plug>();
@@ -207,23 +263,44 @@ function faces(item: Item, s: Socket, mods: Mod[] = []) {
       if (p.enhanced && item.location === "catalog") continue;
       if (mw && !fits(item, p)) continue;
     }
-    const key = [title(p), p.description, JSON.stringify(p.investments)].join(
-      "|",
-    );
+    const key = [
+      p.enhanced,
+      title(p),
+      p.description,
+      JSON.stringify(p.investments),
+    ].join("|");
     if (!known.has(key) || p === active) known.set(key, p);
   }
-  return Array.from(known.values());
+  const plugs = Array.from(known.values());
+  if (!enhanced) return plugs;
+  // Enhanced versions take the place of the normal ones. A normal perk in use,
+  // from a link that mixes both, stays beside its enhanced version.
+  const swapped = plugs
+    .filter((p) => p === s || !normalOf(item, s, p))
+    .flatMap((p) => {
+      const twin = twinOf(item, s, p);
+      return twin ? (p === active ? [p, twin] : [twin]) : [p];
+    });
+  return Array.from(new Set([...swapped, active]));
 }
 export type PerkColumn = { slot: Socket; label: string; plugs: Plug[] };
 // One column per perk socket, in the order the game shows them.
-export function perkColumns(item: Item, mods: Mod[] = []): PerkColumn[] {
-  const slots = item.sockets.filter((s) => s.isVisible && area(s) === "perks");
+export function perkColumns(
+  item: Item,
+  mods: Mod[] = [],
+  enhanced = false,
+): PerkColumn[] {
+  const slots = perkSlots(item);
   return slots.map((slot) => ({
     slot,
     label: labelIn(slots, slot),
-    plugs: faces(item, slot, mods),
+    plugs: faces(item, slot, mods, enhanced),
   }));
 }
+export const tallest = (columns: { plugs: Plug[] }[]) =>
+  ({
+    "--tall": Math.max(1, ...columns.map((c) => c.plugs.length)),
+  }) as CSSProperties;
 // Two traits need two names.
 function labelIn(sockets: Socket[], s: Socket) {
   const twins = sockets.filter((o) => socketTitle(o) === socketTitle(s));
@@ -283,18 +360,22 @@ export function Face({ plug, round }: { plug: Plug; round?: boolean }) {
   );
 }
 
-// Longer pools wrap into a second row of circles beside the first.
-const TALL = 6;
 const SHORT = 8;
 
 export function useSocketBoard({
   item,
   mods,
   change,
+  enhanced = false,
+  enhance,
 }: {
   item: Item;
   mods: Mod[];
   change: (mods: Mod[]) => void;
+  // Shows the enhanced version of every perk that has one.
+  enhanced?: boolean;
+  // Left out for a copy, which has the perks it has.
+  enhance?: (on: boolean) => void;
 }) {
   const catalog = item.location === "catalog";
   const sockets = item.sockets.filter((s) => s.isVisible);
@@ -315,16 +396,17 @@ export function useSocketBoard({
     open(s && s.index !== expanded ? s.index : undefined);
   }
   function detail(s: Socket, p: Plug) {
-    const active = choice(s, mods);
     const why = blockedBy(s, p);
-    const isActive = active.plugHash === p.plugHash;
+    const isActive = choice(s, mods).plugHash === p.plugHash;
+    const isOriginal = p === s;
     return (
       <>
         <PlugDescription
           item={item}
           label={label(s)}
           plug={p}
-          twin={twinOf(s, p)}
+          twin={twinOf(item, s, p)}
+          normal={normalOf(item, s, p)}
         />
         <p className="effect-action">
           {why ? (
@@ -332,12 +414,12 @@ export function useSocketBoard({
           ) : isActive ? (
             <>
               <Check size={14} aria-hidden="true" />
-              {p === s ? original : "In preview"}
-              {p !== s && s.plugHash !== 0 && (
+              {isOriginal ? original : "In preview"}
+              {!isOriginal && s.plugHash !== 0 && (
                 <small>Replaces {title(s)}</small>
               )}
             </>
-          ) : p === s ? (
+          ) : isOriginal ? (
             original + ". Select to restore."
           ) : (
             "Select to preview"
@@ -349,22 +431,23 @@ export function useSocketBoard({
   // What a choice says about itself besides its name.
   function facts(slot: Socket, plug: Plug) {
     const picked = choice(slot, mods).plugHash === plug.plugHash;
+    const isOriginal = plug === slot;
     const blocked = blockedBy(slot, plug);
     const effect = impacts(item, plug)
       .slice(0, 3)
       .map((i) => brief(i.name) + " " + formatDelta(i.n))
       .join(", ");
     const tag =
-      plug === slot && plug.plugHash
+      isOriginal && plug.plugHash
         ? original
-        : picked && plug !== slot
+        : picked && !isOriginal
           ? "Preview"
           : "";
-    return { picked, blocked, effect, tag };
+    return { picked, isOriginal, blocked, effect, tag };
   }
   // One circle or square that is a choice by itself.
   function face(slot: Socket, plug: Plug, stop: boolean, round: boolean) {
-    const { picked, blocked, effect, tag } = facts(slot, plug);
+    const { picked, isOriginal, blocked, effect, tag } = facts(slot, plug);
     return (
       <PlugButton
         popup={popup}
@@ -374,12 +457,17 @@ export function useSocketBoard({
         tabIndex={stop ? 0 : -1}
         data-choice=""
         data-picked={picked || undefined}
-        data-original={plug === slot || undefined}
-        data-preview={(picked && plug !== slot) || undefined}
+        data-original={isOriginal || undefined}
+        data-preview={(picked && !isOriginal) || undefined}
+        data-enhanced={(round && plug.enhanced) || undefined}
         data-blocked={!!blocked || undefined}
         aria-pressed={picked}
         aria-label={[
           plug.plugHash ? title(plug) : "No " + label(slot).toLowerCase(),
+          // Both versions of these have the same name.
+          catalog && plug.enhanced && plug.name.startsWith("Enhanced ")
+            ? "Enhanced version"
+            : "",
           effect,
           tag,
           blocked,
@@ -560,7 +648,8 @@ export function useSocketBoard({
     if (blank(plug)) return "None";
     return title(plug).replace(/^Masterworked: /, "");
   };
-  // One socket shows its choices in a row, several show what each one holds.
+  // One socket shows its choices in a row, several show what each one holds. The
+  // list is a sibling, so it can use the full width under the columns.
   function squares(name: string, slots: Socket[]) {
     if (!slots.length) return null;
     const single = slots.length === 1 ? slots[0] : undefined;
@@ -571,55 +660,58 @@ export function useSocketBoard({
     if (!shown.some((p) => p.plugHash === picked))
       shown.splice(-1, 1, ...all.filter((p) => p.plugHash === picked));
     return (
-      <div className="socket-group rise">
-        <div className="rule">
-          <h3>{name}</h3>
-          {single ? (
-            <span data-preview={choice(single, mods) !== single || undefined}>
-              {chosen(single)}
-            </span>
-          ) : (
-            slots.some((s) => choice(s, mods) !== s) && (
-              <span data-preview="">Preview</span>
-            )
-          )}
-        </div>
-        {single ? (
-          <div
-            className="mod-row"
-            role="group"
-            aria-label={name}
-            onKeyDown={move}
-          >
-            {set(single, shown, false)}
-            {long && (
-              <button
-                className="mod-more"
-                aria-expanded={expanded === single.index}
-                aria-label={
-                  expanded === single.index
-                    ? "Close " + name.toLowerCase() + " list"
-                    : "Show all " + name.toLowerCase() + " choices"
-                }
-                onClick={() => expand(single)}
-              >
-                {expanded === single.index
-                  ? "Less"
-                  : "+" + (all.length - shown.length)}
-              </button>
+      <>
+        <div className="socket-group rise">
+          <div className="rule">
+            <h3>{name}</h3>
+            {single ? (
+              <span data-preview={choice(single, mods) !== single || undefined}>
+                {chosen(single)}
+              </span>
+            ) : (
+              slots.some((s) => choice(s, mods) !== s) && (
+                <span data-preview="">Preview</span>
+              )
             )}
           </div>
-        ) : (
-          <div className="mod-row" role="group" aria-label={name}>
-            {slots.map((s) => cell(s, true))}
-          </div>
-        )}
+          {single ? (
+            <div
+              className="mod-row"
+              role="group"
+              aria-label={name}
+              onKeyDown={move}
+            >
+              {set(single, shown, false)}
+              {long && (
+                <button
+                  className="mod-more"
+                  aria-expanded={expanded === single.index}
+                  aria-label={
+                    expanded === single.index
+                      ? "Close " + name.toLowerCase() + " list"
+                      : "Show all " + name.toLowerCase() + " choices"
+                  }
+                  onClick={() => expand(single)}
+                >
+                  {expanded === single.index
+                    ? "Less"
+                    : "+" + (all.length - shown.length)}
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="mod-row" role="group" aria-label={name}>
+              {slots.map((s) => cell(s, true))}
+            </div>
+          )}
+        </div>
         {listFor(slots)}
-      </div>
+      </>
     );
   }
   const frames = inArea("frame");
-  const columns = perkColumns(item, mods);
+  const columns = perkColumns(item, mods, enhanced);
+  const lifts = columns.filter((c) => enhance && enhanceable(item, c.slot));
   const more = inArea("more");
   const frameButton = (slot: Socket, className: string) => (
     <PlugButton
@@ -653,7 +745,7 @@ export function useSocketBoard({
             </div>
           ))}
         {columns.length > 0 && (
-          <div className="socket-group rise">
+          <div className="socket-group perk-group rise">
             <div className="rule">
               <h3>Perks</h3>
               {columns.some((c) => choice(c.slot, mods) !== c.slot) ? (
@@ -661,46 +753,67 @@ export function useSocketBoard({
               ) : (
                 <span>{original}</span>
               )}
-            </div>
-            <div className="perk-columns" onKeyDown={moveAcross}>
-              {columns.map(({ slot, label, plugs }) => {
-                const wide = Math.ceil(plugs.length / TALL);
-                return (
-                  <div
-                    className="perk-column"
-                    role="group"
-                    aria-label={label}
-                    key={slot.index}
-                    onKeyDown={move}
-                    style={
-                      {
-                        "--wide": wide,
-                        "--tall": Math.ceil(plugs.length / wide),
-                      } as CSSProperties
-                    }
+              {lifts.length > 0 ? (
+                <>
+                  <button
+                    className="enhance"
+                    role="switch"
+                    aria-checked={enhanced}
+                    title="Use the enhanced version of every perk that has one"
+                    onClick={() => enhance?.(!enhanced)}
                   >
-                    <small aria-hidden="true">{label}</small>
-                    <div>{set(slot, plugs, true)}</div>
-                  </div>
-                );
-              })}
+                    <ChevronsUp size={15} aria-hidden="true" /> Enhanced
+                    <i aria-hidden="true" />
+                  </button>
+                  <span className="enhance-note" role="status">
+                    {enhanced && !lifts.some((c) => /Trait/.test(c.label))
+                      ? "No enhanced traits listed"
+                      : ""}
+                  </span>
+                </>
+              ) : (
+                enhance &&
+                columns.some((c) => c.plugs.length > 1) && (
+                  <span>No enhanced perks listed</span>
+                )
+              )}
             </div>
-            <p className="roll-line">
-              {columns
-                .filter((c) => !blank(choice(c.slot, mods)))
-                .map(({ slot }) => {
-                  const plug = choice(slot, mods);
-                  return (
-                    <span
-                      key={slot.index}
-                      data-preview={plug !== slot || undefined}
-                    >
-                      {title(plug)}
-                    </span>
-                  );
-                })}
-            </p>
+            <div
+              className="perk-columns"
+              onKeyDown={moveAcross}
+              style={tallest(columns)}
+            >
+              {columns.map(({ slot, label, plugs }) => (
+                <div
+                  className="perk-column"
+                  role="group"
+                  aria-label={label}
+                  key={slot.index}
+                  onKeyDown={move}
+                >
+                  <small aria-hidden="true">{label}</small>
+                  <div>{set(slot, plugs, true)}</div>
+                </div>
+              ))}
+            </div>
           </div>
+        )}
+        {columns.some((c) => !blank(choice(c.slot, mods))) && (
+          <p className="roll-line rise">
+            {columns
+              .filter((c) => !blank(choice(c.slot, mods)))
+              .map(({ slot }) => (
+                <span
+                  key={slot.index}
+                  data-preview={choice(slot, mods) !== slot || undefined}
+                >
+                  {choice(slot, mods).enhanced && (
+                    <ChevronsUp size={14} aria-label="Enhanced" />
+                  )}
+                  {short(choice(slot, mods))}
+                </span>
+              ))}
+          </p>
         )}
         {squares("Masterwork", inArea("masterwork"))}
         {squares("Mods", inArea("mods"))}
@@ -727,14 +840,18 @@ export function PlugDescription({
   label,
   plug: p,
   twin,
+  normal,
 }: {
   item: Item;
   label: string;
   plug: Plug;
   twin?: Plug;
+  // The perk this one is the enhanced version of.
+  normal?: Plug;
 }) {
   const effects = impacts(item, p);
   const better = twin && impacts(item, twin);
+  const gains = normal && impacts(item, gainOver(normal, p));
   return (
     <>
       <div className="effect-title">
@@ -759,6 +876,22 @@ export function PlugDescription({
         </p>
         <Impacts list={effects} />
       </div>
+      {normal && gains && (
+        <div className="effect-enhanced">
+          <strong>
+            <ChevronsUp size={14} aria-hidden="true" /> Compared with{" "}
+            {title(normal)}
+          </strong>
+          <Impacts list={gains} />
+          {!gains.length && (
+            <p>
+              {p.description === normal.description
+                ? "No difference reported."
+                : "Same stats. Only the effect changes."}
+            </p>
+          )}
+        </div>
+      )}
       {twin && better && (
         <div className="effect-enhanced">
           <strong>
@@ -775,6 +908,14 @@ export function PlugDescription({
       )}
     </>
   );
+}
+function gainOver(from: Plug, to: Plug): Plug {
+  const investments = { ...to.investments };
+  for (const [hash, n] of Object.entries(from.investments ?? {}))
+    investments[+hash] = (investments[+hash] ?? 0) - n;
+  for (const hash of Object.keys(investments))
+    if (!investments[+hash]) delete investments[+hash];
+  return { ...to, investments };
 }
 function Impacts({ list }: { list: ReturnType<typeof impacts> }) {
   return list.length ? (
