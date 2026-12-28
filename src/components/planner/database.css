@@ -119,8 +119,8 @@
     500 12px/1 var(--font-geist-sans),
     sans-serif;
 }
-.planner .finder:focus-within kbd,
-.planner .finder:has(input:not(:placeholder-shown)) kbd {
+.planner .browser .finder:focus-within kbd,
+.planner .browser .finder:has(input:not(:placeholder-shown)) kbd {
   visibility: hidden;
 }
 .planner .browser-row {
@@ -409,7 +409,7 @@
 }
 
 /* Stage */
-.planner .showcase {
+.planner .item-stage {
   --tint: #d9d2c4;
   position: relative;
   display: none;
@@ -419,16 +419,16 @@
     radial-gradient(90% 70% at 62% 38%, #2b3140 0, transparent 70%), #0b1019;
   cursor: zoom-in;
 }
-.planner :is(.showcase, .item-screen)[data-rarity="legendary"] {
+.planner :is(.item-stage, .item-screen)[data-rarity="legendary"] {
   --tint: #c9b3ec;
 }
-.planner .showcase[data-rarity="exotic"] {
+.planner .item-stage[data-rarity="exotic"] {
   --tint: #ffd76d;
 }
-.planner .showcase[data-rarity="rare"] {
+.planner .item-stage[data-rarity="rare"] {
   --tint: #9cc3ea;
 }
-.planner .showcase[data-rarity="uncommon"] {
+.planner .item-stage[data-rarity="uncommon"] {
   --tint: #9ad0a0;
 }
 /* The small icon, blown up, colors the stage while the picture loads. */
@@ -541,7 +541,7 @@
   flex: none;
   background: #0b1018d9;
 }
-.planner .showcase:hover .show-open {
+.planner .item-stage:hover .show-open {
   border-color: var(--gold);
   color: var(--gold-bright);
 }
@@ -637,16 +637,18 @@
 .planner .show-stats p b {
   color: var(--paper);
 }
-.planner .recoil {
+.planner .item-stage .recoil {
   margin-right: 5px;
+}
+.planner :is(.item-stage, .item-screen) .recoil {
   display: inline-block;
   width: 26px;
   vertical-align: -1px;
 }
-.planner .recoil path {
+.planner :is(.item-stage, .item-screen) .recoil path {
   fill: #ffffff2e;
 }
-.planner .recoil path + path {
+.planner :is(.item-stage, .item-screen) .recoil path + path {
   fill: var(--paper);
 }
 .planner .show-perk {
@@ -811,7 +813,7 @@
     padding: 6px 16px 6px 0;
     border-top: 1px solid var(--line);
   }
-  .planner .showcase {
+  .planner .item-stage {
     display: block;
   }
 }

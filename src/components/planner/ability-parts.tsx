@@ -147,7 +147,7 @@ export function EvidenceIcons({
 // Points as filled and open pips. The text next to it carries the numbers.
 export function Pips({ used, capacity }: { used: number; capacity: number }) {
   return (
-    <span className="pips" aria-hidden="true">
+    <span className="points-used" aria-hidden="true">
       {Array.from({ length: Math.max(used, capacity) }, (_, i) => (
         <i
           key={i}

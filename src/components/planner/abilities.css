@@ -62,21 +62,21 @@
   border: 1px dashed #ffffff4d;
   transform: rotate(45deg) scale(0.7);
 }
-.planner .pips {
+.planner .points-used {
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
-.planner .pips i {
+.planner .points-used i {
   width: 9px;
   height: 9px;
   transform: rotate(45deg);
   border: 1px solid var(--tint, var(--gold));
 }
-.planner .pips i[data-used] {
+.planner .points-used i[data-used] {
   background: var(--tint, var(--gold));
 }
-.planner .pips i[data-over] {
+.planner .points-used i[data-over] {
   border-color: var(--bad);
   background: var(--bad);
 }

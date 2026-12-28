@@ -356,7 +356,7 @@ function Stage({
   }
   return (
     <section
-      className="showcase"
+      className="item-stage"
       ref={box}
       aria-label="Item preview"
       data-rarity={row.rarity.toLowerCase()}
@@ -494,7 +494,7 @@ export function Database({
   }, [arrive]);
   useLayoutEffect(() => {
     if (hash || !landing.current) return;
-    const stage = root.current?.querySelector<HTMLElement>(".showcase");
+    const stage = root.current?.querySelector<HTMLElement>(".item-stage");
     if (stage) settleStage(stage, landing.current);
     landing.current = undefined;
     // A page opened from a link has no row to go back to.
@@ -576,7 +576,7 @@ export function Database({
   }
   function open(h: number) {
     const url = rollLink(h, [], game.version);
-    const stage = root.current?.querySelector(".showcase");
+    const stage = root.current?.querySelector(".item-stage");
     const box = !hash && stage?.getBoundingClientRect();
     growFrom(
       box && box.width
@@ -1026,7 +1026,7 @@ export function Database({
           }}
         />
       ) : (
-        <div className="showcase showcase-idle" aria-hidden="true" />
+        <div className="item-stage item-stage-idle" aria-hidden="true" />
       )}
       {hash && !data && (
         <div role="status" className="notice opening">

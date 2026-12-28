@@ -229,7 +229,7 @@ describe("Database list", () => {
     const before = location.href;
     const steps = history.length;
     await hover(rows()[3]);
-    expect(text(".showcase h2")).toBe(text(".entry[data-active] strong"));
+    expect(text(".item-stage h2")).toBe(text(".entry[data-active] strong"));
     expect(rows()[3].dataset.active).toBe("true");
     expect(location.href).toBe(before);
     expect(history.length).toBe(steps);
