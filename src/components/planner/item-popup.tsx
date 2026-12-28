@@ -403,13 +403,14 @@ export function ItemPopup({
 
   const leave = useEffectEvent((e: Event) => {
     const target = e.target as Element;
-    if (
-      e instanceof KeyboardEvent
-        ? e.key === "Escape" && !e.defaultPrevented
-        : // Another tile opens in place of this one.
-          !box.current?.contains(target) && !target.closest?.(".tile")
-    )
+    if (e instanceof KeyboardEvent) {
+      if (e.key === "Escape" && !e.defaultPrevented) close();
+      // Another tile opens in place of this one.
+    } else if (!box.current?.contains(target) && !target.closest?.(".tile")) {
+      // Scrolling now would move what is being pressed from under the pointer.
+      turned.current = false;
       close();
+    }
   });
   useEffect(() => {
     if (asSheet) return;

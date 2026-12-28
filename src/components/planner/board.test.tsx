@@ -377,10 +377,12 @@ it("turns an open popup into a sheet and back, and keeps what it holds", async (
   });
   expect(popup()).toBeNull();
   expect(document.activeElement).toBe(tile(w.id));
-  // The next sheet uses the history entry that is already there.
+  // The next sheet gets its own history entry, not the one left from before.
+  expect(window.history.state.gearCard).toBe(false);
   await resize(true);
   await click(tile(w.id));
-  expect(window.history.length).toBe(entries);
+  expect(window.history.state.gearCard).toBe(true);
+  expect(window.history.length).toBe(entries + 1);
 });
 
 it("closes with Back once it has turned into a sheet", async () => {
