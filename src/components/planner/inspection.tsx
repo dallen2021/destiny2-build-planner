@@ -73,6 +73,7 @@ type Props = {
   // Left out in the catalog, where there is no copy to change.
   actions?: (item: Item) => Actions;
   catalog?: {
+    source?: string;
     roll: Mod[];
     versions: Summary[];
     open: (hash: number) => void;
@@ -516,6 +517,9 @@ export function Inspector({
                     )}
                   </div>
                   {item.flavor && <p className="flavor">{item.flavor}</p>}
+                  {catalog?.source && (
+                    <p className="source">{catalog.source}</p>
+                  )}
                 </div>
               </header>
               <div className="socket-area">

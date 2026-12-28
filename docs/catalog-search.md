@@ -15,7 +15,15 @@ const page = search(query, perks, kind, 40, 40);
 
 Compile one search function per index. The result has `version`, the total `count` before pagination and the ordered `results`. Offset starts at zero. Omitting the last argument gives all remaining matches. A UI that requires exact type or rarity matches can apply its extra filter to all matches before slicing.
 
-`CatalogIndex` contains `version`, `items` and a dictionary named `pools`. Each item has its definition hash, name, kind, type, slot, icon, rarity and classType, plus damage, ammo label and watermark when available. Each entry in an item's `pools` addresses a normalized search string for one socket. Two identical sockets can reference the same dictionary entry. They still count as two sockets. The search assigns each requested perk to a separate compatible socket. It omits enhanced-only alternatives because `validRoll` cannot select them on catalog items. Use detail for display names, icons and the original choices.
+`CatalogIndex` contains `version`, `items` and a dictionary named `pools`. Each item has its definition hash, name, kind, type, slot, icon, rarity and classType, plus damage, ammo label and watermark when available. Each entry in an item's `pools` addresses a normalized search string for one socket. Two identical sockets can reference the same dictionary entry. They still count as two sockets. The search assigns each requested perk to a separate compatible socket. Search by the base perk name. The index includes defaults and standard alternatives. Weapon detail supplies the enhanced choices, icons and individual plug hashes.
+
+## Enhanced weapon perk previews
+
+Call `canPreviewEnhanced(item, socket.index, plug.plugHash)` from `src/lib/planner/gear.ts` when offering enhanced choices in the Database. A preview requires an enabled, visible alternative on a public weapon definition and a standard counterpart in the same socket and category. The default may be that counterpart. Use the enhanced flag and hash to distinguish the two, even when both are named “Enhanced Battery”. Mods, masterworks and intrinsic upgrades stay outside this preview.
+
+Keep the existing `{ index, hash }` choices and pass the full roll to `rollLink`. On opening a link, use `parseRoll` with the exact definition and its manifest version. Show selected enhanced perks even if the toggle normally hides them. Use `projectWeapon(item, choices, true)` to recompute from definition values. For Trust (`810474118`), Range starts at 37. Hammer-Forged Rifling in socket 1 brings it to 47 with `3250034553` or 49 with `1147230557`.
+
+The preview models a theoretical roll. It cannot establish drop, crafting or upgrade eligibility. Owned copies keep their own socket availability, installed perks and instance stats. Opening a public link never applies a choice in game.
 
 ## HTTP behavior
 
