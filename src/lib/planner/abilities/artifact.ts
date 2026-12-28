@@ -120,11 +120,11 @@ export function checkArtifact(
 const hash = z.number().int().positive().max(0xffffffff);
 const profileSchema = z.object({
   artifactHash: hash,
-  pointsAcquired: z.number().int().nonnegative(),
+  pointsAcquired: z.int32().nonnegative(),
 });
 const characterSchema = z.object({
   artifactHash: hash,
-  pointsUsed: z.number().int().nonnegative(),
+  pointsUsed: z.int32().nonnegative(),
   tiers: z.array(
     z.object({
       tierHash: hash,

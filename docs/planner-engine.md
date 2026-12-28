@@ -63,7 +63,7 @@ The existing `restore(entry, items)` API still returns `{ draft, missing }`. It 
 The optional `checkBuildSave(draft, selected, characterId, previous?)` helper in `src/lib/planner/library.ts` lets the planner check the current draft before submitting a save. Pass the actual selected items from the latest refresh, excluding hover previews. Use the saved entry as `previous` for Update build. Omit it for a new build or Save copy.
 
 - When `ok` is false, keep the draft open. List `unresolvedSlots` and offer a refresh or explicit replacement. Recheck on submit, since inventory can change while the dialog is open.
-- `ok` is false exactly when at least one slot is unresolved or an orphan flag is set. `orphanedPins` and `orphanedMods` flag pins or nonempty choices whose IDs are absent from the selection. An unresolved item can still be selected. Explain any removals before the user applies an optimizer result. Applying it and any agreed unpin should be one undoable edit.
+- `ok` is false for unresolved slots, orphaned pins or mods, invalid goals (`goalError`) or an explicit `abilityError` (unreadable or accidentally omitted ability data). `orphanedPins` and `orphanedMods` flag pins or nonempty choices whose IDs are absent from the selection. An unresolved item can still be selected. Explain any removals before the user applies an optimizer result. Applying it and any agreed unpin should be one undoable edit.
 - Continue to enforce the planner’s completeness and account checks. The helper checks selected references. It has no account sync status and does not require filling a never-selected weapon slot.
 - `checkBuildSave` checks references. A plain, unchanged draft should snapshot successfully, but cloning can still throw for invalid non-cloneable input. Handle snapshot errors separately from storage failures.
 - `snapshot` keeps the draft intact and records metadata for verified copies. Use `readLocal(...).save` to persist the library. It rejects an unsafe change before writing, including a missing slot or a changed definition on the same instance. This protects existing builds even if the UI skips the check. The UI should handle expected validation problems before the generic storage error handler.
@@ -87,6 +87,8 @@ Bungie documents the [investment and display distinction](https://bungie-net.git
 
 ## Armor search
 
+See the [optimizer handoff](armor-optimizer.md) for ranked maxima, tied goals, required Exotics, source diagnostics, Collections previews and UI integration.
+
 Character-bound searches resolve item identities before filtering. An ambiguous instance cannot be selected automatically or satisfy a pin. The search considers legal set and Exotic combinations and calculates a bound for each remaining subset of stats. This accounts for competing choices such as using one socket for either Health or Grenade. A zero target means the player has set no minimum, including when signed adjustments push an estimate below zero.
 
 A result contains at most three distinct gear combinations. Mod variants compete within each combination. Check `complete` before describing a result as exhaustive. Use `searchBlocked` for validation errors. A legal search can prove that the requirements are impossible with zero visits.
@@ -101,4 +103,4 @@ Pass coverage failures to `reviewVault`. It preserves known protections and with
 
 The [ability planning library](ability-planning.md) can evaluate a separate draft and suggest fragments. It shares the planner's definition version, stat order and rules for already installed gear choices. Use verified totals and only the selected gear to evaluate a plan. Load the library on demand.
 
-The current gear editor and optimizer keep the equipped subclass fixed. No subclass editor, artifact progression requests or changes to saved builds are included in this integration. A future UI should apply a verified fragment delta once and keep conditional or unknown sources separate.
+The armor solver holds selected ability choices fixed. See the [persistence and search contract](ability-planning.md#persistence-and-search-handoff) for attaching an ability plan, validating live artifact progression, and keeping the original armor offset separate from preview totals.
