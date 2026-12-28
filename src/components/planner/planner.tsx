@@ -13,6 +13,8 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type Dispatch,
+  type SetStateAction,
 } from "react";
 import {
   Archive,
@@ -74,6 +76,10 @@ import {
   Subclass,
 } from "./parts";
 import { Inventory, defaults, type Browse } from "./inventory";
+import { Board, tileKeys } from "./board";
+import { ItemPopup, MoveNote, useSheet } from "./item-popup";
+import { canPair, isGear } from "./marks";
+import { newer, useMoves, useWait, type Moves } from "./moves";
 import { Inspector } from "./inspection";
 import {
   CheckAgain,
@@ -87,6 +93,8 @@ import {
   unproven,
 } from "./stat-check";
 import { SavedBuilds } from "./saved-builds";
+import { useAbilityChunk } from "./use-abilities";
+import { untouched, type AbilityPlans, type AbilityTab } from "./ability-state";
 import { Armory } from "./armory";
 import { readLocal } from "@/lib/planner/storage";
 import { order } from "@/lib/planner/gear";
@@ -116,6 +124,7 @@ import "./theme.css";
 import "./shell.css";
 import "./guardian.css";
 import "./gear.css";
+import "./board.css";
 import "./inspect.css";
 import "./build.css";
 
@@ -138,7 +147,12 @@ type Data = Pick<
   | "partial"
   | "loadoutItems"
   | "fetchedAt"
->;
+  | "itemActions"
+  | "mintedAt"
+  | "itemSpace"
+> &
+  // The sample has none.
+  Partial<Pick<DestinyInventoryApiPayload, "currencies">>;
 const authErrors: Record<string, string> = {
   config:
     "Bungie sign-in isn’t configured for this address. You can still plan with the sample.",
@@ -151,20 +165,23 @@ const authErrors: Record<string, string> = {
 
 export function Planner(account: Account) {
   const [live, setLive] = useState<Data>();
+  // The inventory on screen. A move is checked against this same one.
+  const accepted = useRef<Data>(undefined);
   const [membership, setMembership] = useState(account.membership);
   const [busy, setBusy] = useState(!!account.membership);
   const [error, setError] = useState(
     account.auth ? authErrors[account.auth] : "",
   );
   const [stale, setStale] = useState(false);
-  const retryAt = useRef(0);
-  const reload = useCallback(async () => {
+  // Kept here so that they outlast a view, a Guardian and a sync.
+  const [abilities, planAbilities] = useState<AbilityPlans>({});
+  const calm = useWait();
+  const { left, hold } = calm;
+  const reload = useCallback(async (): Promise<Data | undefined> => {
     if (!membership) return;
-    if (Date.now() < retryAt.current) {
+    if (left()) {
       setError(
-        "Bungie is busy. Retry in " +
-          Math.ceil((retryAt.current - Date.now()) / 1000) +
-          " seconds.",
+        "Bungie is busy. Retry in " + Math.ceil(left() / 1000) + " seconds.",
       );
       return;
     }
@@ -176,14 +193,23 @@ export function Planner(account: Account) {
         { cache: "no-store" },
       );
       if (res.status === 429)
-        retryAt.current =
-          Date.now() + 1000 * (Number(res.headers.get("Retry-After")) || 30);
+        hold(1000 * (Number(res.headers.get("Retry-After")) || 30));
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Inventory unavailable");
       if (!json.characters.length)
         throw new Error("No Guardians found on this account.");
-      setLive(json);
+      // Bungie can answer with an older copy than the one on screen. Whether
+      // moves are allowed comes from our own server, so that part is new.
+      const last = accepted.current;
+      const next: Data =
+        last?.membershipId === json.membershipId &&
+        newer(last?.mintedAt, json.mintedAt)
+          ? { ...last!, itemActions: json.itemActions }
+          : json;
+      accepted.current = next;
+      setLive(next);
       setStale(false);
+      return next;
     } catch (e) {
       setStale(true);
       setError(
@@ -192,12 +218,14 @@ export function Planner(account: Account) {
     } finally {
       setBusy(false);
     }
-  }, [membership]);
+  }, [membership, left, hold]);
   useEffect(() => {
     if (!membership) return;
     const id = setTimeout(() => void reload(), 0);
     return () => clearTimeout(id);
   }, [membership, reload]);
+  const moves = useMoves(live, reload, calm, busy);
+  const moving = /^(sending|checking)$/.test(moves.move?.state ?? "");
 
   return (
     <div className="planner">
@@ -246,8 +274,13 @@ export function Planner(account: Account) {
           initial={account.view}
           theme={account.theme}
           sample={!live}
-          busy={busy}
-          reload={reload}
+          busy={busy || moving}
+          reload={
+            moves.move?.state === "unsure" ? moves.again : () => void reload()
+          }
+          moves={moves}
+          abilities={abilities}
+          planAbilities={planAbilities}
         />
       )}
     </div>
@@ -268,11 +301,14 @@ type Props = {
   sample: boolean;
   busy: boolean;
   reload: () => void;
+  moves: Moves;
   initial?: string;
   theme?: string;
   signedIn: boolean;
   player?: string;
   stale: boolean;
+  abilities: AbilityPlans;
+  planAbilities: Dispatch<SetStateAction<AbilityPlans>>;
 };
 type Panel =
   | "goals"
@@ -310,11 +346,14 @@ function Workbench({
   sample,
   busy,
   reload,
+  moves,
   initial,
   signedIn,
   theme,
   player,
   stale,
+  abilities,
+  planAbilities,
 }: Props) {
   const background = useBackground(theme);
   const phone = usePhone();
@@ -370,12 +409,14 @@ function Workbench({
   const [panel, setPanel] = useState<Panel>(
     initial === "optimizer" ? "goals" : null,
   );
+  const [abilityTab, setAbilityTab] = useState<AbilityTab>("subclass");
   const [catalogQuery, searchCatalog] = useState("");
   const [comparison, setComparison] = useState<string>();
   const [browsers, setBrowsers] = useState<
     Record<string, Browse & { slot: string }>
   >({});
-  const browserKey = view + ":" + hero;
+  // The inventory shows every Guardian, so its search outlives a switch.
+  const browserKey = view === "inventory" ? view : view + ":" + hero;
   const browse = browsers[browserKey] ?? {
     ...defaults,
     slot: view === "planner" ? "Helmet" : "",
@@ -392,6 +433,15 @@ function Workbench({
   }
   const [focus, focusItem] = useState<Item>();
   const [preview, peek] = useState<Item>();
+  // The item popup in the inventory, and the tile it belongs to.
+  const [card, setCard] = useState<{ id: string; anchor: HTMLElement }>();
+  const keys = useMemo(() => tileKeys(items), [items]);
+  // The first copy of a comparison, with the perks tried on it.
+  const [rival, setRival] = useState<{ id: string; picks: Mod[] }>();
+  const compareWith = (item?: Item, picks: Mod[] = []) =>
+    setRival(item && { id: item.id, picks });
+  // What the popup hands to the full page.
+  const [startPicks, startWith] = useState<Mod[]>([]);
   const [request, setRequest] = useState<Request>();
   const [searched, seen] = useState<Data>();
   const [name, edit] = useState("");
@@ -509,12 +559,22 @@ function Workbench({
     [selected],
   );
   const subclass = equipped.find((i) => i.bucketHash === 3284755031);
+  // Gear the current Guardian could wear.
+  const inPool = (id: string) => pool.some((i) => i.id === id);
+  const comparing = rival && items.find((i) => i.id === rival.id);
+  // A sync can drop it. The comparison must not come back by itself later.
+  if (rival && !comparing) setRival(undefined);
   const statBaseline = useMemo(
     () => armorBaseline(character, items),
     [character, items],
   );
   const { offset } = statBaseline;
   const original = totals(equipped, baseline, offset);
+  const abilityKey = (sample ? "sample" : data.membershipId) + ":" + hero;
+  const abilityPlan = abilities[abilityKey];
+  const { chunk: abilityChunk, failed: abilityError } = useAbilityChunk(
+    view === "planner",
+  );
   const canPreview =
     preview &&
     !panel &&
@@ -629,6 +689,7 @@ function Workbench({
       setView(views.some(([k]) => k === v) ? v : "planner");
       peek(undefined);
       setPanel(null);
+      setCard(undefined);
     };
     window.addEventListener("popstate", pop);
     return () => window.removeEventListener("popstate", pop);
@@ -638,18 +699,79 @@ function Workbench({
     if (window.history.state?.gearDetail) window.history.back();
     else setPanel(null);
   }
+  function inspect(i: Item, other?: string, picks: Mod[] = []) {
+    startWith(picks);
+    if (!covered) spend();
+    // The full page takes the place of the sheet it was opened from.
+    window.history[
+      window.history.state?.gearCard ? "replaceState" : "pushState"
+    ](
+      { ...window.history.state, gearDetail: true, gearCard: false },
+      "",
+      location.href,
+    );
+    setCard(undefined);
+    setComparison(other);
+    peek(undefined);
+    focusItem(i);
+    setPanel("inspect");
+  }
+  // On a phone the popup covers the page, so Back closes it. That starts when
+  // an open popup turns into a sheet, too.
+  const covered = useSheet() && !!card;
+  useEffect(() => {
+    if (covered && !window.history.state?.gearCard)
+      window.history.pushState(
+        { ...window.history.state, gearCard: true },
+        "",
+        location.href,
+      );
+  }, [covered]);
+  // A sheet that widened into a window leaves its entry behind. Going back
+  // through that later would also bring back the scroll position it had.
+  function spend() {
+    if (window.history.state?.gearCard)
+      window.history.replaceState(
+        { ...window.history.state, gearCard: false },
+        "",
+        location.href,
+      );
+  }
+  function openCard(item: Item, anchor: HTMLElement) {
+    if (comparing && canPair(comparing, item)) {
+      compareWith(undefined);
+      if (comparing.id !== item.id) inspect(comparing, item.id, rival?.picks);
+      return;
+    }
+    if (card && !covered) spend();
+    setCard({ id: keys.get(item)!, anchor });
+  }
+  function closeCard() {
+    if (covered && window.history.state?.gearCard) window.history.back();
+    else {
+      spend();
+      keepFocus();
+      setCard(undefined);
+    }
+  }
   function nav(id: string) {
     pending.current = false;
     keepFocus();
     setView(id);
     peek(undefined);
     setPanel(null);
+    setCard(undefined);
+    compareWith(undefined);
+    const { gearDetail, gearCard } = window.history.state ?? {};
     window.history[
-      window.history.state?.gearDetail || view === id
-        ? "replaceState"
-        : "pushState"
+      gearDetail || gearCard || view === id ? "replaceState" : "pushState"
     ](
-      { ...window.history.state, gearDetail: false, armory: false },
+      {
+        ...window.history.state,
+        gearDetail: false,
+        gearCard: false,
+        armory: false,
+      },
       "",
       id === "planner" ? "/" : "/?view=" + id,
     );
@@ -675,16 +797,17 @@ function Workbench({
 
     setPanel(null);
   }
-  function inspect(i: Item, other?: string) {
+  // Fills the screen, so Back should close it like item detail.
+  function openAbilities(tab: AbilityTab) {
+    setAbilityTab(tab);
+    if (panel === "subclass") return;
     window.history.pushState(
-      { ...window.history.state, gearDetail: true },
+      { ...window.history.state, gearDetail: true, gearCard: false },
       "",
       location.href,
     );
-    setComparison(other);
     peek(undefined);
-    focusItem(i);
-    setPanel("inspect");
+    setPanel("subclass");
   }
   function pick(s: string) {
     setSlot(s);
@@ -920,24 +1043,27 @@ function Workbench({
         pending.current = false;
         closePanel();
       },
-      exclude: () => {
-        const excluded = draft.excluded.includes(i.id);
-        update({
-          ...plan,
-          excluded: excluded
-            ? draft.excluded.filter((id) => id !== i.id)
-            : [...draft.excluded, i.id],
-          pins: draft.pins.filter((id) => id !== i.id),
-        });
-        notify(
-          i.name +
-            (excluded ? " back in" : " left out of") +
-            " optimizer results" +
-            discarded(),
-        );
-        pending.current = false;
-        closePanel();
-      },
+      exclude:
+        inPool(i.id) || draft.excluded.includes(i.id)
+          ? () => {
+              const excluded = draft.excluded.includes(i.id);
+              update({
+                ...plan,
+                excluded: excluded
+                  ? draft.excluded.filter((id) => id !== i.id)
+                  : [...draft.excluded, i.id],
+                pins: draft.pins.filter((id) => id !== i.id),
+              });
+              notify(
+                i.name +
+                  (excluded ? " back in" : " left out of") +
+                  " optimizer results" +
+                  discarded(),
+              );
+              pending.current = false;
+              closePanel();
+            }
+          : undefined,
       tryPiece: () => {
         if (pending.current) notify("Preview discarded");
         pending.current = false;
@@ -962,7 +1088,15 @@ function Workbench({
         }
       />
       <section className="rail weapons" aria-label="Weapons in draft">
-        <Subclass item={subclass} onPick={() => setPanel("subclass")} />
+        <Subclass
+          item={subclass}
+          planned={
+            abilityPlan?.setup
+              ? abilityChunk?.subclassInfo(abilityPlan.setup.plan.subclassHash)
+              : undefined
+          }
+          onPick={() => openAbilities("subclass")}
+        />
         <h2>Weapons</h2>
         {WEAPONS.map(renderSlot)}
       </section>
@@ -994,6 +1128,23 @@ function Workbench({
         Optimize
       </button>
     </div>
+  );
+  // Totals for the draft itself, also while the gear list previews a swap.
+  const verifiedRows = canPreview
+    ? armorProjection(statBaseline, checked).rows
+    : statRows;
+  const abilityStatus = abilityError ? (
+    <p className="quiet" role="alert">
+      The ability planner didn’t load.{" "}
+      <button className="text-link" onClick={() => window.location.reload()}>
+        Reload the page
+      </button>{" "}
+      to try again. Save your build first.
+    </p>
+  ) : (
+    <p className="quiet" role="status">
+      Loading abilities and build advice…
+    </p>
   );
   const recheck = signedIn && !sample && (
     <CheckAgain busy={busy} failed={stale} reload={reload} />
@@ -1030,7 +1181,7 @@ function Workbench({
     for (const id of d.pins) protect(id, "Pinned");
   }
   const copies = new Map<number, Item[]>();
-  for (const i of pool)
+  for (const i of items.filter(isGear))
     copies.set(i.itemHash, [...(copies.get(i.itemHash) ?? []), i]);
   function identify(i: Item) {
     const owner =
@@ -1042,6 +1193,88 @@ function Workbench({
       (siblings.length > 1 ? " · Copy " + (siblings.indexOf(i) + 1) : "")
     );
   }
+  const savedIn = (id: string) =>
+    library
+      .filter((e) => Object.values(e.draft.selected).includes(id))
+      .map((e) => e.draft.name);
+  const shownCard = card && items.find((i) => keys.get(i) === card.id);
+  // A sync can drop the item. Its popup must not come back by itself later.
+  const lostCard = !!card && !shownCard;
+  const dropCard = useEffectEvent(closeCard);
+  useEffect(() => {
+    if (!lostCard) return;
+    const frame = requestAnimationFrame(() => dropCard());
+    return () => cancelAnimationFrame(frame);
+  }, [lostCard]);
+  const board = view === "inventory" && (
+    <Board
+      items={items}
+      keys={keys}
+      characters={characters}
+      guardian={hero}
+      currencies={data.currencies ?? []}
+      tags={tagMap}
+      draft={draft}
+      selected={selected}
+      used={used}
+      browse={browse}
+      update={updateBrowser}
+      identify={identify}
+      open={openCard}
+      openId={shownCard && card.id}
+      comparing={comparing}
+      compare={compareWith}
+      find={(q) => {
+        searchCatalog(q);
+        nav("catalog");
+      }}
+    >
+      {card && shownCard && (
+        <ItemPopup
+          key={card.id}
+          item={shownCard}
+          tile={card.id}
+          anchor={card.anchor}
+          characters={characters}
+          character={character.classType}
+          active={character.id}
+          roll={draft.mods[shownCard.id] ?? []}
+          inDraft={selected.some((i) => i.id === shownCard.id)}
+          standing={
+            draft.pins.includes(shownCard.id)
+              ? "Pinned"
+              : draft.excluded.includes(shownCard.id)
+                ? "Excluded"
+                : undefined
+          }
+          buildName={draft.name}
+          identify={identify}
+          actions={itemActions}
+          data={data}
+          moves={moves}
+          fuel={items
+            .filter(
+              (i) =>
+                isGear(i) &&
+                i.slotName === shownCard.slotName &&
+                (i.kind === "weapon" || i.classType === shownCard.classType) &&
+                shownCard.power != null &&
+                i.power != null &&
+                i.power > shownCard.power,
+            )
+            .sort((a, b) => (b.power ?? 0) - (a.power ?? 0))}
+          used={savedIn(shownCard.id)}
+          close={closeCard}
+          compare={(picks) => {
+            closeCard();
+            compareWith(shownCard, picks);
+          }}
+          inspect={(picks) => inspect(shownCard, undefined, picks)}
+          show={(i) => setCard({ id: keys.get(i)!, anchor: card.anchor })}
+        />
+      )}
+    </Board>
+  );
   const gear = (
     <Inventory
       key={view + hero}
@@ -1071,7 +1304,6 @@ function Workbench({
         nav("catalog");
       }}
       vault={isVault}
-      fullscreen={view !== "planner"}
     />
   );
   // What stops the open save dialog, worked out again on every sync.
@@ -1395,7 +1627,7 @@ function Workbench({
                     </p>
                     <button
                       className="text-link"
-                      onClick={() => setPanel("subclass")}
+                      onClick={() => openAbilities("stats")}
                     >
                       What’s missing
                     </button>
@@ -1441,6 +1673,37 @@ function Workbench({
             </div>
           )}
         </div>
+        {abilityChunk ? (
+          <abilityChunk.Abilities
+            key={abilityKey}
+            band={view === "planner"}
+            classType={character.classType}
+            subclass={subclass}
+            manifestVersion={data.manifestVersion}
+            gear={checked}
+            mods={result.active.mods}
+            totals={{ points: verified, rows: verifiedRows, gear: checked }}
+            goals={draft}
+            state={abilityPlan}
+            change={(update) =>
+              planAbilities((all) => ({
+                ...all,
+                [abilityKey]: update(all[abilityKey] ?? untouched),
+              }))
+            }
+            tab={panel === "subclass" ? abilityTab : null}
+            open={openAbilities}
+            close={closePanel}
+            editGoals={() => setPanel("goals")}
+            recheck={recheck}
+          />
+        ) : (
+          view === "planner" && (
+            <section className="intel-wait" aria-label="Abilities and advice">
+              {abilityStatus}
+            </section>
+          )
+        )}
         {view === "catalog" ? (
           <Armory
             key={catalogQuery}
@@ -1497,30 +1760,39 @@ function Workbench({
             <p role="status">Reading saved builds…</p>
           )
         ) : (
-          gear
+          board || gear
         )}
         <footer>
           Independent Destiny 2 companion · Game data and icons © Bungie
           <span>
             {sample
               ? "Sample rolls · 3D appearance is approximate"
-              : "Read-only · Estimated totals and appearance"}
+              : (data.itemActions === "off" ? "Read-only · " : "") +
+                "Estimated totals and appearance"}
           </span>
         </footer>
       </div>
-      {note && (
-        <div className="toast" role="status">
-          <Check size={16} />
-          {note}
+      <div className="foot-notes">
+        {note && (
+          <div className="toast" role="status">
+            <Check size={16} />
+            {note}
+          </div>
+        )}
+        {/* Gear tells it in its popup. A dialog would cover it. */}
+        <div role="status" className="move-bar">
+          {moves.move && !panel && !(shownCard && isGear(shownCard)) && (
+            <MoveNote moves={moves} characters={characters} named />
+          )}
         </div>
-      )}
+      </div>
       {panel === "inspect" && focus && (
         <Inspector
           key={focus.id}
           item={items.find((i) => i.id === focus.id) ?? focus}
           compareId={comparison}
           identify={identify}
-          baseline={statBaseline}
+          baseline={inPool(focus.id) ? statBaseline : undefined}
           close={closePanel}
           onPreview={(changed) => {
             pending.current = changed;
@@ -1528,389 +1800,397 @@ function Workbench({
           current={focused}
           draft={draft}
           gear={checked}
-          all={pool}
-          used={library
-            .filter((e) => Object.values(e.draft.selected).includes(focus.id))
-            .map((e) => e.draft.name)}
+          start={startPicks}
+          all={
+            inPool(focus.id) && (!comparison || inPool(comparison))
+              ? pool
+              : items.filter((i) => canPair(i, focus))
+          }
+          used={savedIn(focus.id)}
           actions={itemActions}
         />
       )}
-      {panel && panel !== "inspect" && (
-        <Modal
-          key={panel}
-          title={
-            {
-              goals: "Armor targets",
-              results: request?.tryId ? "Try this piece" : "Armor combinations",
-              save: "Save build",
-              rename: "Rename build",
+      {panel &&
+        panel !== "inspect" &&
+        !(panel === "subclass" && abilityChunk) && (
+          <Modal
+            key={panel}
+            title={
+              {
+                goals: "Armor targets",
+                results: request?.tryId
+                  ? "Try this piece"
+                  : "Armor combinations",
+                save: "Save build",
+                rename: "Rename build",
 
-              compare: "Equipped vs draft",
+                compare: "Equipped vs draft",
 
-              subclass: "Active subclass",
-              sets: "Set bonuses",
-              reset: "Reset build?",
-              delete: "Delete saved build?",
-              replace: "Replace your unsaved draft?",
-            }[panel]
-          }
-          close={closePanel}
-          wide={panel === "results" || panel === "compare"}
-        >
-          {(panel === "save" || panel === "rename") && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (panel === "save") save();
-                else {
-                  update({ ...plan, name: name.trim() });
-                  setPanel(null);
-                }
-              }}
-            >
-              <label className="field">
-                Build name
-                <input
-                  required
-                  maxLength={52}
-                  value={name}
-                  onChange={(e) => edit(e.target.value)}
-                />
-              </label>
-              {panel === "save" && (
-                <p className="quiet">
-                  Stored on this device in your {sample ? "sample" : "account"}{" "}
-                  library. Your in-game loadouts won’t change.
-                </p>
-              )}
-              {panel === "save" && blocked.length > 0 && (
-                <p className="negative" role="alert">
-                  {blocked.join(" ")} Your draft is unchanged.{" "}
-                  {(saving.orphanedPins || saving.orphanedMods) && (
+                subclass: "Plan abilities",
+                sets: "Set bonuses",
+                reset: "Reset build?",
+                delete: "Delete saved build?",
+                replace: "Replace your unsaved draft?",
+              }[panel]
+            }
+            close={closePanel}
+            wide={panel === "results" || panel === "compare"}
+          >
+            {(panel === "save" || panel === "rename") && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (panel === "save") save();
+                  else {
+                    update({ ...plan, name: name.trim() });
+                    setPanel(null);
+                  }
+                }}
+              >
+                <label className="field">
+                  Build name
+                  <input
+                    required
+                    maxLength={52}
+                    value={name}
+                    onChange={(e) => edit(e.target.value)}
+                  />
+                </label>
+                {panel === "save" && (
+                  <p className="quiet">
+                    Stored on this device in your{" "}
+                    {sample ? "sample" : "account"} library. Your in-game
+                    loadouts won’t change.
+                    {abilityPlan?.setup &&
+                      " Planned abilities and artifact perks aren’t saved with it."}
+                  </p>
+                )}
+                {panel === "save" && blocked.length > 0 && (
+                  <p className="negative" role="alert">
+                    {blocked.join(" ")} Your draft is unchanged.{" "}
+                    {(saving.orphanedPins || saving.orphanedMods) && (
+                      <button
+                        type="button"
+                        className="text-link"
+                        onClick={() => update(prune(plan))}
+                      >
+                        Remove them
+                      </button>
+                    )}
+                  </p>
+                )}
+                <div className="buttons">
+                  {panel === "save" && openId && (
                     <button
                       type="button"
-                      className="text-link"
-                      onClick={() => update(prune(plan))}
+                      className="ghost"
+                      disabled={
+                        !name.trim() || problem || !prepare(true).check.ok
+                      }
+                      onClick={() => save(true)}
                     >
-                      Remove them
+                      <Copy size={16} />
+                      Save copy
                     </button>
                   )}
-                </p>
-              )}
-              <div className="buttons">
-                {panel === "save" && openId && (
                   <button
-                    type="button"
-                    className="ghost"
+                    className="primary"
                     disabled={
-                      !name.trim() || problem || !prepare(true).check.ok
+                      !name.trim() ||
+                      (panel === "save" && (problem || !saving.ok))
                     }
-                    onClick={() => save(true)}
                   >
-                    <Copy size={16} />
-                    Save copy
+                    {panel === "rename"
+                      ? "Rename"
+                      : openId
+                        ? "Update build"
+                        : "Save build"}
                   </button>
-                )}
-                <button
-                  className="primary"
-                  disabled={
-                    !name.trim() ||
-                    (panel === "save" && (problem || !saving.ok))
+                </div>
+              </form>
+            )}
+            {panel === "replace" && incoming && (
+              <>
+                <p>
+                  Opening “{incoming.draft.name}” replaces the draft you haven’t
+                  saved for{" "}
+                  {
+                    characters.find((c) => c.id === incoming.character)
+                      ?.className
                   }
-                >
-                  {panel === "rename"
-                    ? "Rename"
-                    : openId
-                      ? "Update build"
-                      : "Save build"}
-                </button>
-              </div>
-            </form>
-          )}
-          {panel === "replace" && incoming && (
-            <>
-              <p>
-                Opening “{incoming.draft.name}” replaces the draft you haven’t
-                saved for{" "}
-                {characters.find((c) => c.id === incoming.character)?.className}
-                .
-              </p>
-              <div className="buttons">
-                <button className="ghost" onClick={() => setPanel(null)}>
-                  Keep my draft
-                </button>
-                <button
-                  className="primary"
-                  onClick={() => load(incoming, true)}
-                >
-                  Open saved build
-                </button>
-              </div>
-            </>
-          )}
-          {panel === "delete" && (
-            <>
-              <p>
-                Remove “{library.find((e) => e.id === removeId)?.draft.name}”
-                from this device? Your in-game loadouts stay unchanged.
-              </p>
-              <div className="buttons">
-                <button className="ghost" onClick={() => setPanel(null)}>
-                  Cancel
-                </button>
-                <button
-                  className="primary"
-                  onClick={() => {
-                    if (
-                      library.some((e) => e.id === removeId) &&
-                      persist(library.filter((e) => e.id !== removeId))
-                    ) {
-                      release((id) => id === removeId);
-                      notify("Local copy removed");
+                  .
+                </p>
+                <div className="buttons">
+                  <button className="ghost" onClick={() => setPanel(null)}>
+                    Keep my draft
+                  </button>
+                  <button
+                    className="primary"
+                    onClick={() => load(incoming, true)}
+                  >
+                    Open saved build
+                  </button>
+                </div>
+              </>
+            )}
+            {panel === "delete" && (
+              <>
+                <p>
+                  Remove “{library.find((e) => e.id === removeId)?.draft.name}”
+                  from this device? Your in-game loadouts stay unchanged.
+                </p>
+                <div className="buttons">
+                  <button className="ghost" onClick={() => setPanel(null)}>
+                    Cancel
+                  </button>
+                  <button
+                    className="primary"
+                    onClick={() => {
+                      if (
+                        library.some((e) => e.id === removeId) &&
+                        persist(library.filter((e) => e.id !== removeId))
+                      ) {
+                        release((id) => id === removeId);
+                        notify("Local copy removed");
+                      }
+                      setPanel(null);
+                    }}
+                  >
+                    Delete copy
+                  </button>
+                </div>
+              </>
+            )}
+            {panel === "reset" && (
+              <>
+                <p>
+                  Restore equipped gear and clear your targets, exclusions and
+                  pins? Saved builds stay in your library.
+                </p>
+                <div className="buttons">
+                  <button className="ghost" onClick={() => setPanel(null)}>
+                    Cancel
+                  </button>
+                  <button
+                    className="primary"
+                    onClick={() => {
+                      // Start over with the gear as it is now. The Guardian of
+                      // the last build can be gone.
+                      selectHero(character.id);
+                      update(baseline, {
+                        id: "",
+                        from: remember(
+                          newSource(character.id, baseline),
+                          baseline,
+                          items,
+                        ),
+                      });
+                      warn("");
+                      setPanel(null);
+                    }}
+                  >
+                    Reset draft
+                  </button>
+                </div>
+              </>
+            )}
+            {panel === "goals" && (
+              <Goals
+                draft={draft}
+                plan={plan}
+                current={verified}
+                draftRows={statRows}
+                items={pool}
+                baseline={statBaseline}
+                recheck={recheck}
+                onSave={(d, search) => {
+                  // Only turning the option off clears mods. The form says so.
+                  // The form copied the draft when it opened, so take everything it
+                  // does not edit from the current plan.
+                  const next = {
+                    ...plan,
+                    targets: d.targets,
+                    priority: d.priority,
+                    ranking: d.ranking,
+                    sets: d.sets,
+                    allowMods: d.allowMods,
+                    mods:
+                      plan.allowMods && !d.allowMods
+                        ? weaponMods(plan)
+                        : plan.mods,
+                  };
+                  update(next);
+                  if (search) run(next);
+                  else closePanel();
+                }}
+              />
+            )}
+            {panel === "results" && request && outdated() && (
+              <>
+                <p role="status">
+                  Your inventory changed after this search, so its results no
+                  longer apply.
+                  {lostTry &&
+                    " " + lostTry.name + " isn’t in your inventory anymore."}
+                </p>
+                <div className="buttons">
+                  <button className="ghost" onClick={closePanel}>
+                    Close
+                  </button>
+                  <button
+                    className="primary"
+                    autoFocus
+                    onClick={() =>
+                      run(plan, lostTry ? undefined : request.tryId)
                     }
-                    setPanel(null);
-                  }}
-                >
-                  Delete copy
-                </button>
-              </div>
-            </>
-          )}
-          {panel === "reset" && (
-            <>
-              <p>
-                Restore equipped gear and clear your targets, exclusions and
-                pins? Saved builds stay in your library.
-              </p>
-              <div className="buttons">
-                <button className="ghost" onClick={() => setPanel(null)}>
-                  Cancel
-                </button>
-                <button
-                  className="primary"
-                  onClick={() => {
-                    // Start over with the gear as it is now. The Guardian of
-                    // the last build can be gone.
-                    selectHero(character.id);
-                    update(baseline, {
-                      id: "",
-                      from: remember(
-                        newSource(character.id, baseline),
-                        baseline,
-                        items,
-                      ),
-                    });
-                    warn("");
-                    setPanel(null);
-                  }}
-                >
-                  Reset draft
-                </button>
-              </div>
-            </>
-          )}
-          {panel === "goals" && (
-            <Goals
-              draft={draft}
-              plan={plan}
-              current={verified}
-              draftRows={statRows}
-              items={pool}
-              baseline={statBaseline}
-              recheck={recheck}
-              onSave={(d, search) => {
-                // Only turning the option off clears mods. The form says so.
-                // The form copied the draft when it opened, so take everything it
-                // does not edit from the current plan.
-                const next = {
-                  ...plan,
-                  targets: d.targets,
-                  priority: d.priority,
-                  ranking: d.ranking,
-                  sets: d.sets,
-                  allowMods: d.allowMods,
-                  mods:
-                    plan.allowMods && !d.allowMods
-                      ? weaponMods(plan)
-                      : plan.mods,
-                };
-                update(next);
-                if (search) run(next);
-                else closePanel();
-              }}
-            />
-          )}
-          {panel === "results" && request && outdated() && (
-            <>
-              <p role="status">
-                Your inventory changed after this search, so its results no
-                longer apply.
-                {lostTry &&
-                  " " + lostTry.name + " isn’t in your inventory anymore."}
-              </p>
-              <div className="buttons">
-                <button className="ghost" onClick={closePanel}>
-                  Close
-                </button>
-                <button
-                  className="primary"
-                  autoFocus
-                  onClick={() => run(plan, lostTry ? undefined : request.tryId)}
-                >
-                  Search again
-                </button>
-              </div>
-            </>
-          )}
-          {panel === "results" && request && !outdated() && (
-            <Results
-              request={request}
-              equipped={original}
-              current={verified}
-              draft={plan}
-              verified={checked}
-              baseline={statBaseline}
-              selected={armor}
-              issues={issues}
-              close={closePanel}
-              edit={() => setPanel("goals")}
-              apply={apply}
-            />
-          )}
-          {panel === "subclass" && (
-            <>
-              <h3>{subclass?.name ?? "Unknown subclass"}</h3>
-              <p className="quiet">
-                Your subclass stays as it is in game. Drafts keep the difference
-                between your equipped armor and your character’s totals. It can
-                come from several sources, not only your subclass.
-              </p>
-              <StatEvidence rows={statRows}>{recheck}</StatEvidence>
-              <ul className="sub-plugs" role="list">
-                {subclass?.sockets
-                  .filter((s) => s.isVisible && s.isEnabled)
-                  .map((s) => (
-                    <li key={s.index}>
-                      <GameImage path={s.icon} />
-                      {s.name}
-                    </li>
-                  ))}
-              </ul>
-            </>
-          )}
-          {panel === "compare" && (
-            <BuildDiff
-              columns={[
-                ["Equipped", original],
-                ["Draft", verified],
-              ]}
-              targets={draft.targets}
-              rows={statRows}
-              known={comparableToEquipped(statRows, equipped, checked)}
-            >
-              <div className="rule">
-                <h3>Changes to make in game</h3>
-                <span>
-                  {changeCount ||
-                    (issues.length || unfilled.length ? "Unknown" : "None")}
-                </span>
-              </div>
-              {issues.length > 0 && (
-                <p className="negative">
-                  {explain(issues).join(" ")} This list and these totals leave
-                  that gear out.
+                  >
+                    Search again
+                  </button>
+                </div>
+              </>
+            )}
+            {panel === "results" && request && !outdated() && (
+              <Results
+                request={request}
+                equipped={original}
+                current={verified}
+                draft={plan}
+                verified={checked}
+                baseline={statBaseline}
+                selected={armor}
+                issues={issues}
+                close={closePanel}
+                edit={() => setPanel("goals")}
+                apply={apply}
+              />
+            )}
+            {panel === "subclass" && (
+              <>
+                {abilityStatus}
+                <h3>{subclass?.name ?? "Unknown subclass"}</h3>
+                <p className="quiet">
+                  Drafts keep the difference between your equipped armor and
+                  your character’s totals. It can come from several sources, not
+                  only your subclass.
                 </p>
-              )}
-              {unfilled.length > 0 && (
-                <p className="negative">
-                  Nothing chosen for{" "}
-                  {unfilled.map((s) => s.replace(" Weapons", "")).join(", ")}.
-                  This draft is incomplete.
-                </p>
-              )}
-              {!changes.length ? (
-                !issues.length &&
-                !unfilled.length && (
-                  <p className="quiet">
-                    Your draft matches your equipped gear.
+                <StatEvidence rows={statRows}>{recheck}</StatEvidence>
+              </>
+            )}
+            {panel === "compare" && (
+              <BuildDiff
+                columns={[
+                  ["Equipped", original],
+                  ["Draft", verified],
+                ]}
+                targets={draft.targets}
+                rows={statRows}
+                known={comparableToEquipped(statRows, equipped, checked)}
+              >
+                <div className="rule">
+                  <h3>Changes to make in game</h3>
+                  <span>
+                    {changeCount ||
+                      (issues.length || unfilled.length ? "Unknown" : "None")}
+                  </span>
+                </div>
+                {issues.length > 0 && (
+                  <p className="negative">
+                    {explain(issues).join(" ")} This list and these totals leave
+                    that gear out.
                   </p>
-                )
-              ) : (
-                <ul className="piece-list" role="list">
-                  {changes.map((i) => {
-                    const was = equipped.find((e) => e.slotName === i.slotName);
-                    return (
-                      <li key={i.id}>
-                        <Icon item={i} small />
-                        <div>
-                          <small>{i.slotName}</small>
-                          <strong>{i.name}</strong>
-                          <small>
-                            {was && was.id !== i.id
-                              ? "Replaces " + was.name + " · "
-                              : "Equipped · "}
-                            {identify(i)}
-                            {i.location === "postmaster" &&
-                              " · Collect from the Postmaster first"}
-                          </small>
-                          {draft.mods[i.id]?.map((m) => (
-                            <small className="ice" key={m.index}>
-                              Insert {modLabel(i, m)}
+                )}
+                {unfilled.length > 0 && (
+                  <p className="negative">
+                    Nothing chosen for{" "}
+                    {unfilled.map((s) => s.replace(" Weapons", "")).join(", ")}.
+                    This draft is incomplete.
+                  </p>
+                )}
+                {!changes.length ? (
+                  !issues.length &&
+                  !unfilled.length && (
+                    <p className="quiet">
+                      Your draft matches your equipped gear.
+                    </p>
+                  )
+                ) : (
+                  <ul className="piece-list" role="list">
+                    {changes.map((i) => {
+                      const was = equipped.find(
+                        (e) => e.slotName === i.slotName,
+                      );
+                      return (
+                        <li key={i.id}>
+                          <Icon item={i} small />
+                          <div>
+                            <small>{i.slotName}</small>
+                            <strong>{i.name}</strong>
+                            <small>
+                              {was && was.id !== i.id
+                                ? "Replaces " + was.name + " · "
+                                : "Equipped · "}
+                              {identify(i)}
+                              {i.location === "postmaster" &&
+                                " · Collect from the Postmaster first"}
                             </small>
-                          ))}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              <p className="quiet">Draft only. No gear has moved.</p>
-            </BuildDiff>
-          )}
+                            {draft.mods[i.id]?.map((m) => (
+                              <small className="ice" key={m.index}>
+                                Insert {modLabel(i, m)}
+                              </small>
+                            ))}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                <p className="quiet">Draft only. No gear has moved.</p>
+              </BuildDiff>
+            )}
 
-          {panel === "sets" && (
-            <>
-              {!sets.length && (
-                <p className="quiet">No armor sets in this draft.</p>
-              )}
-              {sets.map((s) => (
-                <section key={s.name}>
-                  <div className="rule">
-                    <h3>{s.name}</h3>
-                    <span>{s.count} pieces</span>
-                  </div>
-                  {s.perks.map((p) => {
-                    const on = s.count >= p.requiredCount;
-                    return (
-                      <div
-                        key={p.requiredCount}
-                        className="set-effect"
-                        data-on={on || undefined}
-                      >
-                        <GameImage path={p.icon} />
-                        <p>
-                          <strong>
-                            {p.requiredCount} pieces · {p.name}
-                            {on
-                              ? " · Active"
-                              : " · " + (p.requiredCount - s.count) + " more"}
-                          </strong>
-                          {p.description}
-                        </p>
-                      </div>
-                    );
-                  })}
-                </section>
-              ))}
-              <div className="buttons">
-                <button className="ghost" onClick={() => setPanel("goals")}>
-                  Require a set
-                </button>
-              </div>
-            </>
-          )}
-        </Modal>
-      )}
+            {panel === "sets" && (
+              <>
+                {!sets.length && (
+                  <p className="quiet">No armor sets in this draft.</p>
+                )}
+                {sets.map((s) => (
+                  <section key={s.name}>
+                    <div className="rule">
+                      <h3>{s.name}</h3>
+                      <span>{s.count} pieces</span>
+                    </div>
+                    {s.perks.map((p) => {
+                      const on = s.count >= p.requiredCount;
+                      return (
+                        <div
+                          key={p.requiredCount}
+                          className="set-effect"
+                          data-on={on || undefined}
+                        >
+                          <GameImage path={p.icon} />
+                          <p>
+                            <strong>
+                              {p.requiredCount} pieces · {p.name}
+                              {on
+                                ? " · Active"
+                                : " · " + (p.requiredCount - s.count) + " more"}
+                            </strong>
+                            {p.description}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </section>
+                ))}
+                <div className="buttons">
+                  <button className="ghost" onClick={() => setPanel("goals")}>
+                    Require a set
+                  </button>
+                </div>
+              </>
+            )}
+          </Modal>
+        )}
     </>
   );
 }

@@ -14,13 +14,18 @@ export function tokenTimes(token: BungieTokenResponse) {
   };
 }
 
-const pending = new Map<string, Promise<StoredSession>>();
+// Concurrent tabs can select different Destiny memberships on one sign-in.
+// Only share the token exchange. Keep each caller's account and action state.
+const pending = new Map<string, Promise<BungieTokenResponse>>();
 
 export async function freshSession(
   session: StoredSession,
   config: BungieConfig,
 ) {
-  if (!session.accessExpiresAt || session.accessExpiresAt > Date.now() + 60000)
+  if (
+    session.accessExpiresAt == null ||
+    session.accessExpiresAt > Date.now() + 60000
+  )
     return session;
   if (!session.refreshToken) throw new Error("Please reconnect Bungie.");
   let promise = pending.get(session.id);
@@ -30,16 +35,20 @@ export async function freshSession(
       refresh_token: session.refreshToken,
       client_id: config.clientId,
       client_secret: config.clientSecret,
-    })
-      .then((token) => ({
-        ...session,
-        ...tokenTimes(token),
-        accessToken: token.access_token,
-        refreshToken: token.refresh_token ?? session.refreshToken,
-        updatedAt: new Date().toISOString(),
-      }))
-      .finally(() => pending.delete(session.id));
+    }).finally(() => pending.delete(session.id));
     pending.set(session.id, promise);
   }
-  return promise;
+  const token = await promise;
+  if (
+    token.membership_id != null &&
+    token.membership_id !== session.membershipId
+  )
+    throw new Error("Please reconnect Bungie.");
+  return {
+    ...session,
+    ...tokenTimes(token),
+    accessToken: token.access_token,
+    refreshToken: token.refresh_token ?? session.refreshToken,
+    updatedAt: new Date().toISOString(),
+  };
 }

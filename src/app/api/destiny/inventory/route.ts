@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { itemActionsState } from "@/lib/bungie/item-actions";
+import { itemSpace } from "@/lib/destiny/item-space";
 import { BungieApiError, getDestinyProfile } from "@/lib/bungie/client";
 import { getOptionalBungieConfig } from "@/lib/bungie/config";
 import { readWorld } from "@/lib/bungie/world";
@@ -97,7 +100,11 @@ export async function GET(request: NextRequest) {
         membershipId: membership.membershipId,
         membershipType: membership.membershipType,
         membershipDisplayName: membership.displayName,
-        requiresMoveEquipReauth: true,
+        itemActions: itemActionsState(session),
+        mintedAt: z.iso.datetime({ offset: true }).safeParse(
+          profile.responseMintedTimestamp,
+        ).data ?? null,
+        itemSpace: itemSpace(profile, definitions.buckets),
       });
       return new NextResponse(new Blob([payload]).stream(), { headers });
     } catch (error) {
