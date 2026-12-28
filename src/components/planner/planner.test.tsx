@@ -1273,7 +1273,8 @@ describe("armor stats that can't be verified", () => {
     expect(cells.map((c) => c.textContent![0]).join("")).toBe("~~~~~~");
     expect(text("dialog")).toContain("Numbers marked ~ count armor only.");
     await press("Done");
-    await wait();
+    // It closes through the browser history, which takes its own time.
+    while (document.querySelector("dialog")) await wait();
     await press("Optimize armor");
     expect(searches).toEqual([]);
     expect(text("dialog")).toContain("Can’t check your Grenade target yet.");

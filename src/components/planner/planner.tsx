@@ -13,6 +13,8 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type Dispatch,
+  type SetStateAction,
 } from "react";
 import {
   Archive,
@@ -91,6 +93,8 @@ import {
   unproven,
 } from "./stat-check";
 import { SavedBuilds } from "./saved-builds";
+import { useAbilityChunk } from "./use-abilities";
+import { untouched, type AbilityPlans, type AbilityTab } from "./ability-state";
 import { Armory } from "./armory";
 import { readLocal } from "@/lib/planner/storage";
 import { order } from "@/lib/planner/gear";
@@ -169,6 +173,8 @@ export function Planner(account: Account) {
     account.auth ? authErrors[account.auth] : "",
   );
   const [stale, setStale] = useState(false);
+  // Kept here so that they outlast a view, a Guardian and a sync.
+  const [abilities, planAbilities] = useState<AbilityPlans>({});
   const calm = useWait();
   const { left, hold } = calm;
   const reload = useCallback(async (): Promise<Data | undefined> => {
@@ -273,6 +279,8 @@ export function Planner(account: Account) {
             moves.move?.state === "unsure" ? moves.again : () => void reload()
           }
           moves={moves}
+          abilities={abilities}
+          planAbilities={planAbilities}
         />
       )}
     </div>
@@ -299,6 +307,8 @@ type Props = {
   signedIn: boolean;
   player?: string;
   stale: boolean;
+  abilities: AbilityPlans;
+  planAbilities: Dispatch<SetStateAction<AbilityPlans>>;
 };
 type Panel =
   | "goals"
@@ -342,6 +352,8 @@ function Workbench({
   theme,
   player,
   stale,
+  abilities,
+  planAbilities,
 }: Props) {
   const background = useBackground(theme);
   const phone = usePhone();
@@ -395,6 +407,7 @@ function Workbench({
   const [panel, setPanel] = useState<Panel>(
     initial === "optimizer" ? "goals" : null,
   );
+  const [abilityTab, setAbilityTab] = useState<AbilityTab>("subclass");
   const [catalogQuery, searchCatalog] = useState("");
   const [comparison, setComparison] = useState<string>();
   const [browsers, setBrowsers] = useState<
@@ -561,6 +574,11 @@ function Workbench({
   );
   const { offset } = statBaseline;
   const original = totals(equipped, baseline, offset);
+  const abilityKey = (sample ? "sample" : data.membershipId) + ":" + hero;
+  const abilityPlan = abilities[abilityKey];
+  const { chunk: abilityChunk, failed: abilityError } = useAbilityChunk(
+    view === "planner",
+  );
   const canPreview =
     preview &&
     !panel &&
@@ -800,6 +818,18 @@ function Workbench({
     spend();
     setCard(undefined);
     setPanel(null);
+  }
+  // Fills the screen, so Back should close it like item detail.
+  function openAbilities(tab: AbilityTab) {
+    setAbilityTab(tab);
+    if (panel === "subclass") return;
+    window.history.pushState(
+      { ...window.history.state, gearDetail: true, gearCard: false },
+      "",
+      location.href,
+    );
+    peek(undefined);
+    setPanel("subclass");
   }
   function pick(s: string) {
     setSlot(s);
@@ -1095,7 +1125,15 @@ function Workbench({
         }
       />
       <section className="rail weapons" aria-label="Weapons in draft">
-        <Subclass item={subclass} onPick={() => setPanel("subclass")} />
+        <Subclass
+          item={subclass}
+          planned={
+            abilityPlan?.setup
+              ? abilityChunk?.subclassInfo(abilityPlan.setup.plan.subclassHash)
+              : undefined
+          }
+          onPick={() => openAbilities("subclass")}
+        />
         <h2>Weapons</h2>
         {WEAPONS.map(renderSlot)}
       </section>
@@ -1127,6 +1165,23 @@ function Workbench({
         Optimize
       </button>
     </div>
+  );
+  // Totals for the draft itself, also while the gear list previews a swap.
+  const verifiedRows = canPreview
+    ? armorProjection(statBaseline, checked).rows
+    : statRows;
+  const abilityStatus = abilityError ? (
+    <p className="quiet" role="alert">
+      The ability planner didn’t load.{" "}
+      <button className="text-link" onClick={() => window.location.reload()}>
+        Reload the page
+      </button>{" "}
+      to try again. Save your build first.
+    </p>
+  ) : (
+    <p className="quiet" role="status">
+      Loading abilities and build advice…
+    </p>
   );
   const recheck = signedIn && !sample && (
     <CheckAgain busy={busy} failed={stale} reload={reload} />
@@ -1611,7 +1666,7 @@ function Workbench({
                     </p>
                     <button
                       className="text-link"
-                      onClick={() => setPanel("subclass")}
+                      onClick={() => openAbilities("stats")}
                     >
                       What’s missing
                     </button>
@@ -1657,6 +1712,37 @@ function Workbench({
             </div>
           )}
         </div>
+        {abilityChunk ? (
+          <abilityChunk.Abilities
+            key={abilityKey}
+            band={view === "planner"}
+            classType={character.classType}
+            subclass={subclass}
+            manifestVersion={data.manifestVersion}
+            gear={checked}
+            mods={result.active.mods}
+            totals={{ points: verified, rows: verifiedRows, gear: checked }}
+            goals={draft}
+            state={abilityPlan}
+            change={(update) =>
+              planAbilities((all) => ({
+                ...all,
+                [abilityKey]: update(all[abilityKey] ?? untouched),
+              }))
+            }
+            tab={panel === "subclass" ? abilityTab : null}
+            open={openAbilities}
+            close={closePanel}
+            editGoals={() => setPanel("goals")}
+            recheck={recheck}
+          />
+        ) : (
+          view === "planner" && (
+            <section className="intel-wait" aria-label="Abilities and advice">
+              {abilityStatus}
+            </section>
+          )
+        )}
         {view === "catalog" ? (
           <Armory
             key={catalogQuery}
@@ -1757,384 +1843,389 @@ function Workbench({
           actions={itemActions}
         />
       )}
-      {panel && panel !== "inspect" && (
-        <Modal
-          key={panel}
-          title={
-            {
-              goals: "Armor targets",
-              results: request?.tryId ? "Try this piece" : "Armor combinations",
-              save: "Save build",
-              rename: "Rename build",
+      {panel &&
+        panel !== "inspect" &&
+        !(panel === "subclass" && abilityChunk) && (
+          <Modal
+            key={panel}
+            title={
+              {
+                goals: "Armor targets",
+                results: request?.tryId
+                  ? "Try this piece"
+                  : "Armor combinations",
+                save: "Save build",
+                rename: "Rename build",
 
-              compare: "Equipped vs draft",
+                compare: "Equipped vs draft",
 
-              subclass: "Active subclass",
-              sets: "Set bonuses",
-              reset: "Reset build?",
-              delete: "Delete saved build?",
-              replace: "Replace your unsaved draft?",
-            }[panel]
-          }
-          close={closePanel}
-          wide={panel === "results" || panel === "compare"}
-        >
-          {(panel === "save" || panel === "rename") && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (panel === "save") save();
-                else {
-                  update({ ...plan, name: name.trim() });
-                  setPanel(null);
-                }
-              }}
-            >
-              <label className="field">
-                Build name
-                <input
-                  required
-                  maxLength={52}
-                  value={name}
-                  onChange={(e) => edit(e.target.value)}
-                />
-              </label>
-              {panel === "save" && (
-                <p className="quiet">
-                  Stored on this device in your {sample ? "sample" : "account"}{" "}
-                  library. Your in-game loadouts won’t change.
-                </p>
-              )}
-              {panel === "save" && blocked.length > 0 && (
-                <p className="negative" role="alert">
-                  {blocked.join(" ")} Your draft is unchanged.{" "}
-                  {(saving.orphanedPins || saving.orphanedMods) && (
+                subclass: "Plan abilities",
+                sets: "Set bonuses",
+                reset: "Reset build?",
+                delete: "Delete saved build?",
+                replace: "Replace your unsaved draft?",
+              }[panel]
+            }
+            close={closePanel}
+            wide={panel === "results" || panel === "compare"}
+          >
+            {(panel === "save" || panel === "rename") && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (panel === "save") save();
+                  else {
+                    update({ ...plan, name: name.trim() });
+                    setPanel(null);
+                  }
+                }}
+              >
+                <label className="field">
+                  Build name
+                  <input
+                    required
+                    maxLength={52}
+                    value={name}
+                    onChange={(e) => edit(e.target.value)}
+                  />
+                </label>
+                {panel === "save" && (
+                  <p className="quiet">
+                    Stored on this device in your{" "}
+                    {sample ? "sample" : "account"} library. Your in-game
+                    loadouts won’t change.
+                    {abilityPlan?.setup &&
+                      " Planned abilities and artifact perks aren’t saved with it."}
+                  </p>
+                )}
+                {panel === "save" && blocked.length > 0 && (
+                  <p className="negative" role="alert">
+                    {blocked.join(" ")} Your draft is unchanged.{" "}
+                    {(saving.orphanedPins || saving.orphanedMods) && (
+                      <button
+                        type="button"
+                        className="text-link"
+                        onClick={() => update(prune(plan))}
+                      >
+                        Remove them
+                      </button>
+                    )}
+                  </p>
+                )}
+                <div className="buttons">
+                  {panel === "save" && openId && (
                     <button
                       type="button"
-                      className="text-link"
-                      onClick={() => update(prune(plan))}
+                      className="ghost"
+                      disabled={
+                        !name.trim() || problem || !prepare(true).check.ok
+                      }
+                      onClick={() => save(true)}
                     >
-                      Remove them
+                      <Copy size={16} />
+                      Save copy
                     </button>
                   )}
-                </p>
-              )}
-              <div className="buttons">
-                {panel === "save" && openId && (
                   <button
-                    type="button"
-                    className="ghost"
+                    className="primary"
                     disabled={
-                      !name.trim() || problem || !prepare(true).check.ok
+                      !name.trim() ||
+                      (panel === "save" && (problem || !saving.ok))
                     }
-                    onClick={() => save(true)}
                   >
-                    <Copy size={16} />
-                    Save copy
+                    {panel === "rename"
+                      ? "Rename"
+                      : openId
+                        ? "Update build"
+                        : "Save build"}
                   </button>
-                )}
-                <button
-                  className="primary"
-                  disabled={
-                    !name.trim() ||
-                    (panel === "save" && (problem || !saving.ok))
+                </div>
+              </form>
+            )}
+            {panel === "replace" && incoming && (
+              <>
+                <p>
+                  Opening “{incoming.draft.name}” replaces the draft you haven’t
+                  saved for{" "}
+                  {
+                    characters.find((c) => c.id === incoming.character)
+                      ?.className
                   }
-                >
-                  {panel === "rename"
-                    ? "Rename"
-                    : openId
-                      ? "Update build"
-                      : "Save build"}
-                </button>
-              </div>
-            </form>
-          )}
-          {panel === "replace" && incoming && (
-            <>
-              <p>
-                Opening “{incoming.draft.name}” replaces the draft you haven’t
-                saved for{" "}
-                {characters.find((c) => c.id === incoming.character)?.className}
-                .
-              </p>
-              <div className="buttons">
-                <button className="ghost" onClick={() => setPanel(null)}>
-                  Keep my draft
-                </button>
-                <button
-                  className="primary"
-                  onClick={() => load(incoming, true)}
-                >
-                  Open saved build
-                </button>
-              </div>
-            </>
-          )}
-          {panel === "delete" && (
-            <>
-              <p>
-                Remove “{library.find((e) => e.id === removeId)?.draft.name}”
-                from this device? Your in-game loadouts stay unchanged.
-              </p>
-              <div className="buttons">
-                <button className="ghost" onClick={() => setPanel(null)}>
-                  Cancel
-                </button>
-                <button
-                  className="primary"
-                  onClick={() => {
-                    if (
-                      library.some((e) => e.id === removeId) &&
-                      persist(library.filter((e) => e.id !== removeId))
-                    ) {
-                      if (removeId === openId) open("");
-                      for (const cached of stash.current.values())
-                        if (cached.id === removeId) cached.id = "";
-                      notify("Local copy removed");
+                  .
+                </p>
+                <div className="buttons">
+                  <button className="ghost" onClick={() => setPanel(null)}>
+                    Keep my draft
+                  </button>
+                  <button
+                    className="primary"
+                    onClick={() => load(incoming, true)}
+                  >
+                    Open saved build
+                  </button>
+                </div>
+              </>
+            )}
+            {panel === "delete" && (
+              <>
+                <p>
+                  Remove “{library.find((e) => e.id === removeId)?.draft.name}”
+                  from this device? Your in-game loadouts stay unchanged.
+                </p>
+                <div className="buttons">
+                  <button className="ghost" onClick={() => setPanel(null)}>
+                    Cancel
+                  </button>
+                  <button
+                    className="primary"
+                    onClick={() => {
+                      if (
+                        library.some((e) => e.id === removeId) &&
+                        persist(library.filter((e) => e.id !== removeId))
+                      ) {
+                        if (removeId === openId) open("");
+                        for (const cached of stash.current.values())
+                          if (cached.id === removeId) cached.id = "";
+                        notify("Local copy removed");
+                      }
+                      setPanel(null);
+                    }}
+                  >
+                    Delete copy
+                  </button>
+                </div>
+              </>
+            )}
+            {panel === "reset" && (
+              <>
+                <p>
+                  Restore equipped gear and clear your targets, exclusions and
+                  pins? Saved builds stay in your library.
+                </p>
+                <div className="buttons">
+                  <button className="ghost" onClick={() => setPanel(null)}>
+                    Cancel
+                  </button>
+                  <button
+                    className="primary"
+                    onClick={() => {
+                      // Start over with the gear as it is now. The Guardian of
+                      // the last build can be gone.
+                      selectHero(character.id);
+                      update(baseline, {
+                        id: "",
+                        from: remember(
+                          newSource(character.id, baseline),
+                          baseline,
+                          items,
+                        ),
+                      });
+                      warn("");
+                      setPanel(null);
+                    }}
+                  >
+                    Reset draft
+                  </button>
+                </div>
+              </>
+            )}
+            {panel === "goals" && (
+              <Goals
+                draft={draft}
+                plan={plan}
+                current={verified}
+                draftRows={statRows}
+                items={pool}
+                baseline={statBaseline}
+                recheck={recheck}
+                onSave={(d, search) => {
+                  // Only turning the option off clears mods. The form says so.
+                  // The form copied the draft when it opened, so take everything it
+                  // does not edit from the current plan.
+                  const next = {
+                    ...plan,
+                    targets: d.targets,
+                    priority: d.priority,
+                    ranking: d.ranking,
+                    sets: d.sets,
+                    allowMods: d.allowMods,
+                    mods:
+                      plan.allowMods && !d.allowMods
+                        ? weaponMods(plan)
+                        : plan.mods,
+                  };
+                  update(next);
+                  if (search) run(next);
+                  else closePanel();
+                }}
+              />
+            )}
+            {panel === "results" && request && outdated() && (
+              <>
+                <p role="status">
+                  Your inventory changed after this search, so its results no
+                  longer apply.
+                  {lostTry &&
+                    " " + lostTry.name + " isn’t in your inventory anymore."}
+                </p>
+                <div className="buttons">
+                  <button className="ghost" onClick={closePanel}>
+                    Close
+                  </button>
+                  <button
+                    className="primary"
+                    autoFocus
+                    onClick={() =>
+                      run(plan, lostTry ? undefined : request.tryId)
                     }
-                    setPanel(null);
-                  }}
-                >
-                  Delete copy
-                </button>
-              </div>
-            </>
-          )}
-          {panel === "reset" && (
-            <>
-              <p>
-                Restore equipped gear and clear your targets, exclusions and
-                pins? Saved builds stay in your library.
-              </p>
-              <div className="buttons">
-                <button className="ghost" onClick={() => setPanel(null)}>
-                  Cancel
-                </button>
-                <button
-                  className="primary"
-                  onClick={() => {
-                    // Start over with the gear as it is now. The Guardian of
-                    // the last build can be gone.
-                    selectHero(character.id);
-                    update(baseline, {
-                      id: "",
-                      from: remember(
-                        newSource(character.id, baseline),
-                        baseline,
-                        items,
-                      ),
-                    });
-                    warn("");
-                    setPanel(null);
-                  }}
-                >
-                  Reset draft
-                </button>
-              </div>
-            </>
-          )}
-          {panel === "goals" && (
-            <Goals
-              draft={draft}
-              plan={plan}
-              current={verified}
-              draftRows={statRows}
-              items={pool}
-              baseline={statBaseline}
-              recheck={recheck}
-              onSave={(d, search) => {
-                // Only turning the option off clears mods. The form says so.
-                // The form copied the draft when it opened, so take everything it
-                // does not edit from the current plan.
-                const next = {
-                  ...plan,
-                  targets: d.targets,
-                  priority: d.priority,
-                  ranking: d.ranking,
-                  sets: d.sets,
-                  allowMods: d.allowMods,
-                  mods:
-                    plan.allowMods && !d.allowMods
-                      ? weaponMods(plan)
-                      : plan.mods,
-                };
-                update(next);
-                if (search) run(next);
-                else closePanel();
-              }}
-            />
-          )}
-          {panel === "results" && request && outdated() && (
-            <>
-              <p role="status">
-                Your inventory changed after this search, so its results no
-                longer apply.
-                {lostTry &&
-                  " " + lostTry.name + " isn’t in your inventory anymore."}
-              </p>
-              <div className="buttons">
-                <button className="ghost" onClick={closePanel}>
-                  Close
-                </button>
-                <button
-                  className="primary"
-                  autoFocus
-                  onClick={() => run(plan, lostTry ? undefined : request.tryId)}
-                >
-                  Search again
-                </button>
-              </div>
-            </>
-          )}
-          {panel === "results" && request && !outdated() && (
-            <Results
-              request={request}
-              equipped={original}
-              current={verified}
-              draft={plan}
-              verified={checked}
-              baseline={statBaseline}
-              selected={armor}
-              issues={issues}
-              close={closePanel}
-              edit={() => setPanel("goals")}
-              apply={apply}
-            />
-          )}
-          {panel === "subclass" && (
-            <>
-              <h3>{subclass?.name ?? "Unknown subclass"}</h3>
-              <p className="quiet">
-                Your subclass stays as it is in game. Drafts keep the difference
-                between your equipped armor and your character’s totals. It can
-                come from several sources, not only your subclass.
-              </p>
-              <StatEvidence rows={statRows}>{recheck}</StatEvidence>
-              <ul className="sub-plugs" role="list">
-                {subclass?.sockets
-                  .filter((s) => s.isVisible && s.isEnabled)
-                  .map((s) => (
-                    <li key={s.index}>
-                      <GameImage path={s.icon} />
-                      {s.name}
-                    </li>
-                  ))}
-              </ul>
-            </>
-          )}
-          {panel === "compare" && (
-            <BuildDiff
-              columns={[
-                ["Equipped", original],
-                ["Draft", verified],
-              ]}
-              targets={draft.targets}
-              rows={statRows}
-              known={comparableToEquipped(statRows, equipped, checked)}
-            >
-              <div className="rule">
-                <h3>Changes to make in game</h3>
-                <span>
-                  {changeCount ||
-                    (issues.length || unfilled.length ? "Unknown" : "None")}
-                </span>
-              </div>
-              {issues.length > 0 && (
-                <p className="negative">
-                  {explain(issues).join(" ")} This list and these totals leave
-                  that gear out.
+                  >
+                    Search again
+                  </button>
+                </div>
+              </>
+            )}
+            {panel === "results" && request && !outdated() && (
+              <Results
+                request={request}
+                equipped={original}
+                current={verified}
+                draft={plan}
+                verified={checked}
+                baseline={statBaseline}
+                selected={armor}
+                issues={issues}
+                close={closePanel}
+                edit={() => setPanel("goals")}
+                apply={apply}
+              />
+            )}
+            {panel === "subclass" && (
+              <>
+                {abilityStatus}
+                <h3>{subclass?.name ?? "Unknown subclass"}</h3>
+                <p className="quiet">
+                  Drafts keep the difference between your equipped armor and
+                  your character’s totals. It can come from several sources, not
+                  only your subclass.
                 </p>
-              )}
-              {unfilled.length > 0 && (
-                <p className="negative">
-                  Nothing chosen for{" "}
-                  {unfilled.map((s) => s.replace(" Weapons", "")).join(", ")}.
-                  This draft is incomplete.
-                </p>
-              )}
-              {!changes.length ? (
-                !issues.length &&
-                !unfilled.length && (
-                  <p className="quiet">
-                    Your draft matches your equipped gear.
+                <StatEvidence rows={statRows}>{recheck}</StatEvidence>
+              </>
+            )}
+            {panel === "compare" && (
+              <BuildDiff
+                columns={[
+                  ["Equipped", original],
+                  ["Draft", verified],
+                ]}
+                targets={draft.targets}
+                rows={statRows}
+                known={comparableToEquipped(statRows, equipped, checked)}
+              >
+                <div className="rule">
+                  <h3>Changes to make in game</h3>
+                  <span>
+                    {changeCount ||
+                      (issues.length || unfilled.length ? "Unknown" : "None")}
+                  </span>
+                </div>
+                {issues.length > 0 && (
+                  <p className="negative">
+                    {explain(issues).join(" ")} This list and these totals leave
+                    that gear out.
                   </p>
-                )
-              ) : (
-                <ul className="piece-list" role="list">
-                  {changes.map((i) => {
-                    const was = equipped.find((e) => e.slotName === i.slotName);
-                    return (
-                      <li key={i.id}>
-                        <Icon item={i} small />
-                        <div>
-                          <small>{i.slotName}</small>
-                          <strong>{i.name}</strong>
-                          <small>
-                            {was && was.id !== i.id
-                              ? "Replaces " + was.name + " · "
-                              : "Equipped · "}
-                            {identify(i)}
-                            {i.location === "postmaster" &&
-                              " · Collect from the Postmaster first"}
-                          </small>
-                          {draft.mods[i.id]?.map((m) => (
-                            <small className="ice" key={m.index}>
-                              Insert {modLabel(i, m)}
+                )}
+                {unfilled.length > 0 && (
+                  <p className="negative">
+                    Nothing chosen for{" "}
+                    {unfilled.map((s) => s.replace(" Weapons", "")).join(", ")}.
+                    This draft is incomplete.
+                  </p>
+                )}
+                {!changes.length ? (
+                  !issues.length &&
+                  !unfilled.length && (
+                    <p className="quiet">
+                      Your draft matches your equipped gear.
+                    </p>
+                  )
+                ) : (
+                  <ul className="piece-list" role="list">
+                    {changes.map((i) => {
+                      const was = equipped.find(
+                        (e) => e.slotName === i.slotName,
+                      );
+                      return (
+                        <li key={i.id}>
+                          <Icon item={i} small />
+                          <div>
+                            <small>{i.slotName}</small>
+                            <strong>{i.name}</strong>
+                            <small>
+                              {was && was.id !== i.id
+                                ? "Replaces " + was.name + " · "
+                                : "Equipped · "}
+                              {identify(i)}
+                              {i.location === "postmaster" &&
+                                " · Collect from the Postmaster first"}
                             </small>
-                          ))}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              <p className="quiet">Draft only. No gear has moved.</p>
-            </BuildDiff>
-          )}
+                            {draft.mods[i.id]?.map((m) => (
+                              <small className="ice" key={m.index}>
+                                Insert {modLabel(i, m)}
+                              </small>
+                            ))}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                <p className="quiet">Draft only. No gear has moved.</p>
+              </BuildDiff>
+            )}
 
-          {panel === "sets" && (
-            <>
-              {!sets.length && (
-                <p className="quiet">No armor sets in this draft.</p>
-              )}
-              {sets.map((s) => (
-                <section key={s.name}>
-                  <div className="rule">
-                    <h3>{s.name}</h3>
-                    <span>{s.count} pieces</span>
-                  </div>
-                  {s.perks.map((p) => {
-                    const on = s.count >= p.requiredCount;
-                    return (
-                      <div
-                        key={p.requiredCount}
-                        className="set-effect"
-                        data-on={on || undefined}
-                      >
-                        <GameImage path={p.icon} />
-                        <p>
-                          <strong>
-                            {p.requiredCount} pieces · {p.name}
-                            {on
-                              ? " · Active"
-                              : " · " + (p.requiredCount - s.count) + " more"}
-                          </strong>
-                          {p.description}
-                        </p>
-                      </div>
-                    );
-                  })}
-                </section>
-              ))}
-              <div className="buttons">
-                <button className="ghost" onClick={() => setPanel("goals")}>
-                  Require a set
-                </button>
-              </div>
-            </>
-          )}
-        </Modal>
-      )}
+            {panel === "sets" && (
+              <>
+                {!sets.length && (
+                  <p className="quiet">No armor sets in this draft.</p>
+                )}
+                {sets.map((s) => (
+                  <section key={s.name}>
+                    <div className="rule">
+                      <h3>{s.name}</h3>
+                      <span>{s.count} pieces</span>
+                    </div>
+                    {s.perks.map((p) => {
+                      const on = s.count >= p.requiredCount;
+                      return (
+                        <div
+                          key={p.requiredCount}
+                          className="set-effect"
+                          data-on={on || undefined}
+                        >
+                          <GameImage path={p.icon} />
+                          <p>
+                            <strong>
+                              {p.requiredCount} pieces · {p.name}
+                              {on
+                                ? " · Active"
+                                : " · " + (p.requiredCount - s.count) + " more"}
+                            </strong>
+                            {p.description}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </section>
+                ))}
+                <div className="buttons">
+                  <button className="ghost" onClick={() => setPanel("goals")}>
+                    Require a set
+                  </button>
+                </div>
+              </>
+            )}
+          </Modal>
+        )}
     </>
   );
 }
