@@ -23,8 +23,11 @@ export function parseRoll(
     const [index, hash] = pair.split("-").map(Number);
     return { index, hash };
   });
+  if (!validRoll(item, choices)) return null;
+  // Enhanced previews must name their exact public definition. Never
+  // interpret one against an owned copy, even if it has the same plug.
   if (
-    !validRoll(item, choices) ||
+    (item.location !== "catalog" || !params.has("item")) &&
     choices.some(
       (c) =>
         item.sockets
