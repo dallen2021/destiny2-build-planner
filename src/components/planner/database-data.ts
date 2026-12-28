@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { catalogDetail, catalogSearch } from "@/lib/planner/catalog";
+import {
+  catalogQuery,
+  createCatalogSearch,
+  type CatalogIndex,
+} from "@/lib/planner/catalog-search";
+import { game } from "@/lib/planner/gear";
 import { weaponIcons } from "./game-icons";
 
 // Every Database request goes through this file, so another source can take
@@ -73,9 +79,11 @@ export class Store<T> {
       this.changed();
     }
     try {
-      const res = await fetch("/api/destiny/catalog?" + key, {
-        signal: abort.signal,
-      });
+      const ask = (query: string) =>
+        fetch("/api/destiny/catalog?" + query, { signal: abort.signal });
+      let res = await ask(key);
+      // The site was updated since this page loaded. Take the current answer.
+      if (res.status === 409) res = await ask(key.replace(/&version=.*/, ""));
       if (!res.ok) throw Error();
       const data: T = await res.json();
       if (abort.signal.aborted) return;
@@ -98,6 +106,46 @@ export class Store<T> {
 }
 export const searches = new Store<Chunk>(120);
 export const details = new Store<Detail>(80);
+
+// The whole Database, searched in the browser. Until it arrives, or if it never
+// does, pages come from the server in parts.
+type Search = ReturnType<typeof createCatalogSearch>;
+let search: Search | undefined;
+let fetching: Promise<void> | undefined;
+const waiting = new Set<() => void>();
+export function loadIndex() {
+  return (fetching ??= (async () => {
+    try {
+      const res = await fetch(
+        "/api/destiny/catalog?index=" + encodeURIComponent(game.version),
+      );
+      if (!res.ok) throw Error();
+      const index: CatalogIndex = await res.json();
+      if (index.version !== game.version) throw Error();
+      search = createCatalogSearch(index);
+      waiting.forEach((listener) => listener());
+    } catch {
+      // The next visit to the Database tries again.
+      fetching = undefined;
+    }
+  })());
+}
+export function dropIndex() {
+  search = fetching = undefined;
+}
+function useIndex() {
+  useEffect(() => void loadIndex(), []);
+  return useSyncExternalStore(
+    (listener) => {
+      waiting.add(listener);
+      return () => {
+        waiting.delete(listener);
+      };
+    },
+    () => search,
+    () => undefined,
+  );
+}
 
 export const noFilters = {
   text: "",
@@ -213,6 +261,13 @@ export function read(
     done,
   };
 }
+// Every match for a request, from the browser's own copy.
+export function matches(run: Search, { key, keep }: Request) {
+  const { query, perks, kind } = catalogQuery(new URLSearchParams(key));
+  const found = run(query, perks, kind);
+  const rows = keep ? found.results.filter(keep) : found.results;
+  return { rows, count: rows.length, version: found.version };
+}
 const idle = (run: () => void) => {
   if (typeof requestIdleCallback === "undefined") {
     const id = setTimeout(run, 200);
@@ -229,6 +284,8 @@ export function useResults(
   wait: number,
 ) {
   const req = useMemo(() => request(filters), [filters]);
+  const run = useIndex();
+  const all = useMemo(() => run && matches(run, req), [run, req]);
   const revision = useSyncExternalStore(
     searches.subscribe,
     searches.revision,
@@ -237,12 +294,24 @@ export function useResults(
   const [attempt, again] = useState(0);
   const needed = plan(req, page, size).join();
   const now = useMemo(
-    () => (revision >= 0 ? read(req, page, size) : undefined),
-    [req, page, size, revision],
+    (): Page | undefined =>
+      all
+        ? {
+            ...all,
+            id: [req.key, page, size].join("|"),
+            rows: all.rows.slice(page * size, (page + 1) * size),
+            done: true,
+          }
+        : revision >= 0
+          ? read(req, page, size)
+          : undefined,
+    [all, req, page, size, revision],
   );
   const [last, keep] = useState<Page>();
   if (now && now !== last) keep(now);
+  const local = !!all;
   useEffect(() => {
+    if (local) return;
     let release = () => {};
     const start = () => {
       const held = needed
@@ -260,8 +329,9 @@ export function useResults(
       clearTimeout(id);
       release();
     };
-  }, [req, needed, wait, attempt]);
-  const more = !!now?.done && !req.keep && (page + 1) * size < now.count;
+  }, [local, req, needed, wait, attempt]);
+  const more =
+    !local && !!now?.done && !req.keep && (page + 1) * size < now.count;
   useEffect(() => {
     if (!more) return;
     let held: (() => void)[] = [];
@@ -279,14 +349,22 @@ export function useResults(
     result: now ?? last,
     stale: !now,
     // With part of the page on hand this can be true while stale is not.
-    failed: needed
-      .split(",")
-      .some((o) => searches.failed(chunkKey(req.key, +o))),
-    retry: () => again(attempt + 1),
+    failed:
+      !local &&
+      needed.split(",").some((o) => searches.failed(chunkKey(req.key, +o))),
+    retry: () => {
+      void loadIndex();
+      again(attempt + 1);
+    },
   };
 }
 
-const detailKey = (hash: number | string) => "hash=" + encodeURIComponent(hash);
+// Naming the version lets the browser keep the answer for good.
+const detailKey = (hash: number | string) =>
+  "hash=" +
+  encodeURIComponent(hash) +
+  "&version=" +
+  encodeURIComponent(game.version);
 // Reading waits a moment while the pointer runs down the list.
 export function useDetail(hash?: number | string | null, wait = 0) {
   const key = hash == null || hash === "" ? "" : detailKey(hash);
