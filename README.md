@@ -32,6 +32,8 @@ Copy-Item .env.example .env.local
 npm run dev
 ```
 
+On macOS or Linux, use `cp .env.example .env.local` for the second command.
+
 Use Node 22.13+ or Node 24 for native SQLite. The sample needs no account or
 environment values. Bungie item icons and the experimental 3D view use the
 network. The local example below is for a separate development registration.
@@ -91,3 +93,14 @@ attempt, a refresh, a pinned Exotic with a required set, recovery of a saved
 build and logout. Verify the live account baseline for each class before
 promoting. Keep live mutations disabled until action confirmation, recovery
 and fresh-state checks are implemented.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, as
+described in [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE). Bungie's artwork, game data and API reference are not covered.
+See [NOTICE.md](NOTICE.md). This independent fan project is not affiliated with
+Bungie.

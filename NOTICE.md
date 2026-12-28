@@ -1,0 +1,71 @@
+# Third-party material
+
+The [MIT license](LICENSE) covers this project's own code, documentation and
+logo. It does not cover the material below, which belongs to its owners.
+
+## Bungie
+
+This is an independent fan project. It is not made, endorsed or supported by
+Bungie. Destiny, Destiny 2 and Bungie are trademarks of Bungie, Inc.
+
+These parts contain or come from Bungie's material:
+
+- `public/planner/`: Guardian images rendered from Destiny 2 gear models
+- Game names, descriptions, icon paths and values taken from the Destiny 2
+  manifest, including `catalog.json.gz`, `game.json`, `sample-manifest.json`,
+  `weapon-curves.json` and `abilities/catalog.json` in `src/lib/planner/`
+- Destiny 2 images visible in screenshots of the app
+- Icons and 3D gear models, which the app loads from Bungie at runtime
+- `docs/bungie-openapi-2.json`, `docs/bungie-api-reference.md` and
+  `docs/bungie-api-reference.firecrawl.md`: copies of Bungie's API reference,
+  under the [BSD 3-Clause license](#bungie-api-license) below
+
+Bungie's [terms](https://www.bungie.net/en/View/Bungie/terms) apply to its
+material and API. To run your own copy, register your own application with
+Bungie.
+
+## shadcn/ui
+
+The files in `src/components/ui/`, except `app-header.tsx`, are adapted from
+[shadcn/ui](https://github.com/shadcn-ui/ui). Copyright (c) 2023 shadcn. They
+use the MIT license, with the same permission notice and disclaimer as
+[LICENSE](LICENSE).
+
+## Packages and fonts
+
+npm packages keep their own licenses, which `npm install` places in
+`node_modules`. The Geist and Barlow Condensed fonts use the SIL Open Font
+License 1.1.
+
+## Bungie API license
+
+```text
+BSD 3-Clause License
+
+Copyright (c) 2025, Bungie, Inc.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
