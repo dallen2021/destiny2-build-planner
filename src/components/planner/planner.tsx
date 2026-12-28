@@ -75,8 +75,9 @@ import {
 } from "./parts";
 import { Inventory, defaults, type Browse } from "./inventory";
 import { Board, tileKeys } from "./board";
-import { ItemPopup, useSheet } from "./item-popup";
+import { ItemPopup, MoveNote, useSheet } from "./item-popup";
 import { canPair, isGear } from "./marks";
+import { newer, useMoves, useWait, type Moves } from "./moves";
 import { Inspector } from "./inspection";
 import {
   CheckAgain,
@@ -142,6 +143,9 @@ type Data = Pick<
   | "partial"
   | "loadoutItems"
   | "fetchedAt"
+  | "itemActions"
+  | "mintedAt"
+  | "itemSpace"
 > &
   // The sample has none.
   Partial<Pick<DestinyInventoryApiPayload, "currencies">>;
@@ -157,20 +161,21 @@ const authErrors: Record<string, string> = {
 
 export function Planner(account: Account) {
   const [live, setLive] = useState<Data>();
+  // The inventory on screen. A move is checked against this same one.
+  const accepted = useRef<Data>(undefined);
   const [membership, setMembership] = useState(account.membership);
   const [busy, setBusy] = useState(!!account.membership);
   const [error, setError] = useState(
     account.auth ? authErrors[account.auth] : "",
   );
   const [stale, setStale] = useState(false);
-  const retryAt = useRef(0);
-  const reload = useCallback(async () => {
+  const calm = useWait();
+  const { left, hold } = calm;
+  const reload = useCallback(async (): Promise<Data | undefined> => {
     if (!membership) return;
-    if (Date.now() < retryAt.current) {
+    if (left()) {
       setError(
-        "Bungie is busy. Retry in " +
-          Math.ceil((retryAt.current - Date.now()) / 1000) +
-          " seconds.",
+        "Bungie is busy. Retry in " + Math.ceil(left() / 1000) + " seconds.",
       );
       return;
     }
@@ -182,14 +187,23 @@ export function Planner(account: Account) {
         { cache: "no-store" },
       );
       if (res.status === 429)
-        retryAt.current =
-          Date.now() + 1000 * (Number(res.headers.get("Retry-After")) || 30);
+        hold(1000 * (Number(res.headers.get("Retry-After")) || 30));
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Inventory unavailable");
       if (!json.characters.length)
         throw new Error("No Guardians found on this account.");
-      setLive(json);
+      // Bungie can answer with an older copy than the one on screen. Whether
+      // moves are allowed comes from our own server, so that part is new.
+      const last = accepted.current;
+      const next: Data =
+        last?.membershipId === json.membershipId &&
+        newer(last?.mintedAt, json.mintedAt)
+          ? { ...last!, itemActions: json.itemActions }
+          : json;
+      accepted.current = next;
+      setLive(next);
       setStale(false);
+      return next;
     } catch (e) {
       setStale(true);
       setError(
@@ -198,12 +212,14 @@ export function Planner(account: Account) {
     } finally {
       setBusy(false);
     }
-  }, [membership]);
+  }, [membership, left, hold]);
   useEffect(() => {
     if (!membership) return;
     const id = setTimeout(() => void reload(), 0);
     return () => clearTimeout(id);
   }, [membership, reload]);
+  const moves = useMoves(live, reload, calm, busy);
+  const moving = /^(sending|checking)$/.test(moves.move?.state ?? "");
 
   return (
     <div className="planner">
@@ -252,8 +268,11 @@ export function Planner(account: Account) {
           initial={account.view}
           theme={account.theme}
           sample={!live}
-          busy={busy}
-          reload={reload}
+          busy={busy || moving}
+          reload={
+            moves.move?.state === "unsure" ? moves.again : () => void reload()
+          }
+          moves={moves}
         />
       )}
     </div>
@@ -274,6 +293,7 @@ type Props = {
   sample: boolean;
   busy: boolean;
   reload: () => void;
+  moves: Moves;
   initial?: string;
   theme?: string;
   signedIn: boolean;
@@ -316,6 +336,7 @@ function Workbench({
   sample,
   busy,
   reload,
+  moves,
   initial,
   signedIn,
   theme,
@@ -1146,6 +1167,7 @@ function Workbench({
           anchor={card.anchor}
           characters={characters}
           character={character.classType}
+          active={character.id}
           roll={draft.mods[shownCard.id] ?? []}
           inDraft={selected.some((i) => i.id === shownCard.id)}
           standing={
@@ -1158,6 +1180,8 @@ function Workbench({
           buildName={draft.name}
           identify={identify}
           actions={itemActions}
+          data={data}
+          moves={moves}
           fuel={items
             .filter(
               (i) =>
@@ -1627,16 +1651,25 @@ function Workbench({
           <span>
             {sample
               ? "Sample rolls · 3D appearance is approximate"
-              : "Read-only · Estimated totals and appearance"}
+              : (data.itemActions === "off" ? "Read-only · " : "") +
+                "Estimated totals and appearance"}
           </span>
         </footer>
       </div>
-      {note && (
-        <div className="toast" role="status">
-          <Check size={16} />
-          {note}
+      <div className="foot-notes">
+        {note && (
+          <div className="toast" role="status">
+            <Check size={16} />
+            {note}
+          </div>
+        )}
+        {/* Gear tells it in its popup. A dialog would cover it. */}
+        <div role="status" className="move-bar">
+          {moves.move && !panel && !(shownCard && isGear(shownCard)) && (
+            <MoveNote moves={moves} characters={characters} named />
+          )}
         </div>
-      )}
+      </div>
       {panel === "inspect" && focus && (
         <Inspector
           key={focus.id}
