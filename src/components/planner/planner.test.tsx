@@ -1827,6 +1827,48 @@ describe("power and marks in the build", () => {
       Math.floor(powers.reduce((a, b) => a + b) / 8) + "Total Power",
     );
   });
+  it("compares the total with what is equipped, piece by piece", async () => {
+    const other = SAMPLE.items.find(
+      (i) =>
+        i.slotName === "Kinetic Weapons" &&
+        i.id !== kinetic &&
+        i.rarity !== "Exotic" &&
+        !i.isEquipped,
+    )!;
+    // 8 less in one slot is 1 less on average. The others stay as they are.
+    items = SAMPLE.items.map((i) =>
+      i.id === other.id ? { ...i, power: 392 } : i,
+    );
+    const selected = { ...draft.selected, "Kinetic Weapons": other.id };
+    await open(
+      snapshot(
+        "a",
+        { ...draft, selected },
+        items.filter((i) => Object.values(selected).includes(i.id)),
+        hunter.id,
+        SAMPLE.manifestVersion,
+      ),
+    );
+    expect(text(".total-power")).toBe("399Total Power−1 from 400 equipped");
+    await press("Reset build");
+    await press("Reset draft");
+    expect(text(".total-power")).toBe("400Total Power");
+  });
+  it("shows tags, power and tier in the gear list", async () => {
+    localStorage.setItem(
+      "d2bp:item-tags:v1:3:1000",
+      JSON.stringify({ [nighthawk.id]: ["peak"] }),
+    );
+    await open(entry("a"));
+    const tile = document.querySelector(
+      `.open-gear[data-id="${nighthawk.id}"]`,
+    )!;
+    expect(tile.querySelector(".tile-bar b")!.textContent).toBe("400");
+    expect(tile.querySelectorAll(".pips i")).toHaveLength(nighthawk.gearTier!);
+    expect(tile.querySelector(".tile-bar .lucide-star")).not.toBeNull();
+    expect(tile.ariaLabel).toMatch(/Tier 5 · 400 Power/);
+    expect(button(/^Helmet · /).ariaLabel).toContain("peak");
+  });
   it("has no total while a piece is missing or has no power", async () => {
     items = SAMPLE.items.map((i) =>
       i.id === kinetic ? { ...i, power: null } : i,
@@ -1907,6 +1949,23 @@ describe("the item popup on the planner", () => {
     });
     expect(popup()).toBeNull();
     expect(document.activeElement).toBe(slot);
+  });
+
+  it("opens from every weapon and armor slot, with the change button beside it", async () => {
+    await open(entry("a"));
+    for (const slot of Object.keys(draft.selected)) {
+      const { name } = SAMPLE.items.find((i) => i.id === draft.selected[slot])!;
+      await act(async () =>
+        buttons()
+          .find((b) => b.ariaLabel?.startsWith(slot + " · " + name))!
+          .click(),
+      );
+      expect(popup()!.textContent).toContain(name);
+      const browse = button("Browse " + slot);
+      expect(browse.title).toMatch(/^Change /);
+      await act(async () => browse.click());
+      expect(browse.getAttribute("aria-pressed")).toBe("true");
+    }
   });
 
   it("opens from the tray, and closes with another Guardian", async () => {

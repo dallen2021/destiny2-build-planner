@@ -454,9 +454,19 @@
 .planner .total-power b {
   font: 600 27px/1 var(--display);
 }
+.planner .total-power > span {
+  display: flex;
+  gap: 9px;
+}
 .planner .total-power small {
   color: var(--soft);
   font-size: 12.5px;
+}
+.planner .total-power [data-change="1"] {
+  color: var(--good);
+}
+.planner .total-power [data-change="-1"] {
+  color: var(--bad);
 }
 
 @media (max-width: 640px) {
@@ -494,8 +504,5 @@
   }
   .planner .total-power b {
     font-size: 21px;
-  }
-  .planner .total-power small {
-    display: none;
   }
 }

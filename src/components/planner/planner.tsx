@@ -87,6 +87,7 @@ import {
   isGear,
   tagIcons,
   Tier,
+  totalPower,
 } from "./marks";
 import { newer, useMoves, useWait, type Moves } from "./moves";
 import { Inspector } from "./inspection";
@@ -104,6 +105,7 @@ import {
 import { SavedBuilds } from "./saved-builds";
 import { libraryFile } from "./library-file";
 import { useAbilityChunk } from "./use-abilities";
+import { useAbilityCopies } from "./ability-copies";
 import {
   attach,
   attached,
@@ -117,7 +119,10 @@ import {
   abilitySearchStatus,
   type AbilitySource,
 } from "@/lib/planner/abilities/search-status";
-import { readAbilityDraft } from "@/lib/planner/abilities/records";
+import {
+  readAbilityDraft,
+  withAbilityDraft,
+} from "@/lib/planner/abilities/records";
 import { CollectionsPart, useCollections } from "./collections";
 import { goalSentence, hasRanks } from "./stat-ranks";
 import { Database } from "./database";
@@ -486,6 +491,29 @@ function Workbench({
   const [removeId, remove] = useState("");
   const [incoming, queue] = useState<LibraryEntry>();
 
+  const abilityCopies = useAbilityCopies(data, hero, plan);
+  // A new draft with the abilities that were planned here last time.
+  function freshDraft(id: string) {
+    const draft = baseDraft(
+      items,
+      characters.find((c) => c.id === id)!,
+      sample,
+    );
+    const left = abilityCopies.recall(id);
+    return left ? withAbilityDraft(draft, left) : draft;
+  }
+  const resumeAbilities = useEffectEvent(() => {
+    const left = abilityCopies.recall(hero);
+    // A saved build or an edit has its own plan.
+    if (!left || openId || history.length || stored.abilities != null) return;
+    replace(withAbilityDraft(stored, left));
+    notify("Your planned abilities are back");
+  });
+  useEffect(() => {
+    const timer = setTimeout(() => resumeAbilities(), 0);
+    return () => clearTimeout(timer);
+  }, []);
+
   const stash = useRef(
     new Map<
       string,
@@ -640,7 +668,9 @@ function Workbench({
     [allArmor, plan, character, hero, offset, planSource],
   );
   const planOffset = "error" in planned ? offset : planned.offset;
-  const abilityProblem = abilityBlock(planSource);
+  const abilityProblem =
+    abilityBlock(planSource) ??
+    ("error" in planned ? planned.error : undefined);
   function abilityBlock(source?: AbilitySource) {
     if (abilityDraft.status === "none") return;
     if (abilityDraft.status === "unreadable")
@@ -743,6 +773,7 @@ function Workbench({
     ]);
     follow(from);
     replace(next);
+    if (!sameAbilities(plan, next)) abilityCopies.keep(character.id, next);
     if (id != null) open(id);
     peek(undefined);
   }
@@ -761,8 +792,11 @@ function Workbench({
     ) {
       setHistory(history.slice(0, -1));
       replace(to);
-    } else if (next.typing && next.past === abilityPlan.past) replace(to);
-    else update(to);
+      abilityCopies.keep(hero, to);
+    } else if (next.typing && next.past === abilityPlan.past) {
+      replace(to);
+      abilityCopies.keep(hero, to);
+    } else update(to);
   }
   // Another build's plans must not come back through the editor's Undo.
   function forgetAbilities(id: string) {
@@ -773,11 +807,14 @@ function Workbench({
   }
   function undo() {
     if (!history.length) return;
-    if (!sameAbilities(history[history.length - 1].draft, plan))
+    const last = history[history.length - 1].draft;
+    if (!sameAbilities(last, plan)) {
       planAbilities((all) => {
         const memory = all[abilityKey];
         return memory ? { ...all, [abilityKey]: undoAbilities(memory) } : all;
       });
+      abilityCopies.keep(hero, last);
+    }
     const step = undoStep(history[history.length - 1], openId, library);
     replace(step.draft);
     follow((from) => history[history.length - 1].source ?? from);
@@ -933,12 +970,8 @@ function Workbench({
     cacheDrafts((map) => ({ ...map, [hero]: plan }));
     selectHero(id);
     const cached = stash.current.get(id);
-    const start = baseDraft(
-      items,
-      characters.find((c) => c.id === id)!,
-      sample,
-    );
-    replace(cached?.draft ?? start);
+    const start = cached?.draft ?? freshDraft(id);
+    replace(start);
     follow(cached?.source ?? remember(newSource(id, start), start, items));
     open(cached?.id ?? "");
     setHistory(cached?.history ?? []);
@@ -1032,11 +1065,16 @@ function Workbench({
   function run(d: Draft, tryId?: string) {
     // The solver only gets numbers, so it can't tell an unknown adjustment from
     // zero. The targets say what is missing and stay editable.
-    if (!armorGoalStatus(statBaseline, d).canOptimize || abilityProblem) {
+    const next = ask(d, tryId);
+    if (
+      !armorGoalStatus(statBaseline, d).canOptimize ||
+      abilityProblem ||
+      "error" in abilitySearchStatus(next)
+    ) {
       editGoals();
       return;
     }
-    setRequest(ask(d, tryId));
+    setRequest(next);
     seen(data);
     setPanel("results");
   }
@@ -1096,6 +1134,8 @@ function Workbench({
       replace(next);
       follow(entry);
       open(id);
+      // The build holds the plan now.
+      abilityCopies.drop(hero);
       notify("Build saved on this device");
       setPanel(null);
     } else setPanel(null);
@@ -1117,14 +1157,20 @@ function Workbench({
       return;
     }
     const cached = stash.current.get(c.id);
+    const fresh = c.id === hero || cached ? undefined : freshDraft(c.id);
     const previous =
       c.id === hero
         ? result
-        : cached && reconcileBuild(cached.source, data, cached.draft);
+        : cached
+          ? reconcileBuild(cached.source, data, cached.draft)
+          : reconcileBuild(
+              remember(newSource(c.id, fresh!), fresh!, items),
+              data,
+              fresh!,
+            );
     const saved = savedPlan((c.id === hero ? openId : cached?.id) ?? "");
     if (
       !replaceDraft &&
-      previous &&
       unsaved(previous, saved, baseDraft(items, c, sample), items)
     ) {
       queue(entry);
@@ -1154,6 +1200,7 @@ function Workbench({
     follow(entry);
     replace(reconcileBuild(entry, data).plan);
     forgetAbilities(c.id);
+    abilityCopies.drop(c.id);
     open(entry.id);
     nav("planner");
   }
@@ -1383,6 +1430,7 @@ function Workbench({
             item: subclass,
             manifestVersion: data.manifestVersion,
           },
+          artifactProgress: character.artifactProgress,
         }}
         delta={"error" in planned ? undefined : planned.adjustmentDelta}
         problem={abilityProblem}
@@ -1394,13 +1442,16 @@ function Workbench({
         {abilityDraft.status === "unreadable" && removeAbilities}
       </p>
     );
-  // The game shows one number for a Guardian: the average of all eight pieces.
-  const powers = [...WEAPONS, ...SLOTS].map(
-    (s) => shown.find((i) => i.slotName === s)?.power,
-  );
-  const totalPower = powers.every((p) => p != null)
-    ? Math.floor(powers.reduce((sum, p) => sum! + p!, 0)! / powers.length)
-    : null;
+  // Compared with the equipped pieces, not with the game's own number. That can
+  // come from an earlier sync.
+  const power = totalPower(shown);
+  const worn = totalPower(equipped);
+  const powerChange =
+    power !== null &&
+    worn !== null &&
+    shown.some((i) => baseline.selected[i.slotName] !== i.id)
+      ? power - worn
+      : null;
   const isVault = view === "vault-clean";
   const activeSets = sets.filter((s) =>
     s.perks.some((p) => p.requiredCount <= s.count),
@@ -1711,14 +1762,32 @@ function Workbench({
                             ? "Incomplete gear"
                             : "Equipped gear"}
                   </span>
-                  {totalPower !== null && (
+                  {power !== null && (
                     <span
                       className="total-power"
-                      title="Average Power of the eight pieces in this build"
+                      title={
+                        "Average Power of the eight pieces in this build, rounded down." +
+                        (worn !== null ? " Equipped now: " + worn + "." : "")
+                      }
                     >
                       <PowerIcon />
-                      <b>{totalPower}</b>
-                      <small>Total Power</small>
+                      <b>{power}</b>
+                      <span>
+                        <small>Total Power</small>
+                        {powerChange !== null && (
+                          <small
+                            data-change={Math.sign(powerChange) || undefined}
+                          >
+                            {powerChange
+                              ? (powerChange > 0 ? "+" : "−") +
+                                Math.abs(powerChange) +
+                                " from " +
+                                worn +
+                                " equipped"
+                              : "Same as equipped"}
+                          </small>
+                        )}
+                      </span>
                     </span>
                   )}
                 </div>
@@ -1810,6 +1879,36 @@ function Workbench({
                 </button>
               )}
               {warning && <button onClick={() => warn("")}>Dismiss</button>}
+            </div>
+          )}
+          {view === "planner" && abilityCopies.trouble && (
+            <div className="notice" role="status">
+              <CircleAlert size={17} aria-hidden="true" />
+              <span>
+                {abilityCopies.trouble === "changed"
+                  ? "Another tab changed the planned abilities for this Guardian. Yours are still here, but not kept for your next visit."
+                  : abilityCopies.trouble === "unreadable"
+                    ? "An older ability plan on this device can’t be read, so this one isn’t kept for your next visit."
+                    : "This browser’s storage is full, so your planned abilities aren’t kept for your next visit. Delete a saved build to make room."}
+              </span>
+              {abilityCopies.trouble === "changed" && (
+                <button
+                  onClick={() => {
+                    const other = abilityCopies.take();
+                    if (other) update(withAbilityDraft(plan, other));
+                  }}
+                >
+                  Use the other tab’s plan
+                </button>
+              )}
+              {abilityCopies.trouble !== "full" && (
+                <button onClick={abilityCopies.replace}>
+                  {abilityCopies.trouble === "changed"
+                    ? "Keep mine"
+                    : "Replace it"}
+                </button>
+              )}
+              <button onClick={abilityCopies.dismiss}>Dismiss</button>
             </div>
           )}
           {view === "planner" && (
@@ -1941,6 +2040,7 @@ function Workbench({
             classType={character.classType}
             subclass={subclass}
             manifestVersion={data.manifestVersion}
+            progress={character.artifactProgress}
             gear={checked}
             mods={result.active.mods}
             totals={{

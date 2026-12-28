@@ -1126,6 +1126,11 @@
   line-height: 1.2;
   text-align: left;
 }
+.planner .perk-open span > small {
+  display: block;
+  color: var(--good);
+  font-size: 12px;
+}
 .planner .perk-open .glyph {
   width: 36px;
   border-color: transparent;

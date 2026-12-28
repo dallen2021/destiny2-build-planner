@@ -27,8 +27,8 @@ import {
   type Item,
 } from "@/lib/planner/model";
 import { game, selectedRoll } from "@/lib/planner/gear";
-import { champion, champions, type Champion } from "./marks";
-import { GameImage, Icon, Select, statesBeyond } from "./parts";
+import { champion, champions, Face, type Champion } from "./marks";
+import { GameImage, Select, statesBeyond } from "./parts";
 import { ammoTypes, elements } from "./vault-view";
 
 export const slots = [...WEAPONS, ...SLOTS];
@@ -517,6 +517,9 @@ export function Inventory({
       i.name,
       identify(i),
       statesBeyond(i, identify(i)),
+      i.gearTier ? "Tier " + i.gearTier : "",
+      i.power != null && i.power + " Power",
+      champion(i),
       ...marks,
       hitText,
       report?.group,
@@ -569,7 +572,21 @@ export function Inventory({
             showTip("");
           }}
         >
-          <Icon item={i} />
+          <span
+            className="tile"
+            data-rarity={i.rarity?.toLowerCase()}
+            data-kind={i.kind}
+            data-masterwork={i.state.masterworked || undefined}
+            data-crafted={i.state.crafted || undefined}
+          >
+            <Face
+              item={i}
+              tag={tags[i.id]?.[0]}
+              pinned={pinned}
+              excluded={draft.excluded.includes(i.id)}
+              worn={i.isEquipped}
+            />
+          </span>
           <span className="cell-info">
             {!list && ids.has(i.id) && <em>In draft</em>}
             <strong data-exotic={i.rarity === "Exotic" || undefined}>

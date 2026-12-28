@@ -2,7 +2,11 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { abilityCatalog as catalog } from "@/lib/planner/abilities";
+import {
+  abilityCatalog as catalog,
+  createPlan,
+  type ArtifactProgress,
+} from "@/lib/planner/abilities";
 import { armorHashes } from "@/lib/planner/gear";
 import {
   baseDraft,
@@ -14,6 +18,7 @@ import {
 } from "@/lib/planner/model";
 import { SAMPLE } from "@/lib/planner/sample";
 import { search, type Request } from "@/lib/planner/search";
+import { snapshot } from "@/lib/planner/library";
 import { Planner } from "./planner";
 
 vi.mock("./stage3d", () => ({ Stage3D: () => null }));
@@ -104,6 +109,7 @@ let root: Root;
 let items: Item[];
 let narrow = false;
 let version = SAMPLE.manifestVersion;
+let progress: ArtifactProgress | undefined;
 // The page stays in the document behind the ability screen.
 const buttons = () =>
   Array.from(
@@ -202,6 +208,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   narrow = false;
   version = SAMPLE.manifestVersion;
+  progress = undefined;
   vi.stubGlobal("matchMedia", (query: string) =>
     Object.assign(new EventTarget(), {
       matches: narrow && query.includes("940px"),
@@ -213,7 +220,9 @@ beforeEach(() => {
       ...SAMPLE,
       manifestVersion: version,
       items,
-      characters: reported,
+      characters: progress
+        ? reported.map((c) => ({ ...c, artifactProgress: progress }))
+        : reported,
       membershipId: "1000",
       membershipType: 3,
       loadoutItems: [],
@@ -686,6 +695,255 @@ describe("advice", () => {
     expect(
       document.querySelector('.intel [data-status="mismatch"]'),
     ).not.toBeNull();
+  });
+});
+
+// The first tiers of the artifact, as readArtifactProgress returns them.
+const definition = Object.values(catalog.artifacts)[0];
+const [firstPerk, secondPerk] = definition.tiers[0].perks;
+const reportedArtifact = (points: number, ...perks: number[]) => ({
+  active: { artifactHash: definition.hash, perkHashes: perks },
+  artifactPoints: points,
+  visible: definition.tiers.flatMap((t) => t.perks.map((p) => p.hash)),
+});
+const copyKey = "d2bp:abilities:v1:3:1000:" + hunter.id;
+const libraryKey = "d2bp:builds:v2:3:1000";
+const kept = () => JSON.parse(localStorage.getItem(copyKey) ?? "null");
+const submit = () =>
+  act(async () => {
+    document
+      .querySelector("dialog form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+const budget = () =>
+  document.querySelector<HTMLInputElement>(".points-field input")?.value;
+
+describe("the artifact of the account", () => {
+  const worn = () => wearing(subclass(gunslinger, hunter, fiveFragments));
+  it("counts the reported points and never stores them", async () => {
+    progress = reportedArtifact(2, firstPerk.hash);
+    await start(worn());
+    await tab("Artifact");
+    expect(document.querySelector(".points-field")).toBeNull();
+    expect(text(".artifact-points")).toBe("Your points2Picked1Left1");
+    expect(screen()).toContain("from your last sync");
+    expect(text(".tier li[data-picked]")).toContain("Active in game");
+    expect(localStorage.getItem(copyKey)).toBeNull();
+    await press("Pick " + secondPerk.name);
+    expect(status()).toContain("Artifact 2 of 2");
+    expect(kept().plan.artifact.perkHashes).toEqual([
+      firstPerk.hash,
+      secondPerk.hash,
+    ]);
+    expect(localStorage.getItem(copyKey)).not.toMatch(
+      /artifactPoints|visible|active/,
+    );
+    // A later sync moves the budget, not the picks.
+    await back();
+    progress = reportedArtifact(1, firstPerk.hash);
+    await refresh(worn());
+    await press(/^Subclass · /);
+    await tab("Artifact");
+    expect(status()).toContain("Artifact 2 of 1");
+    expect(text(".problems")).toContain("Remove 1");
+    await press("Use my current picks");
+    expect(status()).toContain("Artifact 1 of 1");
+  });
+  it("swaps a plan for another artifact only on request", async () => {
+    const plan = {
+      ...createPlan(gunslinger),
+      artifact: { artifactHash: 123, perkHashes: [456] },
+    };
+    localStorage.setItem(copyKey, JSON.stringify({ plan }));
+    progress = reportedArtifact(1, firstPerk.hash);
+    await start(worn(), false);
+    await until(() => find(/^Subclass · .* · Planned/));
+    await press(/^Subclass · /);
+    await tab("Artifact");
+    expect(kept().plan.artifact.artifactHash).toBe(123);
+    await press("Use my current artifact");
+    expect(status()).toContain("Artifact 1 of 1");
+    expect(kept().plan.artifact).toEqual(progress.active);
+  });
+});
+
+describe("keeping a plan", () => {
+  const worn = () => wearing(subclass(gunslinger, hunter, fiveFragments));
+  const plan = () => ({
+    plan: {
+      ...createPlan(prismatic),
+      artifact: { artifactHash: definition.hash, perkHashes: [firstPerk.hash] },
+    },
+    artifactPoints: 7,
+  });
+  const reopen = async () => {
+    await act(async () => root.unmount());
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await start(worn(), false);
+    await wait();
+  };
+  const planned = () => find(/^Subclass · .* · Planned/);
+  const saved = () =>
+    snapshot(
+      "a",
+      { ...baseDraft(items, hunter), name: "Mine", abilities: plan() },
+      items.filter((i) => i.isEquipped && i.characterId === hunter.id),
+      hunter.id,
+      SAMPLE.manifestVersion,
+    );
+
+  it("shows the artifact budget a saved build was stored with", async () => {
+    items = worn();
+    localStorage.setItem(libraryKey, JSON.stringify([saved()]));
+    await start(items, false);
+    await press(/^Saved builds/);
+    await until(() => find("Open Mine"));
+    await press("Open Mine");
+    await press(/^Subclass · Prismatic Hunter · Planned/);
+    await tab("Artifact");
+    expect(budget()).toBe("7");
+    expect(status()).toContain("Artifact 1 of 7");
+    // Looking at a build is no edit.
+    expect(kept()).toBeNull();
+    // The account counts from here on, and the stored total is still named.
+    progress = reportedArtifact(3);
+    await back();
+    await refresh(items);
+    await press(/^Subclass · /);
+    await tab("Artifact");
+    expect(status()).toContain("Artifact 1 of 3");
+    expect(screen()).toContain("made with a total of 7 points");
+    expect(
+      JSON.parse(localStorage.getItem(libraryKey)!)[0].draft.abilities
+        .artifactPoints,
+    ).toBe(7);
+  });
+  it("comes back after a reload, and goes once it is saved", async () => {
+    await start(worn());
+    await choose(/^Grenade/, "Healing Grenade");
+    await tab("Artifact");
+    await type(".points-field input", "12");
+    await back();
+    await reopen();
+    expect(planned()).toBeDefined();
+    expect(text(".draft-state")).toBe("Unsaved draft");
+    await press(/^Subclass · /);
+    expect(button(/^Grenade/).textContent).toContain("Healing Grenade");
+    await tab("Artifact");
+    expect(budget()).toBe("12");
+    await back();
+    await press(/^Save build/);
+    await submit();
+    expect(kept()).toBeNull();
+    await reopen();
+    expect(planned()).toBeUndefined();
+  });
+  it("shares one history with the gear", async () => {
+    await start(worn());
+    await choose(/^Grenade/, "Healing Grenade");
+    const grenade = kept();
+    await choose(/^Melee/, "Weighted Throwing Knife");
+    await back();
+    const gun = () => button(/^Kinetic Weapons · /).ariaLabel;
+    const before = gun();
+    await press(/^Kinetic Weapons · /);
+    await press(/Pin/);
+    expect(gun()).toContain("Pinned");
+    const both = kept();
+    await press("Undo");
+    expect(gun()).toBe(before);
+    expect(kept()).toEqual(both);
+    await press("Undo");
+    expect(kept()).toEqual(grenade);
+    await press("Undo");
+    expect(kept()).toBeNull();
+    expect(planned()).toBeUndefined();
+  });
+  it("asks before a saved build replaces the plan left on another Guardian", async () => {
+    items = worn();
+    localStorage.setItem(libraryKey, JSON.stringify([saved()]));
+    const left = { plan: createPlan(gunslinger) };
+    localStorage.setItem(copyKey, JSON.stringify(left));
+    await start(items, false);
+    await press(/^Titan/);
+    // Only the start of a Guardian brings a plan back, never another one's.
+    expect(planned()).toBeUndefined();
+    await press(/^Saved builds/);
+    await until(() => find("Open Mine"));
+    await press("Open Mine");
+    expect(text("dialog")).toContain("replaces the draft you haven’t saved");
+    expect(kept()).toEqual(left);
+    await press("Open saved build");
+    expect(find(/^Subclass · Prismatic Hunter · Planned/)).toBeDefined();
+    expect(kept()).toBeNull();
+  });
+  it("keeps both plans apart when another tab changes them", async () => {
+    await start(worn());
+    await choose(/^Grenade/, "Healing Grenade");
+    await back();
+    const mine = kept();
+    const elsewhere = async () => {
+      localStorage.setItem(copyKey, JSON.stringify(plan()));
+      await act(async () =>
+        window.dispatchEvent(new StorageEvent("storage", { key: copyKey })),
+      );
+    };
+    await elsewhere();
+    expect(text(".notice")).toContain("Another tab changed");
+    expect(find(/^Subclass · Gunslinger · Planned/)).toBeDefined();
+    await press("Keep mine");
+    expect(kept()).toEqual(mine);
+    expect(find("Keep mine")).toBeUndefined();
+    await elsewhere();
+    await press("Use the other tab’s plan");
+    expect(find(/^Subclass · Prismatic Hunter · Planned/)).toBeDefined();
+    expect(kept()).toEqual(plan());
+    await press("Undo");
+    expect(kept()).toEqual(mine);
+  });
+  it("leaves an unreadable plan alone until the player replaces it", async () => {
+    localStorage.setItem(copyKey, "{broken");
+    await start(worn());
+    await choose(/^Grenade/, "Healing Grenade");
+    await back();
+    expect(localStorage.getItem(copyKey)).toBe("{broken");
+    expect(text(".notice")).toContain("can’t be read");
+    await press("Replace it");
+    expect(kept().plan.subclassHash).toBe(gunslinger);
+    expect(find("Replace it")).toBeUndefined();
+  });
+  it("searches with the same draft and the original offset", async () => {
+    const look = async () => {
+      asked = undefined;
+      await press("Optimize armor");
+      await wait(20);
+      const request = asked!;
+      await press("Close");
+      return request;
+    };
+    progress = reportedArtifact(1);
+    await start(worn(), false);
+    const before = await look();
+    expect(before.abilitySource).toBeUndefined();
+    await press(/^Subclass · /);
+    await press("Remove Ember of Resolve");
+    await back();
+    const { offset, draft, abilitySource } = await look();
+    expect(offset).toEqual(before.offset);
+    expect(abilitySource!.selection).toBe(JSON.stringify(draft.abilities));
+    expect(abilitySource!.character.id).toBe(hunter.id);
+    expect(abilitySource).toHaveProperty("adjustmentDelta");
+    // One pick more than the account has points: nothing is sent.
+    await press(/^Subclass · /);
+    await tab("Artifact");
+    await press("Pick " + firstPerk.name);
+    await back();
+    progress = reportedArtifact(0);
+    await refresh(worn());
+    asked = undefined;
+    await press("Optimize armor");
+    expect(asked).toBeUndefined();
+    expect(text(".goal-abilities")).toContain("Remove 1");
   });
 });
 

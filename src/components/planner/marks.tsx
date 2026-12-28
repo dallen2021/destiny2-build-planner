@@ -2,6 +2,7 @@ import { memo } from "react";
 import {
   ArrowUpFromDot,
   Ban,
+  Check,
   Eye,
   Hammer,
   Layers,
@@ -13,7 +14,7 @@ import {
 } from "lucide-react";
 import type { ItemTag } from "@/lib/destiny/tags";
 import { game } from "@/lib/planner/gear";
-import type { Item } from "@/lib/planner/model";
+import { SLOTS, WEAPONS, type Item } from "@/lib/planner/model";
 import frames from "./champion-frames.json";
 import { ammoIcons, weaponIcons } from "./game-icons";
 import { ClassIcon, GameImage, statesBeyond } from "./parts";
@@ -87,6 +88,18 @@ export const tagIcons: Record<ItemTag, typeof Star> = {
   infusion: ArrowUpFromDot,
   build: Layers,
 };
+
+// The game shows one number for a Guardian: the average of the eight pieces,
+// each with the same weight, rounded down. No number while one is unknown.
+export function totalPower(gear: Item[]) {
+  let sum = 0;
+  for (const slot of [...WEAPONS, ...SLOTS]) {
+    const power = gear.find((i) => i.slotName === slot)?.power;
+    if (power == null) return null;
+    sum += power;
+  }
+  return Math.floor(sum / (WEAPONS.length + SLOTS.length));
+}
 
 export const isGear = (i: Item) => i.kind === "weapon" || i.kind === "armor";
 // Two pieces a comparison can hold: one slot, and for armor one class.
@@ -177,9 +190,17 @@ type FaceProps = {
   tag?: ItemTag;
   pinned: boolean;
   excluded: boolean;
+  // Says that a Guardian wears it, where the place alone doesn’t.
+  worn?: boolean;
 };
 // The art and the bar. A search changes neither, so typing leaves them alone.
-const Face = memo(function Face({ item, tag, pinned, excluded }: FaceProps) {
+export const Face = memo(function Face({
+  item,
+  tag,
+  pinned,
+  excluded,
+  worn,
+}: FaceProps) {
   const gear = isGear(item);
   const { locked, crafted } = item.state;
   const Tag = tag && tagIcons[tag];
@@ -201,8 +222,9 @@ const Face = memo(function Face({ item, tag, pinned, excluded }: FaceProps) {
             {crafted && <Hammer className="tile-crafted" size={12} />}
           </>
         )}
-        {(pinned || excluded || locked) && (
+        {(pinned || excluded || locked || worn) && (
           <span className="tile-corner">
+            {worn && <Check size={12} strokeWidth={3.5} />}
             {pinned && <Pin size={12} />}
             {excluded && <Ban size={12} />}
             {locked && <LockKeyhole className="tile-locked" size={12} />}
@@ -215,7 +237,13 @@ const Face = memo(function Face({ item, tag, pinned, excluded }: FaceProps) {
           data-tagged={!!Tag || undefined}
           aria-hidden="true"
         >
-          {Tag && <Tag size={11} strokeWidth={2.6} />}
+          {Tag && (
+            <Tag
+              size={11}
+              strokeWidth={2.6}
+              fill={tag === "peak" ? "currentColor" : "none"}
+            />
+          )}
           <ChampionIcon type={champion(item)} />
           <ElementIcon item={item} />
           <b>{item.quantity > 1 ? item.quantity : item.power}</b>
@@ -225,7 +253,7 @@ const Face = memo(function Face({ item, tag, pinned, excluded }: FaceProps) {
   );
 });
 
-type TileProps = Omit<FaceProps, "tag"> & {
+type TileProps = Omit<FaceProps, "tag" | "worn"> & {
   id: string;
   // Where it is, in words.
   place?: string;

@@ -7,6 +7,7 @@ import {
   readEquippedSubclass,
   type AbilityContext,
   type AbilityPlan,
+  type ArtifactProgress,
   type GuardianClass,
 } from "@/lib/planner/abilities";
 import type { ArmorGoals, Draft, Item } from "@/lib/planner/model";
@@ -43,6 +44,8 @@ type Props = {
   // The equipped subclass and the gear come from the same inventory refresh.
   subclass?: Item;
   manifestVersion: string;
+  // The artifact as Bungie reported it. Never part of a saved plan.
+  progress?: ArtifactProgress;
   gear: Item[];
   mods: Draft["mods"];
   totals: Totals;
@@ -68,6 +71,7 @@ export function Abilities({
   classType,
   subclass: item,
   manifestVersion,
+  progress,
   gear,
   mods,
   totals,
@@ -91,15 +95,22 @@ export function Abilities({
   }, [said, state.past]);
   const equipped = useMemo(() => {
     const plan = item && readEquippedSubclass(item, manifestVersion);
-    return plan ? withArtifact(plan) : null;
-  }, [item, manifestVersion]);
+    return plan
+      ? withArtifact(progress ? { ...plan, artifact: progress.active } : plan)
+      : null;
+  }, [item, manifestVersion, progress]);
   const start = useMemo((): Setup | null => {
     if (equipped) return { plan: equipped };
     const known = item && catalog.subclasses[item.itemHash];
     return known && known.classType === classType
-      ? { plan: freshPlan(known.hash) }
+      ? {
+          plan: {
+            ...freshPlan(known.hash),
+            ...(progress && { artifact: progress.active }),
+          },
+        }
       : null;
-  }, [equipped, item, classType]);
+  }, [equipped, item, classType, progress]);
   const setup = useMemo(
     () =>
       state.setup
@@ -114,8 +125,9 @@ export function Abilities({
       mods,
       equipped: item && { item, manifestVersion },
       artifactPoints: setup?.points,
+      artifactProgress: progress,
     }),
-    [classType, gear, mods, item, manifestVersion, setup?.points],
+    [classType, gear, mods, item, manifestVersion, setup?.points, progress],
   );
   const find = useMemo(() => evidenceFor(context), [context]);
   const evaluation = useMemo(

@@ -95,6 +95,24 @@ export function PointsField({ board }: { board: Board }) {
   );
 }
 
+// Only on request, so a sync never replaces picks.
+function CurrentPicks({ board, label }: { board: Board; label: string }) {
+  const active = board.context.artifactProgress?.active;
+  return active ? (
+    <button
+      className="text-link"
+      onClick={() =>
+        board.apply(
+          { ...board.plan, artifact: active },
+          "Your current artifact picks are in the plan.",
+        )
+      }
+    >
+      {label}
+    </button>
+  ) : null;
+}
+
 export function ArtifactBoard({
   board,
   selected,
@@ -107,12 +125,21 @@ export function ArtifactBoard({
   const { evaluation, plan } = board;
   const preview = evaluation.artifact;
   const head = useRef<HTMLHeadingElement>(null);
+  const progress = board.context.artifactProgress;
   if (!preview || !definition)
     return (
       <p className="negative">
-        This plan’s artifact isn’t in the catalog. Reset the plan to continue.
+        {progress
+          ? "This plan is for another artifact than the one you have now. "
+          : "This plan’s artifact isn’t in the catalog. Reset the plan to continue."}
+        <CurrentPicks board={board} label="Use my current artifact" />
       </p>
     );
+  const active = progress?.active.perkHashes ?? [];
+  const picks = plan.artifact?.perkHashes ?? [];
+  const differs =
+    active.length > 0 &&
+    (active.length !== picks.length || active.some((h) => !picks.includes(h)));
   const { pointsUsed, remaining, budget } = preview;
   return (
     <div className="artifact-board">
@@ -124,12 +151,19 @@ export function ArtifactBoard({
             {definition.name}
           </h3>
           <p className="quiet">
-            This is a simulation. It isn’t connected to your account, so it
-            doesn’t show your unlocks or prove this artifact is still active.
+            {progress
+              ? "Your points and active perks are from your last sync. Picks here are only a plan and change nothing in game."
+              : "This is a simulation. It isn’t connected to your account, so it doesn’t show your unlocks or prove this artifact is still active."}
           </p>
         </div>
-        <PointsField board={board} />
+        {!progress && <PointsField board={board} />}
         <dl className="artifact-points">
+          {progress && (
+            <div>
+              <dt>Your points</dt>
+              <dd>{progress.artifactPoints}</dd>
+            </div>
+          )}
           <div>
             <dt>Picked</dt>
             <dd>{pointsUsed}</dd>
@@ -141,6 +175,7 @@ export function ArtifactBoard({
             <dd>{remaining === null ? "?" : Math.abs(remaining)}</dd>
           </div>
         </dl>
+        {differs && <CurrentPicks board={board} label="Use my current picks" />}
         {pointsUsed > 0 && (
           <button
             className="text-link"
@@ -159,6 +194,14 @@ export function ArtifactBoard({
           </button>
         )}
       </div>
+      {progress &&
+        board.points !== undefined &&
+        board.points !== progress.artifactPoints && (
+          <p className="hint">
+            This plan was made with a total of {count(board.points, "point")}.
+            Your account has {progress.artifactPoints} now, so that counts here.
+          </p>
+        )}
       {budget === null && (
         <p className="hint">
           Enter your total points, including spent ones, to check the budget and
@@ -201,6 +244,7 @@ export function ArtifactBoard({
                       ? "Picked, tier locked"
                       : "Picked"
                     : why;
+                  const on = perk.active ? "Active in game" : "";
                   return (
                     <li
                       key={perk.hash}
@@ -217,6 +261,7 @@ export function ArtifactBoard({
                         aria-label={[
                           perk.name,
                           state,
+                          on,
                           link?.status === "suggested"
                             ? "Suits this build"
                             : link?.status === "mismatch"
@@ -229,7 +274,10 @@ export function ArtifactBoard({
                         onClick={(e) => select(perk.hash, e)}
                       >
                         <Glyph icon={perk.icon} name={perk.name} />
-                        <span>{perk.name}</span>
+                        <span>
+                          {perk.name}
+                          {on && <small>{on}</small>}
+                        </span>
                         {link?.status === "suggested" && (
                           <Sparkles
                             className="suits"
@@ -304,10 +352,11 @@ export function PerkDetail({
             {perk.selected
               ? tier.shortfall
                 ? "Picked, but the tier is locked"
-                : "Picked in this simulation"
+                : "Picked in this plan"
               : tier.shortfall
                 ? "Locked"
                 : "Costs 1 point"}
+            {perk.active && " · Active in game"}
           </small>
         </div>
       </div>
