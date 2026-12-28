@@ -233,6 +233,8 @@ export const SAMPLE = {
   manifestVersion: game.version,
   membershipType: 0,
   membershipId: "sample",
+  itemActions: "off" as const,
+  mintedAt: null,
   fetchedAt: "",
   partial: false,
   manifestMissingDefinitionCount: 0,
