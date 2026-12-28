@@ -230,6 +230,9 @@ beforeEach(() => {
     });
   });
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
   root = createRoot(document.body.appendChild(document.createElement("div")));
 });
 afterEach(() => {
@@ -636,6 +639,30 @@ it("ignores an older inventory but not what it says about sign-in", async () => 
   expect(link()).toHaveLength(1);
   expect(server.steps).toHaveLength(1);
 });
+
+it.each([
+  ["a success", undefined],
+  ["a lost answer", { lost: true, done: true }],
+])(
+  "checks a move after %s against the inventory on screen",
+  async (_, reply) => {
+    await show(); // unlocked at 1
+    server.replies = [reply];
+    server.next = { ...payload(), mintedAt: stamp(3) }; // unlocked at 3
+    await press(button("Lock"));
+    await until(() => status().includes("Check again"));
+    // Locked at 2, which is older than what is on screen.
+    await press(button("Check again"));
+    await until(() => server.reads === 3 && status().includes("Check again"));
+    expect(status()).not.toContain("Refreshing");
+    expect(blocked("Lock")).toBe(true);
+    server.minted = 4;
+    await press(button("Check again"));
+    await until(() => status() === "Locked.");
+    expect(blocked("Unlock")).toBe(false);
+    expect(server.steps).toHaveLength(1);
+  },
+);
 
 it("drops a reason once it stops being true", async () => {
   await show();

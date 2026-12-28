@@ -13,6 +13,7 @@ vi.mock("next/image", () => ({ default: () => null }));
 
 let root: Root;
 let narrow: boolean;
+let screens: EventTarget[];
 let items: Item[];
 let calls: string[];
 const all = <T extends HTMLElement>(selector: string) =>
@@ -69,14 +70,18 @@ async function open() {
 
 beforeEach(() => {
   narrow = false;
+  screens = [];
   items = SAMPLE.items;
   calls = [];
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("matchMedia", (query: string) =>
-    Object.assign(new EventTarget(), {
-      matches: narrow && query.includes("max-width"),
-    }),
-  );
+  vi.stubGlobal("matchMedia", (query: string) => {
+    const media = new EventTarget();
+    Object.defineProperty(media, "matches", {
+      get: () => narrow && query.includes("max-width"),
+    });
+    screens.push(media);
+    return media;
+  });
   vi.stubGlobal("scrollTo", () => {});
   vi.stubGlobal("fetch", async (url: string) => {
     calls.push(String(url));
@@ -330,6 +335,109 @@ it("closes a phone’s sheet with Back and stays in the inventory", async () => 
   expect(document.querySelector(".board")).toBeTruthy();
 });
 
+const resize = (to: boolean) =>
+  act(async () => {
+    narrow = to;
+    for (const s of screens) s.dispatchEvent(new Event("change"));
+  });
+
+it("turns an open popup into a sheet and back, and keeps what it holds", async () => {
+  const modal = vi.spyOn(HTMLDialogElement.prototype, "showModal");
+  window.history.replaceState(null, "", "/?view=inventory");
+  const w = withChoice();
+  await open();
+  await click(tile(w.id));
+  await click(button("Other Trait", popup()!));
+  const dialog = popup()!;
+  const held = document.activeElement;
+  const kept = () => {
+    expect(popup()).toBe(dialog);
+    expect(dialog.open).toBe(true);
+    expect(document.activeElement).toBe(held);
+    expect(text(".pop-preview")).toContain("Preview only.");
+  };
+  expect(window.history.state?.gearCard).toBeFalsy();
+
+  await resize(true);
+  kept();
+  expect(modal).toHaveBeenCalledTimes(1);
+  expect(dialog.dataset.sheet).toBe("true");
+  // Back closes a sheet, and the column behind it is the one with the item.
+  expect(window.history.state.gearCard).toBe(true);
+  expect(tile(w.id).closest(".store")!.hasAttribute("data-current")).toBe(true);
+
+  await resize(false);
+  kept();
+  expect(modal).toHaveBeenCalledTimes(1);
+  expect(dialog.dataset.sheet).toBeUndefined();
+  // Beside its tile again, a click outside closes it at once.
+  const entries = window.history.length;
+  await act(async () => {
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  });
+  expect(popup()).toBeNull();
+  expect(document.activeElement).toBe(tile(w.id));
+  // The next sheet uses the history entry that is already there.
+  await resize(true);
+  await click(tile(w.id));
+  expect(window.history.length).toBe(entries);
+});
+
+it("closes with Back once it has turned into a sheet", async () => {
+  window.history.replaceState(null, "", "/?view=inventory");
+  await open();
+  await click(tile(weapon().id));
+  await resize(true);
+  await act(async () => {
+    const done = new Promise((r) =>
+      window.addEventListener("popstate", r, { once: true }),
+    );
+    window.history.back();
+    await done;
+  });
+  expect(popup()).toBeNull();
+  expect(document.querySelector(".board")).toBeTruthy();
+  expect(document.activeElement).toBe(tile(weapon().id));
+});
+
+it("tells two stacks of one material apart", async () => {
+  const stack = {
+    ...weapon(),
+    id: "555:profile",
+    itemInstanceId: null,
+    itemHash: 555,
+    name: "Strange Coin",
+    kind: "consumable" as const,
+    location: "vault" as const,
+    characterId: null,
+    sockets: [],
+    quantity: 99,
+  };
+  items = [...items, stack, { ...stack, quantity: 3 }];
+  await open();
+  await click(button("Consumables"));
+  await type("strange coin");
+  const stacks = () => all(".tile").filter((t) => t.title === "Strange Coin");
+  const [large, small] = [99, 3].map((n) =>
+    stacks().find((t) =>
+      t.getAttribute("aria-label")!.includes("· " + n + " held"),
+    )!,
+  );
+  const stops = () => all(".tile").filter((t) => t.tabIndex === 0);
+  const opened = () =>
+    stacks().filter((t) => t.getAttribute("aria-expanded") === "true");
+  expect(stops()).toHaveLength(1);
+  expect(large.dataset.id).not.toBe(small.dataset.id);
+
+  await click(small);
+  expect(stops()).toEqual([small]);
+  expect(opened()).toEqual([small]);
+  await key("Escape");
+  expect(document.activeElement).toBe(small);
+  await click(large);
+  expect(opened()).toEqual([large]);
+});
+
 const helmet = (classType: number | null, nth = 0) =>
   items.filter((i) => i.slotName === "Helmet" && i.classType === classType)[
     nth
@@ -434,7 +542,7 @@ it("says what a closed section holds, and what a tile is", async () => {
       'section[aria-label="Consumables"] h2 button',
     )!,
   );
-  expect(tile("h1").getAttribute("aria-label")).toContain("Account");
+  expect(tile("h1:vault:0").getAttribute("aria-label")).toContain("Account");
 });
 
 it("keeps the search when the Guardian changes", async () => {
@@ -586,6 +694,7 @@ it("marks a planned mod and spends its energy", async () => {
         <ItemPopup
           key={roll.length}
           item={chest}
+          tile={chest.id}
           anchor={document.body}
           characters={SAMPLE.characters}
           character={chest.classType}

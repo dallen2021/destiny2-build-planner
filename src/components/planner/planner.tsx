@@ -74,8 +74,8 @@ import {
   Subclass,
 } from "./parts";
 import { Inventory, defaults, type Browse } from "./inventory";
-import { Board } from "./board";
-import { ItemPopup, MoveNote, sheet } from "./item-popup";
+import { Board, tileKeys } from "./board";
+import { ItemPopup, MoveNote, useSheet } from "./item-popup";
 import { canPair, isGear } from "./marks";
 import { newer, useMoves, useWait, type Moves } from "./moves";
 import { Inspector } from "./inspection";
@@ -161,6 +161,8 @@ const authErrors: Record<string, string> = {
 
 export function Planner(account: Account) {
   const [live, setLive] = useState<Data>();
+  // The inventory on screen. A move is checked against this same one.
+  const accepted = useRef<Data>(undefined);
   const [membership, setMembership] = useState(account.membership);
   const [busy, setBusy] = useState(!!account.membership);
   const [error, setError] = useState(
@@ -192,14 +194,16 @@ export function Planner(account: Account) {
         throw new Error("No Guardians found on this account.");
       // Bungie can answer with an older copy than the one on screen. Whether
       // moves are allowed comes from our own server, so that part is new.
-      setLive((last) =>
+      const last = accepted.current;
+      const next: Data =
         last?.membershipId === json.membershipId &&
         newer(last?.mintedAt, json.mintedAt)
-          ? { ...last, itemActions: json.itemActions }
-          : json,
-      );
+          ? { ...last!, itemActions: json.itemActions }
+          : json;
+      accepted.current = next;
+      setLive(next);
       setStale(false);
-      return json;
+      return next;
     } catch (e) {
       setStale(true);
       setError(
@@ -416,6 +420,7 @@ function Workbench({
   const [preview, peek] = useState<Item>();
   // The item popup in the inventory, and the tile it belongs to.
   const [card, setCard] = useState<{ id: string; anchor: HTMLElement }>();
+  const keys = useMemo(() => tileKeys(items), [items]);
   // The first copy of a comparison, with the perks tried on it.
   const [rival, setRival] = useState<{ id: string; picks: Mod[] }>();
   const compareWith = (item?: Item, picks: Mod[] = []) =>
@@ -677,23 +682,29 @@ function Workbench({
     focusItem(i);
     setPanel("inspect");
   }
-  // On a phone the popup covers the page, so Back closes it.
+  // On a phone the popup covers the page, so Back closes it. That starts when
+  // an open popup turns into a sheet, too.
+  const covered = useSheet() && !!card;
+  useEffect(() => {
+    if (covered && !window.history.state?.gearCard)
+      window.history.pushState(
+        { ...window.history.state, gearCard: true },
+        "",
+        location.href,
+      );
+  }, [covered]);
   function openCard(item: Item, anchor: HTMLElement) {
     if (comparing && canPair(comparing, item)) {
       compareWith(undefined);
       if (comparing.id !== item.id) inspect(comparing, item.id, rival?.picks);
       return;
     }
-    if (matchMedia(sheet).matches && !window.history.state?.gearCard)
-      window.history.pushState(
-        { ...window.history.state, gearCard: true },
-        "",
-        location.href,
-      );
-    setCard({ id: item.id, anchor });
+    setCard({ id: keys.get(item)!, anchor });
   }
   function closeCard() {
-    if (window.history.state?.gearCard) window.history.back();
+    // Beside its tile it closes in place. The next sheet or page then uses the
+    // entry an earlier sheet left.
+    if (covered && window.history.state?.gearCard) window.history.back();
     else {
       keepFocus();
       setCard(undefined);
@@ -1105,7 +1116,7 @@ function Workbench({
     library
       .filter((e) => Object.values(e.draft.selected).includes(id))
       .map((e) => e.draft.name);
-  const shownCard = card && items.find((i) => i.id === card.id);
+  const shownCard = card && items.find((i) => keys.get(i) === card.id);
   // A sync can drop the item. Its popup must not come back by itself later.
   const lostCard = !!card && !shownCard;
   const dropCard = useEffectEvent(closeCard);
@@ -1117,6 +1128,7 @@ function Workbench({
   const board = view === "inventory" && (
     <Board
       items={items}
+      keys={keys}
       characters={characters}
       guardian={hero}
       currencies={data.currencies ?? []}
@@ -1128,7 +1140,7 @@ function Workbench({
       update={updateBrowser}
       identify={identify}
       open={openCard}
-      openId={shownCard?.id}
+      openId={shownCard && card.id}
       comparing={comparing}
       compare={compareWith}
       find={(q) => {
@@ -1138,8 +1150,9 @@ function Workbench({
     >
       {card && shownCard && (
         <ItemPopup
-          key={shownCard.id}
+          key={card.id}
           item={shownCard}
+          tile={card.id}
           anchor={card.anchor}
           characters={characters}
           character={character.classType}
@@ -1176,7 +1189,7 @@ function Workbench({
             compareWith(shownCard, picks);
           }}
           inspect={(picks) => inspect(shownCard, undefined, picks)}
-          show={(i) => setCard({ id: i.id, anchor: card.anchor })}
+          show={(i) => setCard({ id: keys.get(i)!, anchor: card.anchor })}
         />
       )}
     </Board>

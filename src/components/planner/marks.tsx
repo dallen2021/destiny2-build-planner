@@ -108,6 +108,7 @@ export function whereabouts(item: Item, identify: (i: Item) => string) {
   return [place, statesBeyond(item, place)].filter(Boolean).join(" · ");
 }
 type TileProps = {
+  id: string;
   item: Item;
   label: string;
   tag?: ItemTag;
@@ -122,6 +123,7 @@ type TileProps = {
 // A vault holds over a thousand of these, so one only draws again when its own
 // state changes. The board handles its clicks.
 export const Tile = memo(function Tile({
+  id,
   item,
   label,
   tag,
@@ -140,7 +142,7 @@ export const Tile = memo(function Tile({
     <button
       type="button"
       className="tile"
-      data-id={item.id}
+      data-id={id}
       data-rarity={item.rarity?.toLowerCase()}
       data-kind={item.kind}
       data-masterwork={(gear && masterworked) || undefined}
