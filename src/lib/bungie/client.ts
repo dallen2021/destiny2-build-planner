@@ -92,6 +92,25 @@ function createPlatformUrl(
   return url;
 }
 
+export function bungieRetryDelay(response: Response, seconds?: number) {
+  const value = response.headers.get("retry-after")?.trim();
+  const delay =
+    value && /^\d+$/.test(value)
+      ? Number(value)
+      : value
+        ? Math.ceil((Date.parse(value) - Date.now()) / 1000)
+        : 0;
+  return (
+    Math.max(
+      Number.isSafeInteger(delay) ? delay : 0,
+      typeof seconds === "number" && Number.isSafeInteger(seconds)
+        ? seconds
+        : 0,
+      0,
+    ) || undefined
+  );
+}
+
 async function readJsonEnvelope<T>(
   response: Response,
 ): Promise<BungiePlatformEnvelope<T>> {
@@ -101,23 +120,28 @@ async function readJsonEnvelope<T>(
   }
 
   try {
-    return JSON.parse(text) as BungiePlatformEnvelope<T>;
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      throw new Error("Invalid Bungie envelope");
+    return parsed as BungiePlatformEnvelope<T>;
   } catch {
     throw new BungieApiError(
       `Bungie returned a non-JSON response with HTTP ${response.status}`,
       response.status,
+      undefined,
+      bungieRetryDelay(response),
     );
   }
 }
 
-export async function bungieFetch<T = unknown>({
+async function fetchEnvelope<T>({
   accessToken,
   apiKey,
   body,
   method = body == null ? "GET" : "POST",
   path,
   searchParams,
-}: BungieFetchOptions): Promise<T> {
+}: BungieFetchOptions): Promise<BungiePlatformEnvelope<T>> {
   const url = createPlatformUrl(path, searchParams);
   const headers: Record<string, string> = {
     "X-API-Key": apiKey,
@@ -136,8 +160,15 @@ export async function bungieFetch<T = unknown>({
     cache: "no-store",
     headers,
     method,
+    ...(method === "POST"
+      ? { redirect: "error", signal: AbortSignal.timeout(10_000) }
+      : {}),
   });
   const envelope = await readJsonEnvelope<T>(response);
+  envelope.ThrottleSeconds = bungieRetryDelay(
+    response,
+    envelope.ThrottleSeconds,
+  );
 
   if (!response.ok) {
     throw new BungieApiError(
@@ -157,7 +188,13 @@ export async function bungieFetch<T = unknown>({
     );
   }
 
-  return envelope.Response as T;
+  return envelope;
+}
+
+export async function bungieFetch<T = unknown>(
+  options: BungieFetchOptions,
+): Promise<T> {
+  return (await fetchEnvelope<T>(options)).Response as T;
 }
 
 export async function getCurrentUserMemberships({
@@ -217,7 +254,7 @@ export async function getInventoryItemDefinition<T = unknown>({
   });
 }
 
-export async function executeDestinyItemAction<T = unknown>({
+export async function executeDestinyItemAction({
   accessToken,
   apiKey,
   command,
@@ -225,11 +262,20 @@ export async function executeDestinyItemAction<T = unknown>({
   accessToken: string;
   apiKey: string;
   command: BungieItemActionCommand;
-}): Promise<T> {
-  return bungieFetch<T>({
+}) {
+  const envelope = await fetchEnvelope<unknown>({
     accessToken,
     apiKey,
     body: command.body,
     path: command.path,
   });
+  // Empty HTTP 200s and interrupted responses cannot confirm a write.
+  if (envelope.ErrorCode !== 1)
+    throw new BungieApiError(
+      "Unconfirmed item action",
+      502,
+      undefined,
+      envelope.ThrottleSeconds,
+    );
+  return { response: envelope.Response, retryAfter: envelope.ThrottleSeconds };
 }
