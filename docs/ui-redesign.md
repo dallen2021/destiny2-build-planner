@@ -25,7 +25,8 @@ Base: `codex/d2-planner-ui-base` at `e472181`. Scope: the live planner at `src/a
 | `abilities.css` | Ability band on the planner page, subclass, artifact, advice, stats  |
 
 These replace `planner.css`, `arsenal.css` and `inspection.css`. `horizon.css` replaces
-`starfall.css` and styles the pixel background.
+`starfall.css` and styles the pixel background. Its rules for the theme pictures sit on top
+of the picker's own in `guardian.css`.
 
 ## Screens
 
@@ -41,6 +42,17 @@ These replace `planner.css`, `arsenal.css` and `inspection.css`. `horizon.css` r
 - **Abilities**: a band under the Guardian with the three most useful pieces of advice, and a full screen with Subclass, Artifact, Advice and Stats tabs. Details sit beside the board on desktop and in a sheet below 940 px. See [Ability planning screens](#ability-planning-screens).
 - **Saved builds**: a preview with the exact gear, totals, unmet targets, where each piece is and what would change. It names the subclass behind the totals and says when definitions or the subclass changed since saving. "Export all" writes the library as compact JSON, and the import limit fits any library a browser can store. "Import" reads that file, a single exported build or a recovery file.
 - **Vault Clean**: protection and advice are separate, every reason is listed, and copies of one item sit together.
+
+## Pixel backgrounds
+
+`horizon.tsx` runs the scene behind the planner and the theme picker.
+
+- `pixel-shaders.ts` holds the nine scenes as WebGL2 shaders. Each mixes free colors, then snaps them to a small palette with ordered dithering. Lengths are in scene units of about five screen pixels, so a scene keeps its size at any block size.
+- `pixel-gl.ts` owns the one context. The background shows its canvas, and the pictures in the picker are drawn once each and copied. It is dropped a few seconds after the last user leaves, so switching Guardian keeps it. A new theme arrives block by block in about 0.3 seconds.
+- Blocks are 2 to 3 pixels on a desktop and 2 on a phone, always whole screen pixels. `pixel-quality.ts` watches how long the card needs per frame. A slow card first loses the 60 fps pace of a lively scene, then density, then the calm 30 fps pace. Frames measured while the page itself was busy do not count. Quality climbs back after a long easy stretch, and each failed climb doubles the wait, so it cannot flicker. A paused scene always has the smallest blocks. Without a graphics card the browser copies each frame back on the main thread, and that is nearly all of the cost, so software drawing starts with larger blocks at 15 fps.
+- `pixel-field.ts` holds the jelly, a coarse grid moved on the CPU and sent to the card only while it moves. It also holds the plainer painter used while the first shaders are prepared, when WebGL2 is missing or when the context is lost. Its colors and shapes in `pixel-scenes.ts` should follow the shaders.
+- The scene runs at 30 frames a second, and up to 60 while it is being pushed. It holds still behind an open dialog, in a hidden tab, when paused and with reduced motion. A still scene keeps its full detail.
+- Dimming behind titles and gear happens after the palette. Check text contrast again after changing it.
 
 ## Champion types
 

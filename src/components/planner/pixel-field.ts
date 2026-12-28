@@ -96,6 +96,156 @@ function shadeTable(colors: number[][]) {
   return table;
 }
 
+export type Jelly = ReturnType<typeof createJelly>;
+
+// How far each cell of the picture is pushed. Cells ripple into each other and
+// ooze back. The feel is the same whether it steps 30 or 60 times a second.
+export function createJelly({
+  cols,
+  rows,
+  fps = 30,
+}: {
+  cols: number;
+  rows: number;
+  fps?: number;
+}) {
+  const size = cols * rows;
+  const pace = 30 / fps;
+  const keep = 0.94 ** pace;
+  const pull = 0.62 * pace * pace;
+  const home = 0.012 * pace * pace;
+  const ease = 0.12 * pace;
+  const fall = 0.982 ** pace;
+  const packed = new Float32Array(size * 4);
+  const jelly = {
+    cols,
+    rows,
+    awake: false,
+    // How far each cell is pushed right and down, now and one step ago.
+    nowX: new Float32Array(size),
+    nowY: new Float32Array(size),
+    oldX: new Float32Array(size),
+    oldY: new Float32Array(size),
+    // A second, thicker layer. It holds the shape of a drag and oozes back.
+    holdX: new Float32Array(size),
+    holdY: new Float32Array(size),
+    step,
+    push,
+    burst,
+    pack,
+    // The largest push anywhere, for tests.
+    strain: () =>
+      jelly.nowX.reduce(
+        (top, n, i) =>
+          Math.max(
+            top,
+            Math.hypot(n + jelly.holdX[i], jelly.nowY[i] + jelly.holdY[i]),
+          ),
+        0,
+      ),
+  };
+
+  // Both return whether anything is still moving.
+  function relax(hold: Float32Array) {
+    let moving = false;
+    for (let y = 1; y < rows - 1; y++)
+      for (let i = y * cols + 1, end = i + cols - 2; i < end; i++) {
+        const around =
+          hold[i - 1] + hold[i + 1] + hold[i - cols] + hold[i + cols];
+        const next = (hold[i] + (around / 4 - hold[i]) * ease) * fall;
+        hold[i] = next;
+        if (next > rest || next < -rest) moving = true;
+      }
+    return moving;
+  }
+  function spread(now: Float32Array, old: Float32Array) {
+    let moving = false;
+    for (let y = 1; y < rows - 1; y++)
+      for (let i = y * cols + 1, end = i + cols - 2; i < end; i++) {
+        const around = now[i - 1] + now[i + 1] + now[i - cols] + now[i + cols];
+        // A wave with a slow pull back to rest.
+        const next =
+          now[i] +
+          (now[i] - old[i]) * keep +
+          (around / 4 - now[i]) * pull -
+          now[i] * home;
+        // The limit keeps frantic dragging from feeding on itself.
+        old[i] = clamp(next, -most, most);
+        if (next > rest || next < -rest || now[i] > rest || now[i] < -rest)
+          moving = true;
+      }
+    return moving;
+  }
+  function step() {
+    if (!jelly.awake) return;
+    const { nowX, nowY, oldX, oldY, holdX, holdY } = jelly;
+    const active = [
+      spread(nowX, oldX),
+      spread(nowY, oldY),
+      relax(holdX),
+      relax(holdY),
+    ];
+    Object.assign(jelly, { nowX: oldX, oldX: nowX, nowY: oldY, oldY: nowY });
+    jelly.awake = active.includes(true);
+    // Rest all at once. Stopping cells one by one would start new ripples.
+    if (!jelly.awake)
+      for (const field of [nowX, nowY, oldX, oldY, holdX, holdY]) field.fill(0);
+  }
+  function brush(
+    x: number,
+    y: number,
+    r: number,
+    each: (i: number, strength: number, dx: number, dy: number) => void,
+  ) {
+    jelly.awake = true;
+    const bottom = Math.min(rows - 2, Math.floor(y + r));
+    const right = Math.min(cols - 2, Math.floor(x + r));
+    for (let cy = Math.max(1, Math.ceil(y - r)); cy <= bottom; cy++)
+      for (let cx = Math.max(1, Math.ceil(x - r)); cx <= right; cx++) {
+        const d = Math.hypot(cx - x, cy - y) / r;
+        if (d < 1)
+          each(cy * cols + cx, (1 - d * d) ** 2, (cx - x) / r, (cy - y) / r);
+      }
+  }
+  // The jump from one step to the next is also a speed. Shorter steps need a
+  // smaller jump for the same speed, so the step before moves along.
+  function kick(now: Float32Array, old: Float32Array, i: number, by: number) {
+    now[i] = clamp(now[i] + by, -most, most);
+    old[i] = clamp(old[i] + by * (1 - pace), -most, most);
+  }
+  // Drags the picture along with a pointer that moved by dx, dy.
+  function push(x: number, y: number, dx: number, dy: number, r = 10) {
+    const { nowX, nowY, oldX, oldY, holdX, holdY } = jelly;
+    brush(x, y, r, (i, s) => {
+      kick(nowX, oldX, i, dx * s * 0.4);
+      kick(nowY, oldY, i, dy * s * 0.4);
+      holdX[i] = clamp(holdX[i] + dx * s * 0.6, -most, most);
+      holdY[i] = clamp(holdY[i] + dy * s * 0.6, -most, most);
+    });
+  }
+  // Throws the picture outward from a point.
+  function burst(x: number, y: number, power: number, r = 13) {
+    const { nowX, nowY, oldX, oldY } = jelly;
+    brush(x, y, r, (i, s, dx, dy) => {
+      kick(nowX, oldX, i, dx * s * power);
+      kick(nowY, oldY, i, dy * s * power);
+    });
+  }
+  // Four numbers a cell for the graphics card: the push, and how steep it is.
+  function pack() {
+    const { nowX, nowY, holdX, holdY } = jelly;
+    for (let i = 0, at = 0; i < size; i++, at += 4) {
+      packed[at] = nowX[i] + holdX[i];
+      packed[at + 1] = nowY[i] + holdY[i];
+      // The first row and column never move, so wrapping around is harmless.
+      packed[at + 2] =
+        i < cols ? 0 : nowX[i] - nowX[i - 1] + nowY[i] - nowY[i - cols];
+    }
+    return packed;
+  }
+  return jelly;
+}
+
 export type PixelField = ReturnType<typeof createField>;
 
 export function createField({
@@ -104,6 +254,7 @@ export function createField({
   rows,
   focus,
   unit = 1,
+  place = [1, 0],
   light = () => 1,
 }: {
   scene: Scene;
@@ -113,6 +264,8 @@ export function createField({
   focus: number;
   // Scene units per block, so a scene keeps its size when blocks change size.
   unit?: number;
+  // Pulls the world toward the middle and moves it down on narrow screens.
+  place?: [number, number];
   // Brightness from 0 to 1 at a block.
   light?: (x: number, y: number) => number;
 }) {
@@ -129,16 +282,7 @@ export function createField({
   for (let y = 0, i = 0; y < rows; y++)
     for (let x = 0; x < cols; x++, i++) dim[i] = clamp(light(x, y), 0, 1);
 
-  // How far each block is pushed right and down, now and one step ago.
-  let nowX = new Float32Array(size);
-  let nowY = new Float32Array(size);
-  let oldX = new Float32Array(size);
-  let oldY = new Float32Array(size);
-  // A second, thicker layer. It holds the shape of a drag and oozes back.
-  const holdX = new Float32Array(size);
-  const holdY = new Float32Array(size);
-  let awake = false;
-
+  const jelly = createJelly({ cols, rows });
   const bits = Array.from({ length: motes.count }, (_, i) => ({
     x: hash(i, 1) * cols,
     y: hash(i, 2) * rows,
@@ -150,54 +294,10 @@ export function createField({
     beat: hash(i, 6) * 6.3,
   }));
 
-  // Both return whether anything is still moving.
-  function relax(hold: Float32Array) {
-    let moving = false;
-    for (let y = 1; y < rows - 1; y++)
-      for (let i = y * cols + 1, end = i + cols - 2; i < end; i++) {
-        const around =
-          hold[i - 1] + hold[i + 1] + hold[i - cols] + hold[i + cols];
-        const next = (hold[i] + (around / 4 - hold[i]) * 0.12) * 0.982;
-        hold[i] = next;
-        if (next > rest || next < -rest) moving = true;
-      }
-    return moving;
-  }
-  function spread(now: Float32Array, old: Float32Array) {
-    let moving = false;
-    for (let y = 1; y < rows - 1; y++)
-      for (let i = y * cols + 1, end = i + cols - 2; i < end; i++) {
-        const around = now[i - 1] + now[i + 1] + now[i - cols] + now[i + cols];
-        // A wave with a slow pull back to rest.
-        const next =
-          now[i] +
-          (now[i] - old[i]) * 0.94 +
-          (around / 4 - now[i]) * 0.62 -
-          now[i] * 0.012;
-        // The limit keeps frantic dragging from feeding on itself.
-        old[i] = clamp(next, -most, most);
-        if (next > rest || next < -rest || now[i] > rest || now[i] < -rest)
-          moving = true;
-      }
-    return moving;
-  }
   // Advances the jelly and the drifting motes by one frame.
   function step(seconds = 1 / 30) {
-    if (awake) {
-      const active = [
-        spread(nowX, oldX),
-        spread(nowY, oldY),
-        relax(holdX),
-        relax(holdY),
-      ];
-      [nowX, oldX] = [oldX, nowX];
-      [nowY, oldY] = [oldY, nowY];
-      awake = active.includes(true);
-      // Rest all at once. Stopping blocks one by one would start new ripples.
-      if (!awake)
-        for (const field of [nowX, nowY, oldX, oldY, holdX, holdY])
-          field.fill(0);
-    }
+    jelly.step();
+    const { nowX, nowY, oldX, oldY } = jelly;
     for (const b of bits) {
       const i = Math.floor(b.y) * cols + Math.floor(b.x);
       b.vx = b.vx * 0.95 + (nowX[i] - oldX[i] || 0) * 5;
@@ -208,39 +308,6 @@ export function createField({
       b.y = ((b.y % rows) + rows) % rows;
     }
   }
-  function brush(
-    x: number,
-    y: number,
-    r: number,
-    each: (i: number, strength: number, dx: number, dy: number) => void,
-  ) {
-    awake = true;
-    const bottom = Math.min(rows - 2, Math.floor(y + r));
-    const right = Math.min(cols - 2, Math.floor(x + r));
-    for (let cy = Math.max(1, Math.ceil(y - r)); cy <= bottom; cy++)
-      for (let cx = Math.max(1, Math.ceil(x - r)); cx <= right; cx++) {
-        const d = Math.hypot(cx - x, cy - y) / r;
-        if (d < 1)
-          each(cy * cols + cx, (1 - d * d) ** 2, (cx - x) / r, (cy - y) / r);
-      }
-  }
-  // Drags the picture along with a pointer that moved by dx, dy.
-  function push(x: number, y: number, dx: number, dy: number, r = 10) {
-    brush(x, y, r, (i, s) => {
-      nowX[i] = clamp(nowX[i] + dx * s * 0.4, -most, most);
-      nowY[i] = clamp(nowY[i] + dy * s * 0.4, -most, most);
-      holdX[i] = clamp(holdX[i] + dx * s * 0.6, -most, most);
-      holdY[i] = clamp(holdY[i] + dy * s * 0.6, -most, most);
-    });
-  }
-  // Throws the picture outward from a point.
-  function burst(x: number, y: number, power: number, r = 13) {
-    brush(x, y, r, (i, s, dx, dy) => {
-      nowX[i] = clamp(nowX[i] + dx * s * power, -most, most);
-      nowY[i] = clamp(nowY[i] + dy * s * power, -most, most);
-    });
-  }
-
   const swayX = new Float32Array(rows);
   const swayY = new Float32Array(cols);
   const ringTilt = -0.36;
@@ -250,6 +317,7 @@ export function createField({
   const sunZ = Math.sqrt(Math.max(0.05, 1 - sunX * sunX - sunY * sunY));
 
   function paint(pixels: Uint32Array, t: number) {
+    const { nowX, nowY, holdX, holdY } = jelly;
     // The picture is never still. Rows and columns sway on their own beat.
     for (let y = 0; y < rows; y++)
       swayX[y] =
@@ -278,8 +346,8 @@ export function createField({
         let shade = NEUTRAL - clamp(bend, -1.6, 1.6) * 3.4;
         let color: number;
 
-        const dx = u - world.x;
-        const dy = v - world.y;
+        const dx = u - world.x * place[0];
+        const dy = v - world.y - place[1];
         const d2 = dx * dx + dy * dy;
         const d = Math.sqrt(d2);
         let ring = 0;
@@ -397,16 +465,10 @@ export function createField({
     cols,
     rows,
     step,
-    push,
-    burst,
+    push: jelly.push,
+    burst: jelly.burst,
     paint,
     motes: bits,
-    // The largest push anywhere, for tests.
-    strain: () =>
-      nowX.reduce(
-        (top, n, i) =>
-          Math.max(top, Math.hypot(n + holdX[i], nowY[i] + holdY[i])),
-        0,
-      ),
+    strain: jelly.strain,
   };
 }
