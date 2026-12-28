@@ -72,7 +72,7 @@ it("previews on focus, reverts on Escape and saves only a confirmed selection", 
   expect(document.activeElement).toBe(button("Themes"));
   expect(localStorage.getItem("d2bp:theme")).toBeNull();
   act(() => button("Themes").click());
-  act(() => button("Red Sands").click());
+  act(() => button("Mars").click());
   expect(current()).toBe("red-sands");
   expect(location.search).toBe("?theme=red-sands");
   expect(localStorage.getItem("d2bp:theme")).toBe("red-sands");
@@ -82,15 +82,18 @@ it("still switches scenes when storage is unavailable", () => {
   vi.stubGlobal("localStorage", undefined);
   act(() => root.render(<Picker />));
   act(() => button("Themes").click());
-  act(() => button("City Lights").click());
+  act(() => button("Neomuna").click());
   expect(current()).toBe("city-lights");
 });
 
 it.each([
+  ["traveler", "The Traveler"],
   ["last-city", "The Last City"],
   ["europa", "Europa"],
   ["dreaming-city", "Dreaming City"],
   ["nessus", "Nessus"],
+  ["red-sands", "Mars"],
+  ["city-lights", "Neomuna"],
 ])(
   "opens the %s destination from a link and saves it only on selection",
   (id, label) => {
@@ -215,12 +218,12 @@ it.each([60, 90, 120, 144])("keeps real time at %i Hz", (hz) => {
   expect(step.mock.calls.length).toBeLessThan(325);
 });
 
-it("does not carry a stretch into another theme", () => {
-  const { send, stretching, show } = stage();
+it("does not carry a drag into another theme", () => {
+  const { send, tearing, show } = stage();
   send("down", "main", 40, { buttons: 1 });
-  expect(stretching()).toBe(true);
+  expect(tearing()).toBe(true);
   const { push } = show("europa");
-  expect(stretching()).toBe(false);
+  expect(tearing()).toBe(false);
   send("move", "main", 300, { buttons: 1 });
   send("move", "main", 500, { buttons: 1 });
   expect(push).not.toHaveBeenCalled();
@@ -268,27 +271,26 @@ function stage() {
     });
     document.querySelector(on)!.dispatchEvent(event);
   }
-  const stretching = () =>
-    document.documentElement.hasAttribute("data-stretching");
-  return { field, push, burst, send, stretching, show };
+  const tearing = () => document.documentElement.hasAttribute("data-tearing");
+  return { field, push, burst, send, tearing, show };
 }
 
-it("pushes on hover and stretches further on a drag", () => {
-  const { push, burst, send, stretching } = stage();
+it("breaks the picture on hover and tears a wider trail on a drag", () => {
+  const { push, burst, send, tearing } = stage();
   send("move", "main", 10);
   send("move", "main", 40);
   const hover = push.mock.lastCall![4]!;
   send("down", "main", 40, { buttons: 1 });
   expect(burst).toHaveBeenCalledTimes(1);
-  expect(stretching()).toBe(true);
+  expect(tearing()).toBe(true);
   send("move", "main", 80, { buttons: 1 });
   expect(push.mock.lastCall![4]).toBeGreaterThan(hover);
   send("up", "main", 80);
-  expect(stretching()).toBe(false);
+  expect(tearing()).toBe(false);
 });
 
 it("leaves controls and Guardian turns alone", () => {
-  const { push, burst, send, stretching } = stage();
+  const { push, burst, send, tearing } = stage();
   send("down", "button", 10, { buttons: 1 });
   send("move", "button", 40, { buttons: 1 });
   send("up", "button", 40);
@@ -297,7 +299,7 @@ it("leaves controls and Guardian turns alone", () => {
   send("down", ".guardian", 400, { buttons: 1 });
   send("move", ".guardian", 440, { buttons: 1 });
   send("move", ".guardian", 700, { buttons: 1 });
-  expect(stretching()).toBe(false);
+  expect(tearing()).toBe(false);
   expect(push).not.toHaveBeenCalled();
   expect(burst).not.toHaveBeenCalled();
   send("up", ".guardian", 700);
@@ -306,23 +308,23 @@ it("leaves controls and Guardian turns alone", () => {
   expect(push).toHaveBeenCalled();
 });
 
-it("stretches from the empty space beside the Guardian", () => {
-  const { push, send, stretching } = stage();
+it("tears from the empty space beside the Guardian", () => {
+  const { push, send, tearing } = stage();
   send("down", ".guardian", 100, { buttons: 1 });
   send("move", ".guardian", 100, { buttons: 1 });
   send("move", ".guardian", 160, { buttons: 1 });
-  expect(stretching()).toBe(true);
+  expect(tearing()).toBe(true);
   expect(push).toHaveBeenCalled();
 });
 
-it("ends a stretch when the release was missed", () => {
-  const { burst, send, stretching } = stage();
+it("ends a drag when the release was missed", () => {
+  const { burst, send, tearing } = stage();
   send("down", "main", 10, { ctrlKey: true, buttons: 1 });
   expect(burst).not.toHaveBeenCalled();
   send("down", "main", 10, { buttons: 1 });
-  expect(stretching()).toBe(true);
+  expect(tearing()).toBe(true);
   send("move", "main", 40, { buttons: 0 });
-  expect(stretching()).toBe(false);
+  expect(tearing()).toBe(false);
 });
 
 it("reacts to a tap but not to a swipe", () => {
@@ -335,6 +337,10 @@ it("reacts to a tap but not to a swipe", () => {
   send("down", "main", 10, touch);
   send("up", "main", 13, touch);
   expect(burst).toHaveBeenCalledTimes(1);
+  // The Guardian turns with a drag, so a tap on it is free to use.
+  send("down", ".guardian", 400, touch);
+  send("up", ".guardian", 400, touch);
+  expect(burst).toHaveBeenCalledTimes(2);
   expect(push).not.toHaveBeenCalled();
 });
 
@@ -352,6 +358,89 @@ it("falls back to the plain painter without WebGL and stays still when paused", 
   expect(canvases[0].hidden).toBe(false);
   expect(pixels.createField).toHaveBeenCalledTimes(1);
   expect(frames).not.toHaveBeenCalled();
+});
+
+const toggle = () => document.querySelector<HTMLElement>("[role=switch]")!;
+const isOn = () => toggle().getAttribute("aria-checked");
+const reacts = () =>
+  document.querySelector(".horizon")?.getAttribute("data-interactive");
+function openPicker(theme: Theme = "europa", moving = true) {
+  act(() =>
+    root.render(
+      <div className="planner">
+        <Picker />
+        <Horizon theme={theme} moving={moving} />
+        <main />
+      </div>,
+    ),
+  );
+  if (!document.querySelector(".theme-panel"))
+    act(() => button("Themes").click());
+}
+
+it("turns the pointer effects off and on for good", () => {
+  mockMotion(false);
+  openPicker();
+  expect(isOn()).toBe("true");
+  expect(
+    document.getElementById(toggle().getAttribute("aria-labelledby")!)
+      ?.textContent,
+  ).toBe("Interactive");
+  act(() => toggle().click());
+  expect(isOn()).toBe("false");
+  expect(reacts()).toBe("false");
+  expect(localStorage.getItem("d2bp:interactive")).toBe("off");
+  act(() => root.render(null));
+  openPicker();
+  expect(reacts()).toBe("false");
+  // Another tab turns it on again.
+  localStorage.setItem("d2bp:interactive", "on");
+  act(() => void window.dispatchEvent(new Event("storage")));
+  expect(isOn()).toBe("true");
+  expect(reacts()).toBe("true");
+});
+
+it("ignores the pointer completely while interactive is off", () => {
+  localStorage.setItem("d2bp:interactive", "off");
+  const { push, burst, send, tearing } = stage();
+  send("move", "main", 10);
+  send("move", "main", 90);
+  send("down", "main", 90, { buttons: 1 });
+  send("move", "main", 200, { buttons: 1 });
+  expect(tearing()).toBe(false);
+  send("up", "main", 200);
+  expect(push).not.toHaveBeenCalled();
+  expect(burst).not.toHaveBeenCalled();
+});
+
+it("keeps the switch working when storage is unavailable", () => {
+  mockMotion(false);
+  vi.stubGlobal("localStorage", undefined);
+  openPicker();
+  act(() => toggle().click());
+  expect(isOn()).toBe("false");
+  expect(reacts()).toBe("false");
+  act(() => toggle().click());
+  expect(isOn()).toBe("true");
+});
+
+it("starts off with reduced motion until it is turned on there", () => {
+  localStorage.setItem("d2bp:interactive", "on");
+  const media = mockMotion(true);
+  openPicker("europa", false);
+  expect(isOn()).toBe("false");
+  act(() => toggle().click());
+  expect(reacts()).toBe("true");
+  const reduce = (matches: boolean) =>
+    act(() => {
+      media.matches = matches;
+      media.dispatchEvent(new Event("change"));
+    });
+  reduce(false);
+  expect(reacts()).toBe("true");
+  // That choice does not outlive a change of the system preference.
+  reduce(true);
+  expect(reacts()).toBe("false");
 });
 
 it("rests while the tab is hidden", () => {
@@ -372,8 +461,8 @@ it("rests while the tab is hidden", () => {
 it("shows a picture and a name for every scene in the picker", () => {
   act(() => root.render(<Picker />));
   act(() => button("Themes").click());
-  const tiles = document.querySelectorAll(".theme-panel button");
-  expect(tiles).toHaveLength(9);
+  const tiles = document.querySelectorAll(".theme-panel button[aria-pressed]");
+  expect(tiles).toHaveLength(10);
   for (const tile of tiles) {
     expect(tile.querySelector("canvas.pixel-thumb")).not.toBeNull();
     expect(tile.textContent).not.toBe("");
@@ -523,4 +612,92 @@ it("refits the blocks when only the screen's pixel ratio changes", () => {
   expect(engine.canvas.width).not.toBe(width);
   const block = parseFloat(engine.canvas.style.width) / engine.canvas.width;
   expect((block * 1.25) % 1).toBeCloseTo(0);
+});
+
+it("holds the view still while interactive is off", () => {
+  localStorage.setItem("d2bp:interactive", "off");
+  const engine = fakeCard();
+  run(3000);
+  engine.draw.mockClear();
+  act(
+    () =>
+      void window.dispatchEvent(
+        Object.assign(new MouseEvent("pointermove", { clientX: 900 }), {
+          pointerType: "mouse",
+        }),
+      ),
+  );
+  run(500);
+  expect(engine.draw).toHaveBeenCalled();
+  for (const [, , , look] of engine.draw.mock.calls)
+    expect(Math.hypot(...look!)).toBeLessThan(0.01);
+});
+
+it("breaks a paused picture and asks for frames only until it is whole", () => {
+  const engine = fakeCard();
+  act(() =>
+    root.render(
+      <div className="planner">
+        <Horizon theme="europa" moving={false} />
+        <main />
+      </div>,
+    ),
+  );
+  run(200);
+  engine.draw.mockClear();
+  run(1000);
+  expect(engine.draw).not.toHaveBeenCalled();
+  const press = Object.assign(
+    new MouseEvent("pointerdown", {
+      bubbles: true,
+      clientX: 300,
+      clientY: 200,
+    }),
+    { pointerType: "mouse" },
+  );
+  act(() => void document.querySelector("main")!.dispatchEvent(press));
+  run(300);
+  expect(engine.draw.mock.lastCall![4]!.awake).toBe(true);
+  run(4000);
+  const { calls } = engine.draw.mock;
+  expect(calls[calls.length - 1][4]!.awake).toBe(false);
+  // The scene itself stands still throughout.
+  expect(new Set(calls.map((c) => c[2])).size).toBe(1);
+  engine.draw.mockClear();
+  run(1000);
+  expect(engine.draw).not.toHaveBeenCalled();
+});
+
+it("lands every loose piece when interactive is switched off while paused", () => {
+  const engine = fakeCard();
+  act(() =>
+    root.render(
+      <div className="planner">
+        <Picker />
+        <Horizon theme="europa" moving={false} />
+        <main />
+      </div>,
+    ),
+  );
+  act(() => button("Themes").click());
+  const press = Object.assign(
+    new MouseEvent("pointerdown", {
+      bubbles: true,
+      clientX: 300,
+      clientY: 200,
+    }),
+    { pointerType: "mouse" },
+  );
+  act(() => void document.querySelector("main")!.dispatchEvent(press));
+  run(200);
+  if (!document.querySelector(".theme-panel"))
+    act(() => button("Themes").click());
+  act(() => toggle().click());
+  expect(reacts()).toBe("false");
+  expect(engine.draw.mock.lastCall![4]!.awake).toBe(true);
+  run(4000);
+  expect(engine.draw.mock.lastCall![4]!.awake).toBe(false);
+  engine.draw.mockClear();
+  run(1000);
+  expect(engine.draw).not.toHaveBeenCalled();
 });

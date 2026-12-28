@@ -9,26 +9,30 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { scenes, themes, type Theme } from "./pixel-scenes";
+import { looks, themes, type Theme } from "./pixel-scenes";
+import { createField, type PixelField } from "./pixel-field";
 import {
-  clamp,
-  createField,
-  createJelly,
-  type PixelField,
-} from "./pixel-field";
-import { borrowEngine, returnEngine, type Engine, type View } from "./pixel-gl";
+  borrowEngine,
+  frameView,
+  middleOf,
+  placeOf,
+  returnEngine,
+  type Engine,
+} from "./pixel-gl";
 import { levels } from "./pixel-quality";
+import { clamp, createShatter, type Shatter } from "./pixel-shatter";
 import "./horizon.css";
 
 export type { Theme };
 const [starfall] = themes;
-const groups = [
-  { title: "Destiny 2", scenes: themes.slice(1, 5) },
-  { title: "Deep space", scenes: themes.slice(5) },
-];
+const groups = (["Destiny 2", "Deep space"] as const).map((title) => ({
+  title,
+  scenes: themes.filter((t) => "group" in t && t.group === title),
+}));
 
 const themeKey = "d2bp:theme";
 const motionKey = "d2bp:motion";
+const interactiveKey = "d2bp:interactive";
 const validTheme = (value: unknown) => themes.find((t) => t.id === value)?.id;
 
 function read(key: string) {
@@ -52,21 +56,21 @@ function subscribe(update: () => void) {
 const savedTheme = () => validTheme(read(themeKey));
 const reducedMotion = "(prefers-reduced-motion: reduce)";
 function savedMotion() {
-  if (window.matchMedia(reducedMotion).matches) return false;
+  if (prefersLess()) return false;
   const value = read(motionKey);
   if (value === "on" || value === "off") return value === "on";
   return undefined;
 }
 function subscribeMotion(update: () => void) {
-  const media = window.matchMedia(reducedMotion);
+  const media = window.matchMedia?.(reducedMotion);
   const unsubscribe = subscribe(update);
-  media.addEventListener("change", update);
+  media?.addEventListener("change", update);
   return () => {
     unsubscribe();
-    media.removeEventListener("change", update);
+    media?.removeEventListener("change", update);
   };
 }
-const prefersLess = () => window.matchMedia(reducedMotion).matches;
+const prefersLess = () => !!window.matchMedia?.(reducedMotion).matches;
 // The theme stays in the signature because the stage calls it that way.
 export function useSkyMotion(theme: Theme) {
   const preference = useSyncExternalStore(
@@ -86,13 +90,47 @@ export function useSkyMotion(theme: Theme) {
   }>();
   if (override && override.reduced !== reduced) setOverride(undefined);
   const chosen = override?.reduced === reduced ? override.moving : undefined;
-  const moving = chosen ?? preference ?? theme in scenes;
+  const moving = chosen ?? preference ?? theme in looks;
   function toggleMotion() {
     save(motionKey, moving ? "off" : "on");
     setOverride({ moving: !moving, reduced });
   }
   return { moving, toggleMotion };
 }
+
+// Whether the pointer may break the background. The picker and the background
+// both read it. Reduced motion turns it off until the player turns it on here.
+let session: { on: boolean; reduced: boolean } | undefined;
+const listeners = new Set<() => void>();
+function savedInteractive() {
+  const reduced = prefersLess();
+  if (session?.reduced === reduced) return session.on;
+  return !reduced && read(interactiveKey) !== "off";
+}
+function subscribeInteractive(update: () => void) {
+  function change() {
+    // A choice made under one system preference does not outlive it.
+    if (session?.reduced !== prefersLess()) session = undefined;
+    update();
+  }
+  const unsubscribe = subscribeMotion(change);
+  listeners.add(update);
+  return () => {
+    unsubscribe();
+    listeners.delete(update);
+  };
+}
+function setInteractive(on: boolean) {
+  const value = on ? "on" : "off";
+  const reduced = prefersLess();
+  save(interactiveKey, value);
+  // Storage answers for later visits and other tabs, unless it cannot.
+  session =
+    reduced || read(interactiveKey) !== value ? { on, reduced } : undefined;
+  listeners.forEach((f) => f());
+}
+export const useInteractive = () =>
+  useSyncExternalStore(subscribeInteractive, savedInteractive, () => true);
 
 // A shared preview link never changes the recipient's saved background.
 // Only an explicit choice in the picker is persisted.
@@ -117,6 +155,7 @@ export function Themes({
   setPreview,
 }: ReturnType<typeof useBackground>) {
   const [open, setOpen] = useState(false);
+  const interactive = useInteractive();
   const panel = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -190,6 +229,25 @@ export function Themes({
           aria-label="Background themes"
           onPointerLeave={() => setPreview(undefined)}
         >
+          <button
+            type="button"
+            role="switch"
+            className="theme-switch"
+            aria-checked={interactive}
+            aria-labelledby={panel + "-name"}
+            aria-describedby={panel + "-about"}
+            onPointerEnter={() => setPreview(undefined)}
+            onFocus={() => setPreview(undefined)}
+            onClick={() => setInteractive(!interactive)}
+          >
+            <span>
+              <strong id={panel + "-name"}>Interactive</strong>
+              <small id={panel + "-about"}>
+                Break the pixels apart where you point, click or tap.
+              </small>
+            </span>
+            <i aria-hidden="true" />
+          </button>
           {tile(starfall)}
           {groups.map(({ title, scenes }) => (
             <div
@@ -204,10 +262,6 @@ export function Themes({
               {scenes.map(tile)}
             </div>
           ))}
-          <p>
-            While the background is playing, move the mouse to push the pixels.
-            Press and drag to stretch them.
-          </p>
         </div>
       )}
     </div>
@@ -229,11 +283,7 @@ function prepare(canvas: HTMLCanvasElement, field: PixelField) {
 
 // Pictures for the picker. Each is drawn once and kept.
 const thumb = { cols: 188, rows: 84 };
-// Low Orbit has its planet near the bottom, so its picture looks further down.
-const thumbPlace = (theme: Theme): [number, number] => [
-  0.86,
-  theme === "low-orbit" ? -44 : -14,
-];
+const thumbPlace = (theme: Theme) => looks[theme].thumb ?? [0.86, -14];
 const stills = new Map<Theme, Uint8ClampedArray<ArrayBuffer>>();
 // At most one is drawn per frame, so opening the picker stays quick.
 const line = new Set<() => boolean>();
@@ -265,7 +315,7 @@ function Thumb({ theme }: { theme: Theme }) {
     const engine = borrowEngine();
     function plain() {
       const field = createField({
-        scene: scenes[theme],
+        scene: looks[theme].scene,
         cols: cols / 2,
         rows: rows / 2,
         focus: cols / 4,
@@ -321,11 +371,13 @@ const thumbTime = 40;
 // Shared by every mount, so switching Guardian does not restart the scene.
 const clock = { t: 40 };
 type Stage = {
-  // What the pointer pushes, and how many pixels wide its cells are.
+  // What the pointer breaks, and how many pixels wide its chunks are.
   field: Pick<PixelField, "push" | "burst">;
-  block: number;
-  // Moves everything on by some milliseconds.
-  step: (elapsed: number) => void;
+  chunk: number;
+  // Whether any chunk is out of place.
+  awake: () => boolean;
+  // Moves everything on by some milliseconds. While paused only chunks move.
+  step: (elapsed: number, paused: boolean) => void;
   // False if the scene cannot be drawn.
   draw: (fades?: boolean) => boolean;
   // Whether the last frame is still being drawn.
@@ -346,7 +398,7 @@ function paintedStage(
   const block = phone ? 4 : clamp(Math.round(width / 288), 5, 9);
   const middle = width * middleOf(width);
   const field = createField({
-    scene: scenes[theme],
+    scene: looks[theme].scene,
     cols: Math.max(1, Math.ceil(width / block)),
     rows: Math.max(1, Math.ceil(height / block)),
     focus: Math.round(middle / block),
@@ -370,8 +422,9 @@ function paintedStage(
   const paint = prepare(element, field);
   return {
     field,
-    block,
-    step: () => field.step(),
+    chunk: block * field.part,
+    awake: () => field.awake,
+    step: (_, paused) => field.step(paused ? 0 : undefined),
     draw: () => {
       paint(clock.t);
       return true;
@@ -381,11 +434,6 @@ function paintedStage(
     look: () => {},
   };
 }
-
-const placeOf = (width: number): [number, number] =>
-  width <= 720 ? [0.3, 26] : [clamp(width / 1440, 0.72, 1), 0];
-const middleOf = (width: number) =>
-  width <= 720 ? 0.2 : width > 1100 ? 0.37 : 0.5;
 
 function shaderStage(
   engine: Engine,
@@ -398,57 +446,41 @@ function shaderStage(
 ): Stage {
   const { quality } = engine;
   // A still picture is drawn once, so it can always be the best one.
-  const { scale: coarse, frame, quick } = levels[moving ? quality.level : 0];
+  const { scale: coarse, frame } = levels[moving ? quality.level : 0];
+  const { quick } = levels[quality.level];
   let waiting = false;
-  const phone = width <= 720;
-  const density = window.devicePixelRatio || 1;
-  // Blocks cover whole screen pixels, or their sizes would beat.
-  const block =
-    Math.round(
-      Math.max(Math.round(2 * density), Math.round((width * density) / 760)) *
-        coarse,
-    ) / density;
-  const cols = Math.max(1, Math.ceil(width / block));
-  const rows = Math.max(1, Math.ceil(height / block));
-  // Scenes grow a little on large screens, like the Guardian does.
-  const scale = phone
-    ? 4.2
-    : 5 * clamp(Math.min(width / 1440, height / 860), 0.85, 1.7);
-  const view: View = {
-    cols,
-    rows,
-    pixel: block,
-    unit: block / scale,
-    focus: (width * middleOf(width)) / block,
-    place: placeOf(width),
-    phone,
-    dim: 1,
-  };
-  const cell = phone ? 5 : clamp(Math.round(width / 240), 5, 9);
-  const jelly = createJelly({
-    cols: Math.ceil(width / cell),
-    rows: Math.ceil(height / cell),
-    fps: 60,
-  });
-  engine.canvas.style.width = cols * block + "px";
-  engine.canvas.style.height = rows * block + "px";
+  const view = frameView(width, height, window.devicePixelRatio || 1, coarse);
+  // Chunks are whole blocks too, so they fit the picture exactly.
+  const size = clamp(width / 160, 8, 16);
+  const part = Math.max(3, Math.round(size / view.pixel));
+  const cols = Math.ceil(view.cols / part);
+  const rows = Math.ceil(view.rows / part);
+  // A change of theme or pace leaves flying chunks alone.
+  const fits =
+    moving && kept?.cols === cols && kept.rows === rows && kept.part === part;
+  const pieces = fits ? kept! : createShatter({ cols, rows, part });
+  kept = pieces;
+  engine.canvas.style.width = view.cols * view.pixel + "px";
+  engine.canvas.style.height = view.rows * view.pixel + "px";
   const aim = [0, 0];
   const lively = () =>
-    jelly.awake ||
+    pieces.awake ||
     engine.fading ||
     Math.hypot(aim[0] - gaze[0], aim[1] - gaze[1]) > 0.02;
   return {
-    field: jelly,
-    block: cell,
-    step(elapsed) {
-      const steps = clamp(Math.round((elapsed * 60) / 1000), 1, 4);
-      for (let i = 0; i < steps; i++) jelly.step();
+    field: pieces,
+    chunk: part * view.pixel,
+    awake: () => pieces.awake,
+    step(elapsed, paused) {
+      const steps = clamp(Math.round((elapsed * 60) / 1000), 1, 8);
+      for (let i = 0; i < steps; i++) pieces.step();
+      if (paused) return;
       const ease = 1 - 0.94 ** steps;
       gaze[0] += (aim[0] - gaze[0]) * ease;
       gaze[1] += (aim[1] - gaze[1]) * ease;
     },
     draw(fades) {
-      const drawn = engine.draw(theme, view, clock.t, gaze, jelly, fades);
+      const drawn = engine.draw(theme, view, clock.t, gaze, pieces, fades);
       waiting = drawn && !!fades;
       return drawn;
     },
@@ -469,11 +501,13 @@ function shaderStage(
 }
 // Kept between mounts for the same reason as the clock.
 const gaze: [number, number] = [0, 0];
+let kept: Shatter | undefined;
 
 export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef<Stage>(null);
+  const interactive = useInteractive();
   const live = useRef(moving);
   const remake = useRef(() => {});
 
@@ -561,11 +595,11 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
   }, [theme]);
 
   useEffect(() => {
-    if (!moving) {
-      // Pausing halfway through a change of theme shows the finished picture.
-      view.current?.draw();
-      return;
-    }
+    // Pausing halfway through a change of theme shows the finished picture.
+    if (!moving) view.current?.draw();
+    if (!interactive) view.current?.look(0, 0);
+    // Pieces still flying land first.
+    if (!moving && !interactive && !view.current?.awake()) return;
     let request = 0;
     let sleep: ReturnType<typeof setTimeout> | undefined;
     let before = performance.now();
@@ -573,18 +607,21 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
     let touched: { x: number; y: number } | undefined;
     let last: { x: number; y: number } | undefined;
     function tick(now: number) {
-      request = requestAnimationFrame(tick);
+      request = 0;
+      const stage = view.current;
+      // A paused picture needs frames only while some of it is flying.
+      if (moving || stage?.awake()) request = requestAnimationFrame(tick);
       // Time since the last drawn frame. Allow for timer jitter, or a 60 Hz
       // screen would sometimes skip to every third refresh.
       const elapsed = now - before;
-      const stage = view.current;
       if (!stage || stage.busy()) return;
       const pace = stage.pace();
       if (elapsed < pace - 2) {
         // At a slow pace, sleep through the refreshes in between.
         const rest = pace - elapsed - 20;
-        if (pace > 40 && rest > 0) {
+        if (request && pace > 40 && rest > 0) {
           cancelAnimationFrame(request);
+          request = 0;
           sleep = setTimeout(wake, rest);
         }
         return;
@@ -592,18 +629,21 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
       before = now;
       // An open dialog covers the background, so hold it still behind.
       if (document.querySelector("dialog[open]")) return;
-      clock.t += Math.min(elapsed, 100) / 1000;
-      stage.step(elapsed);
-      stage.draw(true);
+      if (moving) clock.t += Math.min(elapsed, 100) / 1000;
+      stage.step(elapsed, !moving);
+      stage.draw(moving);
     }
     function wake() {
-      if (!sleep) return;
       clearTimeout(sleep);
       sleep = undefined;
+      if (request || document.hidden) return;
+      // After a rest, the time before the first frame does not count.
+      if (!moving) before = performance.now();
       request = requestAnimationFrame(tick);
     }
     function rest() {
       cancelAnimationFrame(request);
+      request = 0;
       clearTimeout(sleep);
       sleep = undefined;
     }
@@ -612,16 +652,20 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
       rest();
       if (document.hidden) return;
       before = performance.now();
-      request = requestAnimationFrame(tick);
+      if (moving || view.current?.awake())
+        request = requestAnimationFrame(tick);
     }
     const spot = (e: PointerEvent) => {
-      const { block } = view.current!;
+      const { chunk } = view.current!;
       const box = root.current!.getBoundingClientRect();
       return {
-        x: (e.clientX - box.left) / block,
-        y: (e.clientY - box.top) / block,
+        x: (e.clientX - box.left) / chunk,
+        y: (e.clientY - box.top) / chunk,
       };
     };
+    // Lengths in chunks. The effect keeps its size on screen.
+    const reach = (px: number) =>
+      (px * clamp(window.innerWidth / 1440, 0.7, 1.6)) / view.current!.chunk;
     function open(e: PointerEvent) {
       return (
         view.current &&
@@ -639,9 +683,11 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
       return Math.abs(e.clientX - left - width / 2) <= height * 0.2;
     }
     function press(e: PointerEvent) {
-      if (onFigure(e)) return false;
+      // A mouse turns the figure. A tap cannot, and on a phone the figure fills
+      // most of the open space.
+      if (!touched && onFigure(e)) return false;
       const { x, y } = spot(e);
-      view.current!.field.burst(x, y, 7);
+      view.current!.field.burst(x, y, reach(135));
       wake();
       return true;
     }
@@ -653,15 +699,17 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
       // Control click opens a menu that hides the matching pointerup.
       if (e.button || e.ctrlKey || touched || !open(e)) return;
       pressed = press(e);
-      document.documentElement.toggleAttribute("data-stretching", pressed);
+      document.documentElement.toggleAttribute("data-tearing", pressed);
     }
     function move(e: PointerEvent) {
       if (e.pointerType === "touch") return;
-      wake();
-      view.current?.look(
-        (e.clientX / window.innerWidth) * 2 - 1,
-        (e.clientY / window.innerHeight) * 2 - 1,
-      );
+      if (moving) {
+        view.current?.look(
+          (e.clientX / window.innerWidth) * 2 - 1,
+          (e.clientY / window.innerHeight) * 2 - 1,
+        );
+        wake();
+      }
       if (pressed && !e.buttons) up();
       // A held button that did not start here belongs to something else, such
       // as turning the Guardian.
@@ -675,16 +723,17 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
       const dx = clamp(at.x - from.x, -60, 60);
       const dy = clamp(at.y - from.y, -60, 60);
       // Fast moves arrive as long jumps, so fill in the path between.
-      const n = Math.ceil(Math.hypot(dx, dy) / 3);
-      const pull = (pressed ? 1.15 : 0.5) / Math.max(1, n);
+      const r = reach(pressed ? 78 : 44);
+      const n = Math.ceil(Math.hypot(dx, dy) / (r * 0.6));
       for (let i = 1; i <= n; i++)
         field.push(
           at.x - dx * (1 - i / n),
           at.y - dy * (1 - i / n),
-          dx * pull,
-          dy * pull,
-          pressed ? 20 : 11,
+          clamp(dx / n, -r, r),
+          clamp(dy / n, -r, r),
+          r,
         );
+      if (n) wake();
       last = at;
     }
     function lift(e: PointerEvent) {
@@ -699,10 +748,15 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
     function up() {
       touched = undefined;
       pressed = false;
-      document.documentElement.removeAttribute("data-stretching");
+      document.documentElement.removeAttribute("data-tearing");
     }
     seen();
     document.addEventListener("visibilitychange", seen);
+    const quiet = () => {
+      rest();
+      document.removeEventListener("visibilitychange", seen);
+    };
+    if (!interactive) return quiet;
     window.addEventListener("pointerdown", down);
     window.addEventListener("pointermove", move, { passive: true });
     window.addEventListener("pointerup", lift);
@@ -710,16 +764,15 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
     window.addEventListener("blur", up);
     return () => {
       up();
-      rest();
-      document.removeEventListener("visibilitychange", seen);
+      quiet();
       window.removeEventListener("pointerdown", down);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", lift);
       window.removeEventListener("pointercancel", up);
       window.removeEventListener("blur", up);
     };
-    // A new theme starts with a fresh field, so drop any stretch in progress.
-  }, [moving, theme]);
+    // A new theme ends any drag in progress.
+  }, [moving, interactive, theme]);
 
   return (
     <div
@@ -728,6 +781,7 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
       aria-hidden="true"
       data-theme={theme}
       data-moving={moving}
+      data-interactive={interactive}
     >
       <canvas ref={canvas} />
     </div>

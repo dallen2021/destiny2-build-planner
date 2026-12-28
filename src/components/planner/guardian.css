@@ -502,15 +502,6 @@
 .planner .theme-panel > button canvas {
   flex: 0 0 38%;
 }
-.planner .theme-panel p {
-  color: var(--soft);
-  font-size: 12.5px;
-}
-@media (pointer: coarse) {
-  .planner .theme-panel p {
-    display: none;
-  }
-}
 
 @media (max-width: 1240px) {
   .planner .stage {

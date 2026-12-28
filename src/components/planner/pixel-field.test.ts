@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createField, createJelly } from "./pixel-field";
-import { scenes, themes, type Theme } from "./pixel-scenes";
+import { createField } from "./pixel-field";
+import { looks, themes, type Theme } from "./pixel-scenes";
+import { createShatter } from "./pixel-shatter";
 
 const make = (theme: Theme = "starfall") =>
-  createField({ scene: scenes[theme], cols: 120, rows: 80, focus: 45 });
+  createField({ scene: looks[theme].scene, cols: 120, rows: 80, focus: 45 });
 function draw(field: ReturnType<typeof make>, t = 0) {
   const pixels = new Uint32Array(field.cols * field.rows);
   field.paint(pixels, t);
@@ -14,7 +15,7 @@ const differing = (a: Uint32Array, b: Uint32Array) =>
 
 describe("pixel field", () => {
   it.each(themes.map((t) => t.id))("draws %s in full, opaque color", (id) => {
-    const { sky, world, motes } = scenes[id];
+    const { sky, world, motes } = looks[id].scene;
     for (const stops of [sky, world.colors, motes.colors])
       expect(stops).toMatch(/^#[0-9a-f]{6}( #[0-9a-f]{6})+$/);
     const pixels = draw(make(id));
@@ -28,41 +29,50 @@ describe("pixel field", () => {
     expect(differing(still, draw(make(), 4))).toBeGreaterThan(200);
   });
 
-  it("moves the picture with a push, spreads it and settles", () => {
+  it("breaks chunks off the picture and puts every one back", () => {
     const field = make();
     const before = draw(field);
-    field.push(45, 40, 6, 0);
-    expect(field.strain()).toBeGreaterThan(5);
-    const pushed = differing(before, draw(field));
-    expect(pushed).toBeGreaterThan(30);
-    for (let i = 0; i < 12; i++) field.step(0);
-    expect(differing(before, draw(field))).toBeGreaterThan(pushed);
-    for (let i = 0; i < 600; i++) field.step(0);
-    expect(field.strain()).toBe(0);
+    field.push(22, 20, 3, 0, 5);
+    // Dark gaps open where the chunks were.
+    for (let i = 0; i < 6; i++) field.step(0);
+    const broken = draw(field);
+    expect(differing(before, broken)).toBeGreaterThan(60);
+    const light = (v: number) =>
+      (v & 255) + ((v >> 8) & 255) + ((v >> 16) & 255);
+    const gaps = broken.filter((v, i) => light(v) < light(before[i]) * 0.3);
+    expect(gaps.length).toBeGreaterThan(20);
+    // The rest of the picture never moves, as it would in a ripple.
+    for (let y = 0; y < 80; y++)
+      for (let x = 100; x < 120; x++)
+        expect(broken[y * 120 + x]).toBe(before[y * 120 + x]);
+    for (let i = 0; i < 120; i++) field.step(0);
+    expect(field.awake).toBe(false);
     expect(differing(before, draw(field))).toBe(0);
   });
 
-  it("throws the picture outward from a click", () => {
-    const field = make();
-    const before = draw(field);
-    field.burst(60, 40, 7);
-    expect(differing(before, draw(field))).toBeGreaterThan(30);
-  });
-
-  it("comes fully to rest after a click, a hover and a drag", () => {
-    const field = make();
-    field.burst(60.4, 40.7, 7);
-    for (let i = 0; i < 30; i++) {
-      field.push(20 + i * 2.3, 30 + i * 0.7, 1.2, 0.4, 11);
-      field.push(90 - i * 1.7, 50.2, -3.1, 0.8, 20);
-      field.step(0);
+  it("draws land and towers along the bottom", () => {
+    const { scene } = looks.europa;
+    const top = (towers: boolean) => {
+      const land = { colors: "#ff0000 #ff0000", y: 60, drop: 10, towers };
+      const field = createField({
+        scene: { ...scene, land },
+        cols: 120,
+        rows: 80,
+        focus: 45,
+      });
+      const pixels = draw(field);
+      return Array.from({ length: 120 }, (_, x) =>
+        Array.from({ length: 80 }, (_, y) => pixels[y * 120 + x]).findIndex(
+          (v) => (v & 0xffff00) === 0 && (v & 255) > 200,
+        ),
+      );
+    };
+    for (const towers of [true, false]) {
+      const heights = top(towers);
+      expect(Math.min(...heights)).toBeGreaterThanOrEqual(60);
+      expect(Math.max(...heights)).toBeLessThan(74);
+      expect(new Set(heights).size).toBeGreaterThan(3);
     }
-    let steps = 0;
-    while (field.strain() && steps < 900) {
-      field.step(0);
-      steps++;
-    }
-    expect(steps).toBeLessThan(900);
   });
 
   it("stays bounded under frantic input, at and beyond every edge", () => {
@@ -72,7 +82,7 @@ describe("pixel field", () => {
       field.burst(-20 + (i % 200), 400 - i, 50);
       field.step();
     }
-    expect(field.strain()).toBeLessThan(46);
+    expect(field.strain()).toBeLessThan(52);
     draw(field);
     for (const m of field.motes) {
       expect(m.x >= 0 && m.x < field.cols).toBe(true);
@@ -82,7 +92,7 @@ describe("pixel field", () => {
 
   it("copes with a tiny screen", () => {
     const field = createField({
-      scene: scenes.europa,
+      scene: looks.europa.scene,
       cols: 1,
       rows: 1,
       focus: 0,
@@ -93,33 +103,76 @@ describe("pixel field", () => {
   });
 });
 
-describe("jelly", () => {
+describe("shatter", () => {
+  const make = (fps = 60) => createShatter({ cols: 90, rows: 60, fps });
+  const chunks = (field: ReturnType<typeof make>) => {
+    const packed = Array.from(field.pack());
+    return Array.from({ length: field.count }, (_, i) =>
+      packed.slice(i * 4, i * 4 + 4),
+    );
+  };
+
+  it("throws chunks away from the pointer, each in its own way", () => {
+    const field = make();
+    field.burst(45, 30, 14);
+    for (let i = 0; i < 10; i++) field.step();
+    const all = chunks(field);
+    expect(all.length).toBeGreaterThan(300);
+    const outward = all.filter(
+      ([x, y, dx, dy]) => (x - 45) * dx + (y - 30) * dy > 0,
+    );
+    expect(outward.length / all.length).toBeGreaterThan(0.85);
+    const far = all
+      .map(([, , dx, dy]) => Math.hypot(dx, dy))
+      .sort((a, b) => a - b);
+    expect(far[Math.floor(far.length * 0.9)]).toBeGreaterThan(
+      far[Math.floor(far.length * 0.3)] * 3,
+    );
+  });
+
+  it("never disturbs a chunk outside the hit", () => {
+    const field = make();
+    field.push(45, 30, 2, 0, 5);
+    for (let i = 0; i < 30; i++) field.step();
+    for (const [x, y] of chunks(field))
+      expect(Math.hypot(x - 45, y - 30)).toBeLessThan(5);
+  });
+
+  it("only ever comes closer to home on the way back", () => {
+    const field = make();
+    field.burst(45, 30, 14);
+    // Every chunk has turned back after 0.8 seconds.
+    for (let i = 0; i < 55; i++) field.step();
+    let before = field.strain();
+    let steps = 0;
+    while (field.awake) {
+      field.step();
+      expect(field.strain()).toBeLessThanOrEqual(before);
+      before = field.strain();
+      expect(steps++).toBeLessThan(120);
+    }
+    expect(field.pack()).toHaveLength(0);
+  });
+
+  it("breaks more with a click than with a hover", () => {
+    const [hover, click] = [make(), make()];
+    hover.push(45, 30, 1, 0);
+    click.burst(45, 30);
+    expect(click.count).toBeGreaterThan(hover.count * 4);
+  });
+
   it("feels the same at 30 and at 60 steps a second", () => {
     const run = (fps: number) => {
-      const jelly = createJelly({ cols: 90, rows: 60, fps });
-      jelly.push(45, 30, 6, 2, 11);
+      const field = make(fps);
+      field.push(45, 30, 3, 1, 8);
       const seen = [];
-      for (let i = 1; i <= 12; i++) {
-        for (let n = 0; n < fps / 30; n++) jelly.step();
-        seen.push(jelly.strain());
+      for (let i = 1; i <= 25; i++) {
+        for (let n = 0; n < fps / 15; n++) field.step();
+        seen.push(field.strain());
       }
       return seen;
     };
     const slow = run(30);
     run(60).forEach((n, i) => expect(Math.abs(n - slow[i])).toBeLessThan(0.8));
-  });
-
-  it("packs the push and its slope for the graphics card", () => {
-    const jelly = createJelly({ cols: 30, rows: 20 });
-    jelly.push(15, 10, 5, 0, 8);
-    const packed = jelly.pack();
-    const at = (x: number, y: number) =>
-      Array.from(packed.slice((y * 30 + x) * 4, (y * 30 + x) * 4 + 3));
-    expect(at(15, 10)[0]).toBeCloseTo(5);
-    expect(at(15, 10)[1]).toBe(0);
-    // Rising on the way in, falling on the way out.
-    expect(at(11, 10)[2]).toBeGreaterThan(0);
-    expect(at(19, 10)[2]).toBeLessThan(0);
-    expect(at(0, 0)).toEqual([0, 0, 0]);
   });
 });
