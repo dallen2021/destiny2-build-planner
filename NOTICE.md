@@ -34,8 +34,13 @@ use the MIT license, with the same permission notice and disclaimer as
 ## Packages and fonts
 
 npm packages keep their own licenses, which `npm install` places in
-`node_modules`. The Geist and Barlow Condensed fonts use the SIL Open Font
-License 1.1.
+`node_modules`. The site also serves two fonts under the SIL Open Font License
+1.1. Their full notices are in
+[`public/font-licenses.txt`](public/font-licenses.txt), which is published with
+the site at `/font-licenses.txt`.
+
+- Geist: Copyright (c) 2023 Vercel, in collaboration with basement.studio
+- Barlow Condensed: Copyright 2017 The Barlow Project Authors
 
 ## Bungie API license
 
