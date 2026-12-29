@@ -83,6 +83,10 @@ npm test -- src/lib/planner
 
 Review `game.json`, `catalog.json.gz` and `weapon-curves.json` together. The full catalog stays server-side. The compact public curve table contains no account data. A curve must reproduce its definition's unmodified display value. Missing inputs, invalid ranges and ambiguous magazine rounding remain unavailable.
 
+`next build` compiles the bundled catalog into `build/catalog.sqlite` before Next.js traces the catalog route. This disposable, read-only lookup file is ignored by Git. It contains the public search response, item definitions indexed by hash and name, and shared plug and stat data. Search doesn't read individual rolls. Item inspection reads the requested edition and its namesakes in manifest order.
+
+Development and hosts missing the file build the same database in memory from `catalog.json.gz` on first use. A mismatched catalog version fails closed. When changing build packaging, check that `.next/server/app/api/destiny/catalog/route.js.nft.json` lists both files.
+
 Bungie documents the [investment and display distinction](https://bungie-net.github.io/multi/schema_Destiny-Definitions-DestinyStatDefinition.html), [stat groups](https://bungie-net.github.io/multi/schema_Destiny-Definitions-DestinyStatGroupDefinition.html) and [limits of calculated stats](https://bungie-net.github.io/multi/schema_Destiny-Definitions-DestinyItemStatBlockDefinition.html). [DIM's stat calculations](https://github.com/DestinyItemManager/DIM/blob/e6f7ec0af14757faabf085ec2ed2cc936fddf206/src/app/inventory/store/stats.ts) provide a secondary reference for interpolation and rounding.
 
 ## Armor search
