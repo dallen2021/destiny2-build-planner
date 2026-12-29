@@ -1,25 +1,90 @@
 import { DatabaseSync } from "node:sqlite";
 import { it, expect } from "vitest";
-import { lookupBundle } from "./world";
+import { createBundleReader, lookupBundle } from "./world";
 import { normalizeDestinyInventory } from "../destiny/inventory";
 
-it("looks up signed manifest IDs, resolves set perks and keeps vault slots separate from physical buckets", () => {
+function manifest() {
   const db = new DatabaseSync(":memory:");
+  for (const table of [
+    "InventoryItem",
+    "EquipableItemSet",
+    "Stat",
+    "InventoryBucket",
+    "DamageType",
+    "SandboxPerk",
+    "StatGroup",
+  ])
+    db.exec(
+      "CREATE TABLE Destiny" +
+        table +
+        "Definition(id INTEGER PRIMARY KEY,json TEXT)",
+    );
+  return db;
+}
+
+it("reuses only requested public definitions and isolates different manifest handles", () => {
+  const first = manifest(),
+    second = manifest();
   try {
-    for (const table of [
-      "InventoryItem",
-      "EquipableItemSet",
-      "Stat",
-      "InventoryBucket",
-      "DamageType",
-      "SandboxPerk",
-    ]) {
-      db.exec(
-        "CREATE TABLE Destiny" +
-          table +
-          "Definition(id INTEGER PRIMARY KEY,json TEXT)",
+    const hash = 0xffffffff;
+    const insert = (db: DatabaseSync, name: string) =>
+      db.prepare("INSERT INTO DestinyInventoryItemDefinition VALUES(-1,?)").run(
+        JSON.stringify({
+          displayProperties: { name },
+          stats: { statGroupHash: 22 },
+        }),
       );
-    }
+    insert(first, "Before");
+    insert(second, "After");
+    first.exec(
+      `INSERT INTO DestinyStatGroupDefinition VALUES (22,'{"scaledStats":[]}')`,
+    );
+    const read = createBundleReader(first);
+    const cold = read([hash, 1001]);
+    const warm = read([hash, hash]);
+    expect(warm).toEqual(cold);
+    expect(warm.inventoryItems[hash]).toBe(cold.inventoryItems[hash]);
+    expect(warm.statGroups?.[22]).toEqual({ scaledStats: [] });
+    delete cold.inventoryItems[hash];
+    expect(read([hash]).inventoryItems[hash]?.displayProperties?.name).toBe(
+      "Before",
+    );
+    expect(read([1001])).toMatchObject({ inventoryItems: {} });
+    expect(read([]).statGroups).toBeUndefined();
+    expect(
+      createBundleReader(second)([hash]).inventoryItems[hash].displayProperties
+        ?.name,
+    ).toBe("After");
+  } finally {
+    first.close();
+    second.close();
+  }
+});
+
+it("evicts cold definitions without losing requested rows or a recent hit", () => {
+  const db = manifest();
+  try {
+    const add = db.prepare(
+      "INSERT INTO DestinyInventoryItemDefinition VALUES (?,?)",
+    );
+    const ids = Array.from({ length: 8192 }, (_, i) => i + 1);
+    for (const i of [...ids, 8193]) add.run(i, JSON.stringify({ itemType: i }));
+    const read = createBundleReader(db);
+    const { inventoryItems: items } = read(ids);
+    expect(Object.keys(items)).toHaveLength(ids.length);
+    read([1, 8193]);
+    const next = read([1, 2]);
+    expect(next.inventoryItems[1]).toBe(items[1]);
+    expect(next.inventoryItems[2]).not.toBe(items[2]);
+    expect(next.inventoryItems[2]).toEqual(items[2]);
+  } finally {
+    db.close();
+  }
+});
+
+it("looks up signed manifest IDs, resolves set perks and keeps vault slots separate from physical buckets", () => {
+  const db = manifest();
+  try {
     const hash = 4294967295;
     db.prepare("INSERT INTO DestinyInventoryItemDefinition VALUES(-1,?)").run(
       JSON.stringify({

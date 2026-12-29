@@ -9,6 +9,9 @@ import { catalogQuery } from "@/lib/planner/catalog-search";
 
 const immutable = "public, max-age=31536000, s-maxage=31536000, immutable";
 const short = "public, max-age=900, s-maxage=3600";
+// Only the public index is immutable for the lifetime of this release.
+// Each response reads its own stream from the same encoded bytes.
+let indexBody: Blob | undefined;
 
 function error(message: string, status: number) {
   return NextResponse.json(
@@ -49,7 +52,10 @@ export function GET(request: NextRequest) {
     return error("Catalog version changed", 409);
 
   if (index !== null) {
-    return NextResponse.json(catalogIndex(), {
+    indexBody ??= new Blob([JSON.stringify(catalogIndex())], {
+      type: "application/json",
+    });
+    return new NextResponse(indexBody, {
       headers: { "Cache-Control": immutable },
     });
   }
