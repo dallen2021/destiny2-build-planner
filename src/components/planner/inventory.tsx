@@ -8,6 +8,7 @@ import {
 } from "react";
 import {
   ArrowLeftRight,
+  ChevronsUp,
   Copy,
   LayoutGrid,
   List,
@@ -390,6 +391,20 @@ export function ActiveFilters({
   );
 }
 
+function RollNames({ item }: { item: Item }) {
+  const roll = selectedRoll(item).slice(-3);
+  if (!roll.length) return setName(item);
+  return roll.map((p, n) => (
+    <span key={p.plugHash + ":" + n}>
+      {n > 0 && " · "}
+      {p.enhanced && (
+        <ChevronsUp className="roll-enhanced" size={14} aria-label="Enhanced" />
+      )}
+      {p.name}
+    </span>
+  ));
+}
+
 export function Inventory({
   items,
   selected,
@@ -539,7 +554,6 @@ export function Inventory({
     ]
       .filter(Boolean)
       .join(" · ");
-    const roll = selectedRoll(i).slice(-3);
     const blocked =
       pos < 0 &&
       chosen.length > 0 &&
@@ -617,7 +631,9 @@ export function Inventory({
           {list && !vault && (
             <span className="cell-more">
               <span className="states">{statesBeyond(i, identify(i))}</span>
-              <span>{roll.map((p) => p.name).join(" · ") || setName(i)}</span>
+              <span>
+                <RollNames item={i} />
+              </span>
             </span>
           )}
           {report && (
@@ -641,7 +657,9 @@ export function Inventory({
                 .filter(Boolean)
                 .join(" · ")}
             </span>
-            <span>{roll.map((p) => p.name).join(" · ") || setName(i)}</span>
+            <span>
+              <RollNames item={i} />
+            </span>
           </span>
         )}
         {picking && (

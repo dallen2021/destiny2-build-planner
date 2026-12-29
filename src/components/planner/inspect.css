@@ -18,6 +18,32 @@
 .planner .item-screen.gold-item {
   --tint: #ffd76d;
 }
+/* The regular header owns the bottom tabs on touch widths. Only the
+   item body scrolls between those controls and the two item toolbars. */
+.planner .item-screen[data-catalog][open] {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  padding-bottom: var(--tabs);
+}
+.planner .item-screen[data-catalog] .inspect-top {
+  padding-block: 3px;
+}
+@media (max-height: 500px) {
+  /* On landscape phones the two navigation bars and the roll tools
+     would leave little room to read the item. Scroll tools into view. */
+  .planner .item-screen[data-catalog] .detail-page {
+    grid-template-rows: auto 1fr auto;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .planner .item-screen[data-catalog] .detail-scroll {
+    overflow: visible;
+  }
+  .planner .item-screen[data-catalog] .inspect-top {
+    position: sticky;
+    top: 0;
+  }
+}
 .item-screen::backdrop {
   background: #0b1019;
 }
@@ -259,7 +285,7 @@
   --gap: 5px;
   --circle: clamp(
     var(--least, 26px),
-    calc((100dvh - var(--used)) / var(--tall) - var(--gap)),
+    calc((100dvh - var(--used) - var(--nav-space, 0px)) / var(--tall) - var(--gap)),
     var(--perk)
   );
   display: flex;
@@ -384,11 +410,6 @@
   background: #2a3547;
   transform: scale(1.06);
 }
-/* Enhanced perks glow gold from below, as in game. */
-.planner .perk[data-enhanced] .plug-face {
-  border-color: #c4a05c;
-  background: linear-gradient(#0d131dd9 30%, #8a6420);
-}
 /* Gold rings the roll the item came with. It is filled while it is in use. */
 .planner .perk[data-original] .plug-face {
   border: 2px dashed var(--gold);
@@ -401,6 +422,42 @@
 .planner .perk[data-preview] .plug-face {
   border: 2px solid var(--ice);
   background: #2b6f96;
+}
+/* Enhancement belongs to the plug. Keep gold through hover, selection and
+   preview. The check stays gold for installed choices and ice for previews. */
+.planner .perk-emblem {
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: var(--emblem-size, 40px);
+  aspect-ratio: 1;
+  border: 1.5px solid;
+  border-radius: 50%;
+}
+.planner span.perk-emblem > img {
+  width: 84%;
+  height: 84%;
+  object-fit: contain;
+}
+.planner .spec.frame {
+  --emblem-size: 22px;
+}
+.planner .perk-emblem,
+.planner .show-perks span[data-enhanced],
+.planner .pop-perk[data-enhanced],
+.planner .perk[data-enhanced] .plug-face {
+  border-color: #cba24f;
+  background: linear-gradient(#0d131d 28%, #2d2418 55%, #8a6420);
+}
+.planner .pop-perk[data-enhanced][data-on],
+.planner .perk[data-enhanced][data-picked] .plug-face {
+  border-color: var(--gold);
+  background: linear-gradient(#48351c, #735624 65%, #97702a);
+}
+.planner .pop-perk[data-enhanced]:hover,
+.planner .perk[data-enhanced]:is(:hover, [data-studied]) .plug-face {
+  border-color: var(--gold-bright);
 }
 .planner .perk:focus-visible {
   border-radius: 50%;
@@ -418,7 +475,8 @@
   background: var(--gold);
   color: var(--gold-ink);
 }
-.planner [data-preview] > .perk-check {
+.planner [data-preview] > .perk-check,
+.planner .pop-perk[data-planned] > .perk-check {
   background: var(--ice);
   color: #07222b;
 }
@@ -431,6 +489,10 @@
   background: #0b1019;
   color: var(--gold);
 }
+.planner :is(.show-perks, .perk-emblem) .perk-enhanced {
+  width: 11px;
+  height: 11px;
+}
 .planner .roll-line {
   display: flex;
   flex-wrap: wrap;
@@ -439,7 +501,8 @@
   color: var(--soft);
   font-size: 13px;
 }
-.planner .roll-line svg {
+.planner .roll-line svg,
+.planner .roll-enhanced {
   display: inline;
   margin: -2px 3px 0 0;
   color: var(--gold);
@@ -1126,6 +1189,7 @@
   opacity: 0.62;
 }
 .planner .pair-plug {
+  --emblem-size: 34px;
   min-height: 44px;
   text-align: left;
   display: flex;
@@ -1144,6 +1208,14 @@
   object-fit: contain;
 }
 
+@media (min-width: 1001px) {
+  .planner .item-screen[data-catalog] .inspect-layout {
+    --nav-space: 52px;
+  }
+  .planner .item-screen[data-catalog] .inspect-side {
+    padding-top: calc(min(66vw, 1240px) * 0.5625 * 0.76);
+  }
+}
 /* The top bar says it where there is room. */
 @media (min-width: 481px) {
   .planner .no-proof {
@@ -1389,6 +1461,10 @@
     gap: 6px;
     padding-block: 5px calc(8px + env(safe-area-inset-bottom));
   }
+  .planner .item-screen[data-catalog] .inspect-foot {
+    padding-block: 3px;
+    gap: 0;
+  }
   .planner .foot-target {
     flex: none;
     max-width: none;
@@ -1507,6 +1583,9 @@
   .planner .pair-plug img {
     width: 28px;
     height: 28px;
+  }
+  .planner .pair-plug {
+    --emblem-size: 28px;
   }
 }
 @media (max-width: 480px) {
