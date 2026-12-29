@@ -790,7 +790,9 @@ export function Inspector({
               <FootAction
                 className="primary"
                 aria-label="Done"
-                note="No changes to apply"
+                note={
+                  previewing ? "Discards the preview" : "No changes to apply"
+                }
                 onClick={close}
               >
                 Done

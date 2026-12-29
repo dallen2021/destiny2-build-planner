@@ -409,6 +409,39 @@ it("only previews a perk that is tapped", async () => {
   expect(note("Try this piece")).toBe("Opens the optimizer");
 });
 
+it("says that Done drops the preview on the other copy", async () => {
+  const other = { ...choosy, id: "2" };
+  await render(
+    <Inspector
+      item={choosy}
+      all={[choosy, other]}
+      draft={draft}
+      gear={[]}
+      current={other}
+      compareId="2"
+      start={[{ index: trait.index, hash: 987654 }]}
+      close={() => {}}
+      identify={owner}
+      actions={() => ({
+        issue: null,
+        tags: [],
+        swap() {},
+        pin() {},
+        tryPiece() {},
+      })}
+    />,
+  );
+  await act(async () =>
+    all<HTMLButtonElement>(".foot-target button")[1].click(),
+  );
+  const done = button("Done");
+  expect(say(button("Discard preview"))).toBe("Discard preview");
+  expect(
+    document.getElementById(done.getAttribute("aria-describedby")!)!
+      .textContent,
+  ).toBe("Discards the preview");
+});
+
 it("says how many more mods there are, and keeps focus and choice", async () => {
   const own = {
     ...armor.sockets[0],

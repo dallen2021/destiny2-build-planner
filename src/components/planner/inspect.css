@@ -522,11 +522,11 @@
 .planner .roll-line [data-preview] span {
   color: var(--ice);
 }
-/* Only where the item has a side of the page to itself. */
+/* Only where the sockets sit beside the perks, so it never pushes them down. */
 .planner .perk-effects {
   display: none;
 }
-@media (min-width: 1001px) {
+@media (min-width: 1280px) and (pointer: fine) {
   .planner .perk-effects {
     --emblem-size: 34px;
     display: grid;
@@ -1449,8 +1449,9 @@
       0 1px 4px #0b1019,
       0 0 10px #0b1019;
   }
-  .planner .perk-group:has(.perk-effects) ~ .roll-line {
-    align-content: start;
+  /* The last row takes what the effects need, so the rest stays together. */
+  .planner .sockets:has(.perk-effects) {
+    grid-template-rows: repeat(4, auto) 1fr;
   }
 }
 @media (min-width: 1001px) and (min-height: 960px) {
