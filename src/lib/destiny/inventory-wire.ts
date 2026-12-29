@@ -34,6 +34,20 @@ function installedPlug(socket: NormalizedSocket) {
   return installed;
 }
 
+// The same tuning definition grants different bonuses on different rolls.
+// Ordinary alternatives share one immutable changes object per definition.
+function sameChanges(
+  a: NormalizedPlug["changes"],
+  b: NormalizedPlug["changes"],
+) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k])
+  );
+}
+
 // Only use on a fresh normalization against ONE manifest. Name, icon, cost,
 // stat investments and descriptions come from that manifest. Socket index,
 // visibility, enablement and insertion rights belong to each instance.
@@ -50,7 +64,8 @@ export function encodeInventory(data: Inventory): EncodedInventory {
           prior.isVisible === plug.isVisible &&
           prior.isEnabled === plug.isEnabled &&
           prior.canInsert === plug.canInsert &&
-          prior.name === plug.name
+          prior.name === plug.name &&
+          sameChanges(prior.changes, plug.changes)
         )
           return id;
       }

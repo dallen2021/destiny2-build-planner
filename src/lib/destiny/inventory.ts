@@ -967,12 +967,10 @@ function normalizeItemStats({
   return normalizeRawStats({
     definitions,
     isArmor: kind === "armor",
+    instance: true,
     includeZero: kind === "weapon",
-    rawStats: Object.fromEntries(
-      Object.entries(
-        enabledData(profile.itemComponents?.stats)?.[itemInstanceId]?.stats ?? {},
-      ).flatMap(([hash, stat]) => stat.value == null ? [] : [[hash,stat.value]]),
-    ),
+    rawStats:
+      enabledData(profile.itemComponents?.stats)?.[itemInstanceId]?.stats ?? {},
   });
 }
 
@@ -980,41 +978,53 @@ function normalizeRawStats({
   definitions,
   isArmor,
   rawStats,
+  instance = false,
   includeZero = false,
 }: {
+  instance?: boolean;
   includeZero?: boolean;
   definitions: DestinyDefinitionBundle;
   isArmor: boolean;
-  rawStats: Record<string, number>;
+  rawStats: Record<string, number | { value?: number }>;
 }): NormalizedStat[] {
-  return Object.entries(rawStats)
-    .map(([hash, value]) => {
-      const statHash = Number(hash);
-      const statDefinition = getByHash(definitions.stats, statHash);
-      const manifestName = statDefinition?.displayProperties?.name;
-      const name = isArmor
-        ? getArmorStatDisplayName(hash, manifestName)
-        : manifestName?.trim() || "Unknown Stat";
-
-      return {
-        icon: statDefinition?.displayProperties?.icon,
-        display: getStatDisplayMode(name),
-        hash: statHash,
-        name,
-        sortOrder:
-          (isArmor ? ARMOR_3_STAT_ORDER_BY_NAME[name] : undefined) ??
-          statDefinition?.index ??
-          statHash,
-        value,
-      };
-    })
-    .filter((stat) =>
-      stat.value > 0 ||
-      (includeZero && stat.value === 0) ||
-      (isArmor && (stat.value < 0 || !!ARMOR_3_STAT_NAME_BY_HASH[String(stat.hash)])),
+  // Character stats are numbers. Instance stats wrap each number in a
+  // component. Read either form in place, preserving explicit zeroes.
+  const stats: NormalizedStat[] = [];
+  for (const [hash, reading] of Object.entries(rawStats)) {
+    if (instance !== (typeof reading === "object")) continue;
+    const value = typeof reading === "number" ? reading : reading?.value;
+    if (
+      !Number.isFinite(value) ||
+      value == null ||
+      (value < 0 && !isArmor) ||
+      (value === 0 &&
+        !includeZero &&
+        !(isArmor && ARMOR_3_STAT_NAME_BY_HASH[hash]))
     )
-    .sort((first, second) => first.sortOrder - second.sortOrder);
+      continue;
+    const statHash = Number(hash);
+    const statDefinition = getByHash(definitions.stats, statHash);
+    const manifestName = statDefinition?.displayProperties?.name;
+    const name = isArmor
+      ? getArmorStatDisplayName(hash, manifestName)
+      : manifestName?.trim() || "Unknown Stat";
+    stats.push({
+      icon: statDefinition?.displayProperties?.icon,
+      display: getStatDisplayMode(name),
+      hash: statHash,
+      name,
+      sortOrder:
+        (isArmor ? ARMOR_3_STAT_ORDER_BY_NAME[name] : undefined) ??
+        statDefinition?.index ??
+        statHash,
+      value,
+    });
+  }
+  return stats.sort((a, b) => a.sortOrder - b.sortOrder);
 }
+
+const balancedTuning = 3122197216;
+const tuningCategory = "core.gear_systems.armor_tiering.plugs.tuning.mods";
 
 function plugTemplate(definitions: DestinyDefinitionBundle, plugHash: number) {
   const plugDefinition = getInventoryDefinition(definitions, plugHash);
@@ -1027,7 +1037,8 @@ function plugTemplate(definitions: DestinyDefinitionBundle, plugHash: number) {
     if (stat.value && stat.statTypeHash !== 3578062600)
       (investments ??= {})[stat.statTypeHash] = stat.value;
     const name = ARMOR_3_STAT_NAME_BY_HASH[stat.statTypeHash];
-    if (name) (changes ??= {})[name] = stat.value;
+    if (name && plugHash !== balancedTuning)
+      (changes ??= {})[name] = stat.value;
   }
   return {
     fields: {
@@ -1336,40 +1347,110 @@ function applyArmorStatBases({
 }): void {
   // Hidden armor_stats rolls are intrinsic. Armor 3.0 masterwork and
   // Balanced Tuning affect only the zero-base stats, before any other mods.
-  const active = sockets.filter(s=>s.isEnabled && s.plugHash);
+  const active = sockets.filter((s) => s.isEnabled && s.plugHash);
   if (!active.length) return;
-  const rolls = active.filter(s=>s.category==="armor_stats");
-  const intrinsic = new Map<number,number>();
-  for(const roll of rolls){
-    for(const [hash,n] of Object.entries(roll.investments??{})){
-      if(ARMOR_3_STAT_NAME_BY_HASH[hash]&&n>0)
-        intrinsic.set(Number(hash), (intrinsic.get(Number(hash))??0)+n);
+  const rolls = active.filter((s) => s.category === "armor_stats");
+  const intrinsic = new Map<number, number>();
+  for (const roll of rolls) {
+    for (const [hash, n] of Object.entries(roll.investments ?? {})) {
+      if (ARMOR_3_STAT_NAME_BY_HASH[hash] && n > 0)
+        intrinsic.set(Number(hash), (intrinsic.get(Number(hash)) ?? 0) + n);
     }
   }
-  const complete = rolls.length===3 && intrinsic.size===3;
-  for (const stat of stats) {
-    const sources: [number,number][]=[];
-    let unknown=false;
-    for(const socket of active){
-      if(!categoryIncludes(socket,/mod|masterwork|enhancement/) ||
-        categoryIncludes(socket,/shader|ornament|intrinsic/))continue;
-      const def=getInventoryDefinition(definitions,socket.plugHash);
-      for(const inv of def?.investmentStats??[]){
-        if(inv.statTypeHash!==stat.hash||!inv.value)continue;
-        if(inv.isConditionallyActive){
-          if(!complete || (socket.category!=="v460.plugs.armor.masterworks" && socket.plugHash!==3122197216)){
-            unknown=true;break;
-          }
-          if(intrinsic.has(stat.hash))continue;
-        }
-        sources.push([socket.index,inv.value]);
+  const complete = rolls.length === 3 && intrinsic.size === 3;
+  // Resolve the active sockets once per piece, keeping the source order.
+  // A conditional investment can invalidate one stat without hiding the rest.
+  const sources = new Map<number, [number, number][]>();
+  const unknown = new Set<number>();
+  for (const socket of active) {
+    if (
+      !categoryIncludes(socket, /mod|masterwork|enhancement/) ||
+      categoryIncludes(socket, /shader|ornament|intrinsic/)
+    )
+      continue;
+    const def = getInventoryDefinition(definitions, socket.plugHash);
+    for (const {
+      statTypeHash: hash,
+      value,
+      isConditionallyActive,
+    } of def?.investmentStats ?? []) {
+      if (hash == null || value === 0) continue;
+      if (value == null || !Number.isSafeInteger(value)) {
+        unknown.add(hash);
+        continue;
       }
+      if (isConditionallyActive) {
+        if (
+          !complete ||
+          (socket.category !== "v460.plugs.armor.masterworks" &&
+            socket.plugHash !== balancedTuning)
+        ) {
+          unknown.add(hash);
+          continue;
+        }
+        if (intrinsic.has(hash)) continue;
+      }
+      let list = sources.get(hash);
+      if (!list) sources.set(hash, (list = []));
+      list.push([socket.index, value]);
     }
-    const base=stat.value-sources.reduce((n,[,v])=>n+v,0);
-    if(unknown||base<0||(complete && base!==(intrinsic.get(stat.hash)??0)))continue;
-    stat.base=base;
-    if(sources.length)stat.sources=sources;
   }
+  for (const stat of stats) {
+    const parts = sources.get(stat.hash);
+    const base = stat.value - (parts?.reduce((n, [, v]) => n + v, 0) ?? 0);
+    if (
+      unknown.has(stat.hash) ||
+      base < 0 ||
+      (complete && base !== (intrinsic.get(stat.hash) ?? 0))
+    )
+      continue;
+    stat.base = base;
+    if (parts) stat.sources = parts;
+  }
+
+  // Balanced Tuning uses the same three zero-base stats as the masterwork.
+  // The installed roll and the reported stats must independently agree.
+  // Do not write per-piece values into the shared definition template.
+  if (
+    !complete ||
+    rolls.some((roll) => Object.keys(roll.investments ?? {}).length !== 1)
+  )
+    return;
+  const tuning = active.filter((s) => s.category === tuningCategory);
+  if (tuning.length !== 1) return;
+  const socket = tuning[0];
+  const balanced = [socket, ...socket.reusablePlugs].filter(
+    (p) => p.plugHash === balancedTuning && p.category === tuningCategory,
+  );
+  if (!balanced.length) return;
+  const investments = getInventoryDefinition(
+    definitions,
+    balancedTuning,
+  )?.investmentStats;
+  if (!investments || investments.length !== 6) return;
+  const changes: Record<string, number> = {};
+  const seen = new Set<number>();
+  for (const {
+    statTypeHash: hash,
+    value,
+    isConditionallyActive,
+  } of investments) {
+    if (
+      !hash ||
+      !ARMOR_3_STAT_NAME_BY_HASH[hash] ||
+      seen.has(hash) ||
+      value !== 1 ||
+      !isConditionallyActive
+    )
+      return;
+    seen.add(hash);
+    const row = stats.find((s) => s.hash === hash);
+    if (row?.base == null || !Number.isSafeInteger(row.base)) return;
+    if (!row.base) changes[ARMOR_3_STAT_NAME_BY_HASH[hash]] = value;
+  }
+  if (Object.keys(changes).length !== 3) return;
+  const verified = Object.freeze(changes);
+  for (const plug of balanced) plug.changes = verified;
 }
 
 const AMMO_TYPE_LABEL: Record<number, string> = {

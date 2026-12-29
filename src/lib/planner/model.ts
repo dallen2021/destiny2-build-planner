@@ -396,9 +396,12 @@ const general = "enhancements.v2_general";
 export function isStatSocket(s: Pick<SolverPlug, "category">) {
   return s.category === tuning || s.category === general;
 }
-// The empty entry in Bungie's general stat plug set has no energyCost block.
+// Only the reviewed empty plugs have a known zero contribution.
 function emptyStatSocket(plug: SolverPlug) {
-  return plug.category === general && plug.plugHash === 1980618587;
+  return (
+    (plug.category === general && plug.plugHash === 1980618587) ||
+    (plug.category === tuning && plug.plugHash === 2121121504)
+  );
 }
 function cost(plug: SolverPlug) {
   const value =

@@ -25,6 +25,12 @@ Within each rank the solver reduces the largest remaining gap first, then the ne
 
 Keep `result.matches` in solver order when ranks are active. The current exact-only filter can hide a better maximum that trades off a lower goal. `match.missing` and fragment `gaps` describe positive targets only. Present maxima by their achieved values. Use `complete` to distinguish a proved answer from the best found so far. `searchBlocked(result)` distinguishes bad inputs from no legal set, including proofs with zero visits.
 
+## Tuning a piece
+
+Empty Tuning Mod Socket (2121121504) contributes zero. The reviewed manifest lists thirty signed tuning plugs and one Balanced Tuning plug (3122197216). Only the alternatives reported as insertable on that exact socket participate. The [DIM conditional stat check](https://github.com/DestinyItemManager/DIM/blob/6b5e0fcd0f687af9f9808b6a15058f478156917e/src/app/inventory/store/stats-conditional.ts) applies Balanced Tuning to the three zero-base stats. Check the six conditional +1 investments, three distinct intrinsic rolls, installed contributions and all six reported stats before simulating this bonus. Retain the original reading if any check fails.
+
+For example, a masterworked piece with base rolls of 26 Weapons, 25 Grenade and 20 Melee can have 5 Health, 5 Class and 5 Super. Balanced Tuning brings those three to 6. Switching to +5 Weapons / −5 Grenade leaves 31 Weapons, 20 Grenade and the original three 5s. The inventory response keeps separate plug variants when two copies of the same item have different base rolls.
+
 ## Search performance and verification
 
 The worker shares identical mod alternatives within a single request. Socket position, insertion rights, enablement, visibility, cost and stat contributions must agree. A new search starts with an empty cache.
