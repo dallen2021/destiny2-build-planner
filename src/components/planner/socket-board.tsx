@@ -369,6 +369,7 @@ export function useSocketBoard({
   change,
   enhanced = false,
   enhance,
+  drafted,
 }: {
   item: Item;
   mods: Mod[];
@@ -377,6 +378,8 @@ export function useSocketBoard({
   enhanced?: boolean;
   // Left out for a copy, which has the perks it has.
   enhance?: (on: boolean) => void;
+  // The plugs already planned for this copy.
+  drafted?: Mod[];
 }) {
   const catalog = item.location === "catalog";
   const sockets = item.sockets.filter((s) => s.isVisible);
@@ -386,6 +389,21 @@ export function useSocketBoard({
   const original = catalog ? "Default" : "Installed";
   const inArea = (name: Area) => sockets.filter((s) => area(s) === name);
   const label = (s: Socket) => labelIn(sockets, s);
+  // What the socket holds in game, what is only planned in this app, or what is
+  // being tried.
+  const stateOf = (s: Socket, p: Plug) =>
+    p === s
+      ? original
+      : drafted && choice(s, drafted).plugHash === p.plugHash
+        ? "In draft"
+        : "Preview";
+  // One word for a group of sockets with a change.
+  const changeIn = (slots: Socket[]) => {
+    const words = slots
+      .map((s) => stateOf(s, choice(s, mods)))
+      .filter((w) => w !== original);
+    return words.includes("Preview") ? "Preview" : words[0];
+  };
   const blockedBy = (s: Socket, p: Plug) =>
     reason(item, s, p, replaceChoice(mods, s, p));
   function pick(s: Socket, p: Plug) {
@@ -415,7 +433,7 @@ export function useSocketBoard({
           ) : isActive ? (
             <>
               <Check size={14} aria-hidden="true" />
-              {isOriginal ? original : "In preview"}
+              {stateOf(s, p)}
               {!isOriginal && s.plugHash !== 0 && (
                 <small>Replaces {title(s)}</small>
               )}
@@ -442,7 +460,7 @@ export function useSocketBoard({
       isOriginal && plug.plugHash
         ? original
         : picked && !isOriginal
-          ? "Preview"
+          ? stateOf(slot, plug)
           : "";
     return { picked, isOriginal, blocked, effect, tag };
   }
@@ -470,7 +488,7 @@ export function useSocketBoard({
             ? "Enhanced version"
             : "",
           effect,
-          tag,
+          tag || (blocked || catalog ? "" : "Available"),
           blocked,
         ]
           .filter(Boolean)
@@ -515,7 +533,7 @@ export function useSocketBoard({
           label(slot),
           plug.plugHash ? title(plug) : "Empty",
           plug.cost != null ? plug.cost + " energy" : "",
-          plug !== slot ? "Preview" : "",
+          plug !== slot ? stateOf(slot, plug) : "",
           !slot.isEnabled ? "Inactive" : "",
           many ? options(slot).length + " choices" : "",
         ]
@@ -602,7 +620,7 @@ export function useSocketBoard({
                   plug.plugHash ? title(plug) : "No selection",
                   plug.cost != null ? plug.cost + " energy" : "",
                   effect,
-                  tag,
+                  tag || (blocked || catalog ? "" : "Available"),
                   blocked,
                 ]
                   .filter(Boolean)
@@ -668,9 +686,7 @@ export function useSocketBoard({
                 {chosen(single)}
               </span>
             ) : (
-              slots.some((s) => choice(s, mods) !== s) && (
-                <span data-preview="">Preview</span>
-              )
+              changeIn(slots) && <span data-preview="">{changeIn(slots)}</span>
             )}
           </div>
           {single ? (
@@ -747,8 +763,10 @@ export function useSocketBoard({
           <div className="socket-group perk-group rise">
             <div className="rule">
               <h3>Perks</h3>
-              {columns.some((c) => choice(c.slot, mods) !== c.slot) ? (
-                <span data-preview="">Preview</span>
+              {changeIn(columns.map((c) => c.slot)) ? (
+                <span data-preview="">
+                  {changeIn(columns.map((c) => c.slot))}
+                </span>
               ) : (
                 <span>{original}</span>
               )}
@@ -798,24 +816,53 @@ export function useSocketBoard({
           </div>
         )}
         {columns.some((c) => !blank(choice(c.slot, mods))) && (
-          <p className="roll-line rise">
+          // Each name beside the name of its column.
+          <ul className="roll-line rise" role="list" aria-label="Active perks">
             {columns
               .filter((c) => !blank(choice(c.slot, mods)))
-              .map(({ slot }) => (
-                <span
-                  key={slot.index}
-                  data-preview={choice(slot, mods) !== slot || undefined}
-                >
-                  {choice(slot, mods).enhanced && (
-                    <ChevronsUp size={14} aria-label="Enhanced" />
-                  )}
-                  {short(choice(slot, mods))}
-                </span>
-              ))}
-          </p>
+              .map(({ slot, label }) => {
+                const plug = choice(slot, mods);
+                return (
+                  <li
+                    key={slot.index}
+                    data-preview={plug !== slot || undefined}
+                  >
+                    <small>{label}</small>
+                    <span>
+                      {plug.enhanced && (
+                        <ChevronsUp size={14} aria-label="Enhanced" />
+                      )}
+                      {short(plug)}
+                      {plug !== slot && " · " + stateOf(slot, plug)}
+                    </span>
+                  </li>
+                );
+              })}
+          </ul>
         )}
         {squares("Masterwork", inArea("masterwork"))}
         {squares("Mods", inArea("mods"))}
+        {item.kind === "armor" &&
+          !catalog &&
+          inArea("mods").some((s) => options(s).length > 1) && (
+            <ul className="socket-key" role="list" aria-label="Socket states">
+              <li>
+                <i data-state="installed">
+                  <Check size={9} strokeWidth={4} aria-hidden="true" />
+                </i>
+                Installed
+              </li>
+              <li>
+                <i /> Available
+              </li>
+              <li>
+                <i data-state="draft">
+                  <Check size={9} strokeWidth={4} aria-hidden="true" />
+                </i>
+                Draft, planned in this app
+              </li>
+            </ul>
+          )}
         {more.length > 0 && (
           <details className="fold rise">
             <summary>
