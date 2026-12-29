@@ -130,6 +130,7 @@ const held = (item: Item, characters: CharacterSummary[]) => {
 
 function Preview({
   entry,
+  planned,
   build,
   inventoryPartial,
   items,
@@ -138,6 +139,8 @@ function Preview({
   close,
 }: {
   entry: LibraryEntry;
+  // The subclass on the card.
+  planned?: string;
   build: ReturnType<typeof checkBuild>;
   inventoryPartial?: boolean;
   items: Item[];
@@ -224,10 +227,7 @@ function Preview({
   return (
     <Modal title={entry.draft.name} close={close} wide>
       <p className="quiet">
-        {[
-          character?.className ?? "Guardian not found",
-          (!character || !changed.subclass) && entry.subclass,
-        ]
+        {[character?.className ?? "Guardian not found", planned]
           .filter(Boolean)
           .join(" · ")}{" "}
         · {savedDate(entry.saved)}
@@ -378,6 +378,8 @@ type Card = {
   character?: CharacterSummary;
 };
 
+const here = "In planner";
+
 // What a build is, for its card. The title labels the card.
 function BuildFace({
   card: { entry, gear, exotics, rest, subclass, character },
@@ -388,7 +390,7 @@ function BuildFace({
   card: Card;
   title: string;
   tags: (string | false)[];
-  note: string;
+  note?: string;
 }) {
   const late = gear.filter((g) => g.state === "pending");
   const missing = gear.filter((g) => g.state === "missing");
@@ -430,9 +432,14 @@ function BuildFace({
 
       <p className={styles.meta}>
         {[...tags, allEquipped(gear) && "Gear equipped"].map(
-          (tag) => tag && <b key={tag}>{tag}</b>,
+          (tag) =>
+            tag && (
+              <b key={tag} data-here={tag === here || undefined}>
+                {tag}
+              </b>
+            ),
         )}
-        <span>{note}</span>
+        {note && <span>{note}</span>}
       </p>
 
       {exotics.length > 0 && (
@@ -512,20 +519,22 @@ function BuildCard({
   onExport: () => void;
 }) {
   const title = useId();
+  // The unsaved build is what the planner shows then.
+  const open = active && !edited;
   const { id, draft } = card.entry;
   const { name } = draft;
   return (
     <li
       className={styles.card}
       data-build={id}
-      data-active={active || undefined}
+      data-active={open || undefined}
       aria-labelledby={title}
       tabIndex={-1}
     >
       <BuildFace
         card={card}
         title={title}
-        tags={[active && "In planner", edited && "Unsaved changes"]}
+        tags={[open && here, edited && "Unsaved changes"]}
         note={savedDate(card.entry.saved)}
       />
       <div className={styles.actions}>
@@ -575,13 +584,12 @@ function BuildCard({
 function DraftCard({
   card,
   active,
-  edits,
+  note,
   onResume,
 }: {
   card: Card;
   active: boolean;
-  // The name of the saved build it changes.
-  edits?: string;
+  note?: string;
   onResume: () => void;
 }) {
   const title = useId();
@@ -589,17 +597,14 @@ function DraftCard({
     <li
       className={styles.card + " " + styles.draft}
       data-draft={card.entry.character}
+      data-active={active || undefined}
       aria-labelledby={title}
     >
       <BuildFace
         card={card}
         title={title}
-        tags={["Unsaved", active && "In planner"]}
-        note={
-          edits === undefined
-            ? "Not in your saved builds"
-            : "Changes to " + edits
-        }
+        tags={["Unsaved", active && here]}
+        note={note}
       />
       <div className={styles.actions}>
         <button
@@ -637,10 +642,13 @@ export function SavedBuilds({
   onExportAll,
   onImport,
   onPlanner,
-  drafts,
+  drafts: working,
   onResume,
   activeGuardian,
 }: SavedBuildsProps) {
+  const drafts = onResume && working;
+  // Without the library, nothing says what is in it.
+  const unread = readOnly && !entries.length;
   const [query, setQuery] = useState("");
   const [previewId, setPreview] = useState("");
   const [file, setFile] = useState<ImportFile>();
@@ -691,13 +699,21 @@ export function SavedBuilds({
     return [
       entries.map(describe),
       (drafts ?? [])
-        .map((d) => ({
-          ...describe(d.entry),
-          edits: editedBuild(d, entries),
-        }))
+        .map((d) => {
+          const edits = editedBuild(d, entries);
+          return {
+            ...describe(d.entry),
+            edits,
+            note: edits
+              ? "Changes to " + edits.draft.name
+              : !unread
+                ? "Not in your saved builds"
+                : d.build && "Started from " + d.build.draft.name,
+          };
+        })
         .filter((d) => d.character),
     ];
-  }, [entries, drafts, items, inventory, manifestVersion, chunk]);
+  }, [entries, drafts, unread, items, inventory, manifestVersion, chunk]);
   const terms = searchable(query).split(/\s+/).filter(Boolean);
   const preview = builds.find((b) => b.entry.id === previewId);
   const shown = builds.filter((b) => terms.every((t) => b.text.includes(t)));
@@ -808,7 +824,12 @@ export function SavedBuilds({
             </label>
             <span className={styles.count} role="status">
               {terms.length > 0 && shown.length + " of "}
-              {entries.length} {entries.length === 1 ? "build" : "builds"}
+              {entries.length}{" "}
+              {unsaved.length > 0
+                ? "saved, " + left.length + " unsaved"
+                : entries.length === 1
+                  ? "build"
+                  : "builds"}
             </span>
           </div>
         )}
@@ -830,7 +851,7 @@ export function SavedBuilds({
                 key={d.entry.character}
                 card={d}
                 active={d.entry.character === activeGuardian}
-                edits={d.edits?.draft.name}
+                note={d.note}
                 onResume={() => onResume(d.entry.character)}
               />
             ))}
@@ -874,7 +895,7 @@ export function SavedBuilds({
       ) : entries.length > 0 ? (
         <div className={styles.blank}>
           <Search size={26} aria-hidden="true" />
-          <h3>No matching builds</h3>
+          <h3>No matching {left.length > 0 && "saved "}builds</h3>
           <p>Try a build name, Guardian class or piece of gear.</p>
           <button
             type="button"
@@ -924,6 +945,7 @@ export function SavedBuilds({
       {preview && (
         <Preview
           entry={preview.entry}
+          planned={preview.subclass.name}
           build={preview.build}
           inventoryPartial={partial}
           items={items}

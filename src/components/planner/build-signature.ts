@@ -67,21 +67,19 @@ export function goalSummary(draft: Draft) {
     : "No stat targets.";
 }
 
-// Says nothing about gear that can't be checked without its Guardian.
+// Only what the rest of the card doesn't say. Gear that needs checking is listed
+// there by name, and without its Guardian none of it can be checked.
 export function gearSummary(gear: Gear[]) {
   const saved = gear.filter((g) => g.state !== "empty");
   if (saved.some((g) => g.state === "guardian" || g.state === "found"))
     return "";
   const empty = gear.length - saved.length;
-  const check = saved.filter((g) => g.state in reasonNote).length;
+  const found =
+    saved.length > 0 &&
+    !allEquipped(gear) &&
+    !saved.some((g) => g.state in reasonNote);
   return [
-    check
-      ? check +
-        " of " +
-        saved.length +
-        (saved.length === 1 ? " item" : " items") +
-        (check === 1 ? " needs checking." : " need checking.")
-      : saved.length > 0 && "All gear found.",
+    found && "All gear found.",
     empty > 0 && empty + (empty === 1 ? " empty slot." : " empty slots."),
   ]
     .filter(Boolean)

@@ -151,6 +151,9 @@
   border: 1px dashed var(--ice);
   background: #0c1420;
 }
+.library .draft[data-active] {
+  border-color: var(--gold);
+}
 
 .library .guardian {
   position: relative;
@@ -232,7 +235,7 @@
   font-size: 12px;
   font-weight: 600;
 }
-.library .card[data-active] .meta b:first-child {
+.library .meta b[data-here] {
   border-color: var(--gold);
   background: var(--gold);
   color: #211a11;
@@ -426,9 +429,11 @@
   }
   .library .find {
     flex: 1 1 100%;
+    flex-wrap: wrap;
+    row-gap: 6px;
   }
   .library .search {
-    flex: 1;
+    flex: 1 1 160px;
     width: auto;
     min-width: 0;
   }

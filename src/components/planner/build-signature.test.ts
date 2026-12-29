@@ -106,14 +106,15 @@ it("sums up targets and ranks", () => {
   );
 });
 
-it("sums up what was found of the gear", () => {
-  expect(gearSummary(gear())).toBe("All gear found.");
+it("sums up what the card doesn’t say about the gear", () => {
+  expect(gearSummary(gear())).toBe("");
+  const stowed = items.map((i) => ({ ...i, isEquipped: false }));
+  expect(gearSummary(gear(entry(), stowed))).toBe("All gear found.");
   const have = without("Kinetic Weapons");
-  expect(gearSummary(gear(entry(), have))).toBe("1 of 8 items needs checking.");
-  expect(gearSummary(gear(entry(), have, true))).toBe(
-    "1 of 8 items needs checking.",
-  );
+  expect(gearSummary(gear(entry(), have))).toBe("");
+  expect(gearSummary(gear(entry(), have, true))).toBe("");
   const selected = leaving("Legs");
+  expect(gearSummary(gear(entry({ selected }), have))).toBe("1 empty slot.");
   expect(gearSummary(gear(entry({ selected })))).toBe(
     "All gear found. 1 empty slot.",
   );
