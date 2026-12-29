@@ -40,9 +40,9 @@ export type GearMesh = {
   diffusePlate: DiffusePlate | null;
   /** Normal texture plate (same compositing; applied as a normal map). */
   normalPlate: DiffusePlate | null;
-  /** Gearstack plate — its red channel masks where the dye color applies. */
+  /** Gearstack packs occlusion, smoothness, emission and the dye/wear mask. */
   gearstackPlate: DiffusePlate | null;
-  /** Dyeslot plate — per-pixel R/G/B weights for dye slots 0/1/2. */
+  /** Dyeslot encodes a discrete primary or secondary material per pixel. */
   dyeslotPlate: DiffusePlate | null;
   /** Per-vertex gear dye index (slot*2 + primary/secondary), one per vertex. */
   dyeIndex: number[];

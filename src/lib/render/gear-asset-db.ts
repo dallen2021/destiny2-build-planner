@@ -17,48 +17,73 @@ export type GearAssetEntry = {
   gear: string[];
 };
 
+export type Triple = [number, number, number];
+export type Remap = [number, number, number, number];
+export type Surface = {
+  worn: Triple;
+  wornMetal: number;
+  metal: number;
+  wear: Remap;
+  gloss: Remap;
+  wornGloss: Remap;
+  glow: Triple;
+};
+
 export type GearDye = {
   slot: number;
   cloth: boolean;
-  /** investment_hash — matches CharacterRenderData's applied dyeHash. */
   investment: number;
-  /** linear RGB 0–1 */
-  primary: [number, number, number];
-  secondary: [number, number, number];
-  /** primary emissive tint (the glow color for galaxy/“wisp” shaders). */
-  emissive: [number, number, number];
-  /** material_params[3] — metalness (gold ≈ 1, cloth ≈ 0). */
+  primary: Triple;
+  secondary: Triple;
+  // Keep legacy fields for rig1 consumers. The third material parameter
+  // controls detail blending, not absolute surface roughness.
+  emissive: Triple;
   metalness: number;
-  /** material_params[2] — roughness (gold ≈ 0.35 = shiny). */
   roughness: number;
+  surfaces?: [Surface, Surface];
+  locked?: boolean;
+  wisp?: boolean;
 };
 
-const signedId = (hash: number) => (hash > 0x7fffffff ? hash - 0x100000000 : hash);
+const signedId = (hash: number) =>
+  hash > 0x7fffffff ? hash - 0x100000000 : hash;
 const GEAR_CDN = (file: string) =>
   `https://www.bungie.net/common/destiny2_content/geometry/gear/${file}`;
 
-type GearIndex = { db: DatabaseSync; lookup: ReturnType<DatabaseSync["prepare"]> };
+type GearIndex = {
+  db: DatabaseSync;
+  lookup: ReturnType<DatabaseSync["prepare"]>;
+};
 let dbPromise: Promise<GearIndex | null> | null = null;
 
 async function loadDb(): Promise<GearIndex | null> {
   const key = process.env.BUNGIE_API_KEY;
-  const manifest = await fetch("https://www.bungie.net/Platform/Destiny2/Manifest/", {
-    headers: key ? { "X-API-Key": key } : {},
-    cache: "no-store",
-  });
+  const manifest = await fetch(
+    "https://www.bungie.net/Platform/Destiny2/Manifest/",
+    {
+      headers: key ? { "X-API-Key": key } : {},
+      cache: "no-store",
+    },
+  );
   if (!manifest.ok) return null;
   const manifestJson = (await manifest.json()) as {
-    Response?: { mobileGearAssetDataBases?: { version: number; path: string }[] };
+    Response?: {
+      mobileGearAssetDataBases?: { version: number; path: string }[];
+    };
   };
   const dbs = manifestJson.Response?.mobileGearAssetDataBases ?? [];
   const dbPath = dbs[dbs.length - 1]?.path;
   if (!dbPath) return null;
 
-  const archive = await fetch(`https://www.bungie.net${dbPath}`, { cache: "no-store" });
+  const archive = await fetch(`https://www.bungie.net${dbPath}`, {
+    cache: "no-store",
+  });
   if (!archive.ok) return null;
   const db = await openManifestDatabase(archive);
   try {
-    const lookup = db.prepare("SELECT json FROM DestinyGearAssetsDefinition WHERE id = ?");
+    const lookup = db.prepare(
+      "SELECT json FROM DestinyGearAssetsDefinition WHERE id = ?",
+    );
     return { db, lookup };
   } catch (error) {
     db.close();
@@ -79,8 +104,12 @@ function getDb(): Promise<GearIndex | null> {
 }
 
 function decodeBlob(value: unknown): string {
-  const bytes = value instanceof Uint8Array ? Buffer.from(value) : Buffer.from(String(value));
-  if (bytes[0] === 0x1f && bytes[1] === 0x8b) return zlib.gunzipSync(bytes).toString();
+  const bytes =
+    value instanceof Uint8Array
+      ? Buffer.from(value)
+      : Buffer.from(String(value));
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b)
+    return zlib.gunzipSync(bytes).toString();
   return bytes.toString().replace(/\0+$/, "");
 }
 
@@ -97,43 +126,126 @@ export async function getGearAsset(
     content?: GearContent[];
   };
   const content =
-    parsed.content?.find((c) => /mobile/i.test(c.platform ?? "")) ?? parsed.content?.[0] ?? {};
+    parsed.content?.find((c) => /mobile/i.test(c.platform ?? "")) ??
+    parsed.content?.[0] ??
+    {};
   return {
     ...selectBody(content, female),
     gear: parsed.gear ?? [],
   };
 }
 
-const rgb3 = (value: unknown): [number, number, number] => {
-  const a = Array.isArray(value) ? value : [1, 1, 1];
-  return [Number(a[0]) || 0, Number(a[1]) || 0, Number(a[2]) || 0];
+type RawDye = {
+  slot_type_index?: number;
+  cloth?: boolean;
+  investment_hash?: number;
+  material_properties?: Record<string, unknown>;
+  textures?: { diffuse?: { name?: string } };
 };
 
-/** Dyes for an item by its hash (armor default dyes, or a shader's dyes). */
-export async function getItemDyes(itemHash: number): Promise<GearDye[]> {
-  const asset = await getGearAsset(itemHash);
-  if (!asset?.gear.length) return [];
-  return getGearDyes(asset.gear);
+type GearInfo = {
+  default_dyes?: RawDye[];
+  custom_dyes?: RawDye[];
+  locked_dyes?: RawDye[];
+};
+
+// Content-addressed public gear files only. Concurrent pieces and the
+// shader detail lookup can share a download. Never retain failed reads.
+const gearFiles = new Map<string, Promise<GearInfo>>();
+function readGear(file: string) {
+  const prior = gearFiles.get(file);
+  if (prior) return prior;
+  const pending = fetch(GEAR_CDN(file), { cache: "no-store" }).then(
+    async (response) => {
+      if (!response.ok) throw new Error("Gear metadata unavailable");
+      return (await response.json()) as GearInfo;
+    },
+  );
+  if (gearFiles.size >= 64) gearFiles.delete(gearFiles.keys().next().value!);
+  gearFiles.set(file, pending);
+  void pending.catch(() => {
+    if (gearFiles.get(file) === pending) gearFiles.delete(file);
+  });
+  return pending;
 }
 
-/**
- * A shader's detail-diffuse ("wisp"/nebula) texture: the grayscale pattern that
- * gates where a galaxy shader glows. Returns the shader's texture container
- * files + the PNG name to pull from them (the gear route does the extraction).
- */
-export async function getShaderDetail(
-  shaderHash: number,
-): Promise<{ textures: string[]; name: string } | null> {
-  const asset = await getGearAsset(shaderHash);
-  if (!asset?.gear.length || asset.textures.length === 0) return null;
-  const response = await fetch(GEAR_CDN(asset.gear[0]), { cache: "no-store" });
-  if (!response.ok) return null;
-  const json = (await response.json()) as {
-    default_dyes?: { textures?: { diffuse?: { name?: string } } }[];
+function tuple(value: unknown, fallback: Remap): Remap {
+  if (!Array.isArray(value)) return fallback;
+  return fallback.map((f, i) =>
+    Number.isFinite(value[i]) ? value[i] : f,
+  ) as Remap;
+}
+const rgb = (value: unknown, fallback: Triple): Triple =>
+  tuple(value, [...fallback, 1]).slice(0, 3) as Triple;
+
+const hasWisp = (dye: RawDye) =>
+  /(?:^|_)wisp(?:_|$)/i.test(dye.textures?.diffuse?.name ?? "");
+
+function parseDye(dye: RawDye, locked: boolean): GearDye {
+  const mp = dye.material_properties ?? {};
+  const primary = rgb(mp.primary_albedo_tint, [0.5, 0.5, 0.5]);
+  const secondary = rgb(mp.secondary_albedo_tint, primary);
+  function surface(side: string, color: Triple): Surface {
+    const params = tuple(mp[side + "_material_params"], [0, 0, 0.6, 0.3]);
+    const gloss = tuple(mp[side + "_roughness_remap"], [0, 1, 0, 1]);
+    return {
+      worn: rgb(mp[side + "_worn_albedo_tint"], color),
+      metal: params[3],
+      wornMetal: tuple(mp[side + "_worn_material_parameters"], params)[3],
+      wear: tuple(mp[side + "_wear_remap"], [1, 0, 0, 1]),
+      gloss,
+      wornGloss: tuple(mp[side + "_worn_roughness_remap"], gloss),
+      glow: rgb(mp[side + "_emissive_tint_color"], [1, 1, 1]),
+    };
+  }
+  const main = surface("primary", primary);
+  return {
+    slot: dye.slot_type_index ?? 0,
+    cloth: Boolean(dye.cloth),
+    investment: dye.investment_hash ?? 0,
+    primary,
+    secondary,
+    emissive: main.glow,
+    metalness: main.metal,
+    roughness: tuple(mp.primary_material_params, [0, 0, 0.6, 0.3])[2],
+    surfaces: [main, surface("secondary", secondary)],
+    ...(locked && { locked: true }),
+    ...(hasWisp(dye) && { wisp: true }),
   };
-  const name = (json.default_dyes ?? [])
-    .map((dye) => dye.textures?.diffuse?.name)
-    .find((n): n is string => Boolean(n));
+}
+
+function dyeSet(info: GearInfo) {
+  return info.default_dyes?.length
+    ? info.default_dyes
+    : (info.custom_dyes ?? []);
+}
+
+export async function getGearDyes(files: string[]): Promise<GearDye[]> {
+  const info = await Promise.all(
+    files.map((file) => readGear(file).catch(() => null)),
+  );
+  return info.flatMap((entry) =>
+    entry
+      ? [
+          ...(entry.locked_dyes ?? []).map((d) => parseDye(d, true)),
+          ...dyeSet(entry).map((d) => parseDye(d, false)),
+        ]
+      : [],
+  );
+}
+
+export async function getItemDyes(itemHash: number) {
+  const asset = await getGearAsset(itemHash);
+  return asset?.gear.length ? getGearDyes(asset.gear) : [];
+}
+
+// Only a named wisp is an emission pattern. Ordinary metal and cloth
+// detail maps must never light up an unrelated layer.
+export async function getShaderDetail(shaderHash: number) {
+  const asset = await getGearAsset(shaderHash);
+  if (!asset?.gear.length || !asset.textures.length) return null;
+  const info = await readGear(asset.gear[0]);
+  const name = dyeSet(info).find(hasWisp)?.textures?.diffuse?.name;
   return name ? { textures: asset.textures, name } : null;
 }
 
@@ -151,41 +263,4 @@ export async function findShader(plugHashes: number[]): Promise<number | null> {
     }
   }
   return null;
-}
-
-/** Fetch the gear-content `.js` files and pull each dye slot's albedo tints. */
-export async function getGearDyes(gearFiles: string[]): Promise<GearDye[]> {
-  const dyes: GearDye[] = [];
-  for (const file of gearFiles) {
-    const response = await fetch(GEAR_CDN(file), { cache: "no-store" });
-    if (!response.ok) continue;
-    const json = (await response.json()) as {
-      default_dyes?: {
-        slot_type_index?: number;
-        cloth?: boolean;
-        investment_hash?: number;
-        material_properties?: {
-          primary_albedo_tint?: unknown;
-          secondary_albedo_tint?: unknown;
-          primary_emissive_tint_color?: unknown;
-          primary_material_params?: unknown;
-        };
-      }[];
-    };
-    for (const dye of json.default_dyes ?? []) {
-      const mp = dye.material_properties ?? {};
-      const params = Array.isArray(mp.primary_material_params) ? mp.primary_material_params : [];
-      dyes.push({
-        slot: dye.slot_type_index ?? 0,
-        cloth: Boolean(dye.cloth),
-        investment: dye.investment_hash ?? 0,
-        primary: rgb3(mp.primary_albedo_tint),
-        secondary: rgb3(mp.secondary_albedo_tint),
-        emissive: rgb3(mp.primary_emissive_tint_color),
-        metalness: params.length >= 4 ? Number(params[3]) || 0 : 0.3,
-        roughness: params.length >= 3 ? Number(params[2]) || 0.6 : 0.6,
-      });
-    }
-  }
-  return dyes;
 }
