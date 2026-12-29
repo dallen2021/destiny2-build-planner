@@ -91,15 +91,14 @@ export function goalMeaning(
   if (target >= 200) return "Stops counting at 200.";
   if (target)
     return (
-      "Reaching " +
+      (goals.targets.some((n, j) => n && j !== i)
+        ? "Targets come first."
+        : "Reaching " + target + " comes first.") +
+      " Points above " +
       target +
-      " comes first. Points above " +
-      target +
-      (!raised
-        ? " only decide between results that tie."
-        : goals.targets.some((n, j) => n && j !== i)
-          ? " still count, after your other targets."
-          : " still count, up to 200.")
+      (raised
+        ? " still count, up to 200."
+        : " only decide between results that tie.")
     );
   return raised
     ? "Goes as high as possible, up to 200" +

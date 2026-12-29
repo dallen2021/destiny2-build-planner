@@ -252,7 +252,7 @@ it("says what each target and rank means to the solver", () => {
   expect(say(old, Health)).toBe("Stops counting at 90.");
   const both = { ...old, priority: Health };
   expect(say(both, Health)).toBe(
-    "Reaching 90 comes first. Points above 90 still count, after your other targets.",
+    "Targets come first. Points above 90 still count, up to 200.",
   );
   expect(goalMeaning({ ...both, ranking: "energy" }, Health)).toContain(
     "only decide between results that tie.",

@@ -893,7 +893,10 @@ function TradeSummary({
             </dd>
           </div>
         )}
-        {(unknown.length > 0 || !trade.setsKnown || !trade.exoticKnown) && (
+        {(unknown.length > 0 ||
+          !trade.setsKnown ||
+          !trade.exoticKnown ||
+          !trade.perksKnown) && (
           <div data-kind="unknown">
             <dt>Unknown</dt>
             <dd>

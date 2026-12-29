@@ -258,6 +258,16 @@ describe("results", () => {
     expect(row("loss")).toContain("Other spirit");
   });
 
+  it("warns when only the perks of another Exotic copy are unknown", async () => {
+    const exotic = worn.find((i) => i.rarity === "Exotic")!;
+    const sockets = exotic.sockets.map((s) => ({ ...s, plugHash: 0 }));
+    const { request, pieces } = swapped(exotic, copyOf(exotic, { sockets }));
+    await results({ request }, [match(pieces)]);
+    expect(text(".trade")).not.toContain("lose nothing");
+    expect(row("unknown")).toContain("another copy of the same Exotic");
+    expect(row("unknown")).not.toContain("Change to");
+  });
+
   it("doesn't say a set is added when the draft's own sets aren't known", async () => {
     const setPiece = armor.find((i) => i.inspector?.setBonus)!;
     const { setBonus } = setPiece.inspector!;
