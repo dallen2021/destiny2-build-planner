@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BungieApiError } from "@/lib/bungie/client";
 import { readWorld } from "@/lib/bungie/world";
 import type { DestinyInventoryApiPayload } from "@/lib/destiny/inventory";
+import { decodeInventory, inventoryAccept } from "@/lib/destiny/inventory-wire";
 import { reviewVault } from "@/lib/destiny/vault-clean";
 import { abilityCatalog } from "@/lib/planner/abilities/catalog";
 import { SESSION_COOKIE_NAME } from "@/lib/session/cookies";
@@ -83,7 +84,10 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-async function inventory(overrides: Record<string, unknown> = {}) {
+async function inventory(
+  overrides: Record<string, unknown> = {},
+  accept = "application/json",
+) {
   const network = vi
     .fn()
     .mockResolvedValue(
@@ -102,6 +106,7 @@ async function inventory(overrides: Record<string, unknown> = {}) {
     destinyMembership: { membershipType: 3, membershipId: "42" },
   });
   const request = new NextRequest("https://example.test/api/destiny/inventory");
+  request.headers.set("Accept", accept);
   request.cookies.set(SESSION_COOKIE_NAME, token);
   const response = await GET(request);
   expect(network).toHaveBeenCalledTimes(1);
@@ -114,6 +119,10 @@ async function inventory(overrides: Record<string, unknown> = {}) {
     .split(",");
   expect(components).toEqual(
     expect.arrayContaining([
+      "ItemSockets",
+      "ItemReusablePlugs",
+      "ItemStats",
+      "CharacterRenderData",
       "ProfileProgression",
       "CharacterProgressions",
       "CharacterEquipment",
@@ -121,8 +130,16 @@ async function inventory(overrides: Record<string, unknown> = {}) {
     ]),
   );
   expect(response.status).toBe(200);
+  expect(components).not.toContain("ItemPlugStates");
+  expect(components).not.toContain("ItemPerks");
+  expect(response.headers.get("content-type")).toBe(
+    accept === inventoryAccept ? inventoryAccept : "application/json",
+  );
+  expect(response.headers.get("vary")).toContain("Accept");
   expect(response.headers.get("cache-control")).toBe("private, no-store");
-  const payload = (await response.json()) as DestinyInventoryApiPayload;
+  const json = await response.json();
+  expect("plugTable" in json).toBe(accept === inventoryAccept);
+  const payload = decodeInventory(json) as DestinyInventoryApiPayload;
   const report = reviewVault(
     payload.items,
     { [saved]: ["slop"], [other]: ["slop"] },
@@ -131,6 +148,26 @@ async function inventory(overrides: Record<string, unknown> = {}) {
   );
   return { payload, report };
 }
+
+it("keeps both representations compatible, including protection on a partial refresh", async () => {
+  const fields = {
+    characterInventories: { data: { a: empty } },
+    itemComponents: {
+      ...profile.itemComponents,
+      sockets: {
+        data: { [saved]: { sockets: [{ plugHash: 444, isVisible: true }] } },
+      },
+    },
+  };
+  const legacy = await inventory(fields, "*/*");
+  const compact = await inventory(fields, inventoryAccept);
+  expect(compact.payload.partial).toBe(true);
+  expect({ ...compact.payload, fetchedAt: legacy.payload.fetchedAt }).toEqual(
+    legacy.payload,
+  );
+  expect(compact.report).toEqual(legacy.report);
+  expect(JSON.stringify(compact.payload)).not.toContain("fixture-access");
+});
 
 describe("inventory refresh and account selection", () => {
   const current = { membershipType: 3, membershipId: saved };

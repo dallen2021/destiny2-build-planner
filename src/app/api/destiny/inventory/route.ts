@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { itemActionsState } from "@/lib/bungie/item-actions";
 import { itemSpace } from "@/lib/destiny/item-space";
+import { encodeInventory, inventoryAccept } from "@/lib/destiny/inventory-wire";
 import { getDestinyProfile } from "@/lib/bungie/client";
 import { readFailure, type ReadSource } from "@/lib/bungie/read-errors";
 import { getOptionalBungieConfig } from "@/lib/bungie/config";
@@ -108,14 +109,19 @@ export async function GET(request: NextRequest) {
           if (progress) character.artifactProgress = progress;
         }
       }
-      headers.set("Content-Type", "application/json");
-      const payload = JSON.stringify({
+      const compact = request.headers.get("accept") === inventoryAccept;
+      headers.set(
+        "Content-Type",
+        compact ? inventoryAccept : "application/json",
+      );
+      headers.append("Vary", "Accept");
+      const snapshot = {
         ...data,
         loadoutItems: protectedLoadoutItems(profile),
         armor: undefined,
         weapons: undefined,
         postmasterItems: undefined,
-        definitionSource: "manifest",
+        definitionSource: "manifest" as const,
         fetchedAt: new Date().toISOString(),
         manifestVersion: version,
         manifestLanguage: "en",
@@ -133,7 +139,10 @@ export async function GET(request: NextRequest) {
             .datetime({ offset: true })
             .safeParse(profile.responseMintedTimestamp).data ?? null,
         itemSpace: itemSpace(profile, definitions.buckets),
-      });
+      };
+      const payload = JSON.stringify(
+        compact ? encodeInventory(snapshot) : snapshot,
+      );
       return new NextResponse(new Blob([payload]).stream(), { headers });
     } catch (error) {
       return upstream(error, "profile");

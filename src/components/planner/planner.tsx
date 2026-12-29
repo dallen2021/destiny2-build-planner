@@ -38,6 +38,7 @@ import {
   Undo2,
 } from "lucide-react";
 import type { DestinyInventoryApiPayload } from "@/lib/destiny/inventory";
+import { decodeInventory, inventoryAccept } from "@/lib/destiny/inventory-wire";
 import type { DestinyMembership } from "@/lib/session/session";
 import { useItemTags } from "../destiny/use-item-tags";
 import { SAMPLE } from "@/lib/planner/sample";
@@ -249,12 +250,13 @@ export function Planner(account: Account) {
     try {
       const res = await fetch(
         "/api/destiny/inventory?membership=" + encodeURIComponent(membership),
-        { cache: "no-store" },
+        { cache: "no-store", headers: { Accept: inventoryAccept } },
       );
       if (res.status === 429)
         hold(1000 * (Number(res.headers.get("Retry-After")) || 30));
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Inventory unavailable");
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || "Inventory unavailable");
+      const json = decodeInventory(payload);
       if (!json.characters.length)
         throw new Error("No Guardians found on this account.");
       // Bungie can answer with an older copy than the one on screen. Whether
