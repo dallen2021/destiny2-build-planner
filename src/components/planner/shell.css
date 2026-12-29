@@ -86,9 +86,6 @@ body:has(.planner) main {
   height: 2px;
   background: var(--gold);
 }
-.planner .planner-top nav .short {
-  display: none;
-}
 .planner .account-tools {
   display: flex;
   align-items: center;
