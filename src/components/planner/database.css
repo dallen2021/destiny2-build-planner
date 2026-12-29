@@ -221,9 +221,10 @@
 }
 .planner .browser-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: 0 12px;
 }
 .planner .browser-title h1 {
   font-size: 32px;
@@ -1172,6 +1173,7 @@
     display: grid;
     gap: 8px;
     max-height: calc(100dvh - 100% - var(--tabs));
+    scroll-padding-bottom: 64px;
     padding: 4px clamp(14px, 3.2vw, 52px) 0;
     overflow: auto;
     overscroll-behavior: contain;
