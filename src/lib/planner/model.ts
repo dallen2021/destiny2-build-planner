@@ -114,24 +114,60 @@ function completeStats(item: Item) {
   return STATS.every((_, index) => reportedStat(item, index) !== null);
 }
 
+// Vault instances have no Guardian context (Bungie-net/api#674). For a
+// plan, check the proposed wearer and loadout. Never authorize an action here.
+function armorRestriction(item: Item) {
+  const { state } = item;
+  if (item.isEquipped) return null;
+  if (state.notEquippable)
+    return "Not wearable according to the item definition";
+  if (state.missingEquipUnlock) return "Missing an equip unlock";
+  const vault = item.location === "vault" && item.characterId === null;
+  // TransferStatuses.NoRoomInDestination is temporary. A plan moves nothing.
+  if (vault && !state.canTransfer && state.transferStatus !== 4)
+    return "Cannot transfer out of the Vault";
+  if (state.canEquip) return null;
+
+  // Destiny.EquipFailureReason is a bit mask. Don't drop a hard restriction
+  // when it arrives alongside a replaceable Exotic or current activity.
+  const flags = state.cannotEquipReason ?? 0;
+  if (!Number.isInteger(flags) || flags < 0 || flags > 255)
+    return "Unrecognized equip restriction";
+  if (flags & 64) return "Blocked by Bungie";
+  if (flags & 1) return "Bungie marks this item as non-equippable";
+  if (flags & 16) return "Unwrap this item first";
+  if (flags & 32) return "Item still loading. Refresh inventory";
+  if (flags & 4) return "Equip unlock requirement not met";
+  if (flags & 8) return "Level requirement not met";
+  if (flags & 2 && item.rarity !== "Exotic")
+    return "Unique equipment restriction";
+  // The solver and draft enforce the one-Exotic limit. A Vault copy with
+  // no blocker or only a current-activity restriction (128) can be planned.
+  if (vault || flags === 2) return null;
+  return flags & 128
+    ? "Current activity restricts this item"
+    : "Bungie did not confirm equip eligibility";
+}
+
+export function planningIssue(item: Item, cls: number | null) {
+  if (!item.itemInstanceId) return "Missing item instance";
+  if (item.location === "postmaster") return "In the Postmaster";
+  if (
+    item.classType !== cls &&
+    item.classType !== 3 &&
+    !(item.kind === "weapon" && item.classType == null)
+  )
+    return "For another class";
+  if (item.kind === "weapon")
+    return item.state.canEquip || item.isEquipped ? null : "Weapon unavailable";
+  if (item.kind !== "armor") return "Not gear";
+  if (!STATS.some((_, index) => normalizedStat(item, index) !== null))
+    return "No armor stat readings";
+  return armorRestriction(item);
+}
+
 export function eligible(item: Item, cls: number | null) {
-  return (
-    !!item.itemInstanceId &&
-    item.location !== "postmaster" &&
-    (item.classType === cls ||
-      item.classType === 3 ||
-      (item.kind === "weapon" && item.classType == null)) &&
-    (item.state.canEquip ||
-      item.isEquipped ||
-      // Destiny.EquipFailureReason.ItemUniqueEquipRestricted alone is
-      // transient. The proposed loadout enforces the one-Exotic rule.
-      (item.kind === "armor" &&
-        item.rarity === "Exotic" &&
-        item.state.cannotEquipReason === 2)) &&
-    (item.kind === "weapon" ||
-      (item.kind === "armor" &&
-        STATS.some((_, index) => normalizedStat(item, index) !== null)))
-  );
+  return planningIssue(item, cls) === null;
 }
 
 export function swapIssue(

@@ -136,6 +136,33 @@ describe("UI restoration contract", () => {
     });
   });
 
+  it("can restore, pin and resave a Vault helmet without a current equip verdict", () => {
+    const vault = withChange(helmet, {
+      location: "vault",
+      characterId: null,
+      isEquipped: false,
+      state: { ...helmet.state, canEquip: false, cannotEquipReason: 0 },
+    });
+    const pinned = { ...draft, pins: [helmet.id] };
+    const report = reconcileBuild(saved, vault, pinned);
+    expect(report.issues).toEqual([]);
+    expect(report.active.pins).toEqual([helmet.id]);
+    expect(checkBuildSave(report.plan, report.gear, hero.id, saved).ok).toBe(
+      true,
+    );
+    const copy = snapshot(
+      "copy",
+      pinned,
+      report.gear,
+      hero.id,
+      SAMPLE.manifestVersion,
+    );
+    expect(reconcileBuild(copy, vault).active).toEqual(pinned);
+    expect(report.gear.find((i) => i.id === helmet.id)?.state.canEquip).toBe(
+      false,
+    );
+  });
+
   it("keeps blocked gear in the plan and rejects writes even when the user makes a copy", () => {
     for (const patch of [
       { location: "postmaster" as const, isEquipped: false },

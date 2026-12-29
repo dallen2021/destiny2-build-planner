@@ -4,7 +4,7 @@ import {
   STATS,
   armorProjection,
   unverifiedStat,
-  eligible,
+  planningIssue,
   reportedStat,
   requiredStats,
   type Item,
@@ -94,6 +94,7 @@ export type ArmorCandidate = {
   id: string;
   source: Origin;
   reason?: Reason;
+  restriction?: string;
   missingStats?: string[];
 } & (
   | { item: Item; roll?: undefined }
@@ -139,8 +140,15 @@ export function armorPool(request: Request) {
         .map((i) => STATS[i]);
       rows.push({ id, item, source, reason: "stats", missingStats });
       continue;
-    } else if (!eligible(item, cls) || !SLOTS.includes(item.slotName))
-      reason = "unavailable";
+    } else {
+      const restriction = SLOTS.includes(item.slotName)
+        ? planningIssue(item, cls)
+        : "Unknown armor slot";
+      if (restriction) {
+        rows.push({ id, item, source, reason: "unavailable", restriction });
+        continue;
+      }
+    }
     rows.push({ id, item, source, reason });
   }
   const error = collectionError(request);

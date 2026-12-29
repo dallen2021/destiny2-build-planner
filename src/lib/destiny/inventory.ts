@@ -29,6 +29,7 @@ export type DestinyItemDefinition = {
   collectibleHash?: number;
   displayProperties?: DestinyDisplayProperties;
   displaySource?: string;
+  equippable?: boolean;
   equippingBlock?: {
     ammoType?: number;
     equipmentSlotTypeHash?: number;
@@ -141,6 +142,7 @@ export type DestinyDefinitionBundle = {
 type DestinyItemInstanceComponent = {
   canEquip?: boolean;
   cannotEquipReason?: number;
+  unlockHashesRequiredToEquip?: number[];
   damageType?: number;
   damageTypeHash?: number;
   energy?: {
@@ -347,6 +349,8 @@ export type NormalizedItemState = {
   adept: boolean;
   canEquip: boolean;
   cannotEquipReason?: number;
+  notEquippable?: true;
+  missingEquipUnlock?: true;
   canTransfer: boolean;
   transferStatus?: number;
   crafted: boolean;
@@ -1126,6 +1130,12 @@ function normalizeItemState({
     canEquip: instance?.canEquip ?? Boolean(definition.equippingBlock),
     ...(instance?.canEquip === false && instance.cannotEquipReason != null
       ? { cannotEquipReason: instance.cannotEquipReason }
+      : {}),
+    // Keep the live verdict untouched. A planner evaluating account-level
+    // gear also needs to know about explicit restrictions, not the unlock IDs.
+    ...(definition.equippable === false ? { notEquippable: true } : {}),
+    ...(instance?.unlockHashesRequiredToEquip?.length
+      ? { missingEquipUnlock: true }
       : {}),
     canTransfer:
       item.transferStatus == null ||
