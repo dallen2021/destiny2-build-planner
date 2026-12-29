@@ -410,6 +410,62 @@
   display: inline;
   vertical-align: -2px;
 }
+.planner .copy-group .gear-cell {
+  flex-wrap: wrap;
+}
+.planner .copy-notes {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 3px 16px;
+  min-width: 0;
+  padding: 0 12px 10px 86px;
+  font-size: 13px;
+}
+.planner .copy-notes div {
+  min-width: 0;
+}
+.planner .copy-notes :is(dt, dd) {
+  display: inline;
+}
+.planner .copy-notes dt {
+  color: var(--soft);
+}
+.planner .copy-notes dd {
+  color: var(--paper);
+  font-weight: 580;
+  overflow-wrap: anywhere;
+}
+.planner .copy-same {
+  padding: 0 12px 8px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.planner .copy-else {
+  padding-top: 9px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13.5px;
+}
+.planner .copy-else > :is(strong, small) {
+  margin-left: 12px;
+}
+.planner .copy-else small {
+  color: var(--soft);
+}
+.planner .copy-else .copy-notes {
+  padding: 4px 12px 10px;
+}
+.planner .review .all-clear {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--paper);
+}
+.planner .all-clear svg {
+  flex: none;
+  color: var(--good);
+}
 
 .planner .searching {
   display: flex;
@@ -484,6 +540,9 @@
   }
   .planner :is(.cell-more, .reasons) {
     flex: 1 1 100%;
+  }
+  .planner .copy-notes {
+    padding-left: 12px;
   }
   .planner .review-groups {
     grid-template-columns: 1fr 1fr;
