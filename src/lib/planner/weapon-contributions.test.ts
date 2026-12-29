@@ -73,12 +73,14 @@ function read(
   plugs: DestinyItemDefinition[],
   tier: number | null = 5,
   state = 4,
-  disabled = false,
+  disabled: boolean | "component" = false,
+  isAdept = false,
 ) {
   const definitions: DestinyDefinitionBundle = {
     inventoryItems: {
       1: {
         itemType: 3,
+        isAdept,
         stats: { statGroupHash: 8 },
         investmentStats: stats(base),
       },
@@ -131,11 +133,12 @@ function read(
           },
         },
         sockets: {
+          disabled: disabled === "component",
           data: {
             7: {
               sockets: plugs.map((_, i) => ({
                 plugHash: 10 + i,
-                isEnabled: !disabled,
+                isEnabled: disabled !== true,
                 isVisible: true,
               })),
             },
@@ -294,6 +297,9 @@ it("doesn't infer tier bonuses for disabled, legacy, unknown, partial or contrad
     expect(read(mintBase, mintReport, mintPlugs, tier).values).toEqual(
       mintReport,
     );
+  const disabled = read(mintBase, mintReport, mintPlugs, 5, 4, "component");
+  expect(disabled.values).toEqual(mintReport);
+  expect(disabled.stat(velocity).sources).toBeUndefined();
   expect(read(mintBase, mintReport, mintPlugs, 5, 4, true).values).toEqual(
     mintReport,
   );
@@ -307,4 +313,36 @@ it("doesn't infer tier bonuses for disabled, legacy, unknown, partial or contrad
   expect(
     read(mintBase, { [velocity]: 88 }, mintPlugs).stat(velocity).sources,
   ).toBeUndefined();
+});
+
+it("recovers Cold Front's clamped Stability without creating unreported stats", () => {
+  const plugs = [plug("Full Bore", { [stability]: -9 }), mw(range)];
+  const base = { [stability]: 7, [range]: 40 };
+  const zero = read(base, { [stability]: 0, [blast]: 0 }, plugs);
+  expect(zero.values).toEqual({ [stability]: 3 });
+  expect(zero.stat(stability)).toMatchObject({ reported: 0, tierBonus: 5 });
+  expect(read(base, { [stability]: 3 }, plugs).values).toEqual(zero.values);
+  expect(read(base, { [stability]: 0 }, plugs, 2).values).toEqual({});
+  expect(read(base, {}, plugs).values).toEqual({});
+});
+
+it("explains a tiered crafted intrinsic only when the reported stats corroborate it", () => {
+  // Adaptive Burst (451371216), reduced to its primary and one secondary.
+  const frame = {
+    ...plug("Adaptive Burst", { [handling]: 10 }, "intrinsics", { [range]: 2 }),
+    itemTypeDisplayName: "Enhanced Intrinsic",
+  };
+  const base = { [handling]: 20, [range]: 40 };
+  const report = { [handling]: 35, [range]: 45 };
+  const result = read(base, report, [frame], 5, 8);
+  expect(result.values).toEqual(report);
+  expect(result.stat(handling).sources).toEqual([[0, 15]]);
+  expect(result.stat(range).sources).toEqual([[0, 5]]);
+  const unresolved = read(base, { [range]: 42 }, [frame], 5, 8);
+  expect(unresolved.stat(range).value).toBe(42);
+  expect(unresolved.stat(range).sources).toBeUndefined();
+  expect(
+    read(base, report, [frame], 5, 8, false, true).stat(range).sources,
+  ).toBeUndefined();
+  expect(read(base, report, [frame], 5, 0).stat(range).sources).toBeUndefined();
 });
