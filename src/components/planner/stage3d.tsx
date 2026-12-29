@@ -63,18 +63,19 @@ export function Stage3D({
       })),
     [armor, shader],
   );
+  // The armor may be a draft, so nothing here says equipped.
   // The shader on every piece, or none when they differ or Bungie names none.
   const worn = armor.map((i) =>
     i.sockets.find((s) => s.isEnabled && s.category === "shader"),
   );
-  const equipped = worn.every((s) => s?.plugHash === worn[0]?.plugHash)
+  const own = worn.every((s) => s?.plugHash === worn[0]?.plugHash)
     ? worn[0]
     : undefined;
-  const mixed = !equipped && worn.some(Boolean);
+  const mixed = !own && worn.some(Boolean);
   // Only the game's own icon. The list above has names and no pictures.
   const swatch = shader
     ? worn.find((s) => String(s?.plugHash) === shader)?.icon
-    : equipped?.icon;
+    : own?.icon;
   return (
     <>
       <Horizon theme={theme} moving={moving} />
@@ -119,11 +120,11 @@ export function Stage3D({
               }
             >
               <option value="">
-                {equipped?.name
-                  ? equipped.name + " (equipped)"
+                {own?.name
+                  ? own.name + " (on armor)"
                   : mixed
-                    ? "Equipped shaders"
-                    : "Equipped shader"}
+                    ? "Armor’s shaders"
+                    : "Armor’s shader"}
               </option>
               {shaders.map(([hash, name]) => (
                 <option key={hash} value={hash}>
@@ -134,7 +135,7 @@ export function Stage3D({
             <button
               type="button"
               className="stage-restore"
-              title="Restore the equipped shader, relaxed pose and default view"
+              title="Restore the armor’s shader, relaxed pose and default view"
               onClick={() => {
                 setShader("");
                 setPose("relaxed");

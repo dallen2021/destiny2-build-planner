@@ -73,27 +73,34 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("names the equipped shader and shows its own icon", async () => {
+it("names the shader on the armor and shows its own icon", async () => {
   await show(armor.map((i) => wear(i, 7, "Bitterpearl")));
-  expect(shaderName()).toBe("Bitterpearl (equipped)");
+  expect(shaderName()).toBe("Bitterpearl (on armor)");
   expect(swatch()).toContain("/common/7.png");
+});
+
+it("never calls the shader of drafted armor equipped", async () => {
+  const draft = armor.map((i) => ({ ...i, isEquipped: false }));
+  await show(draft.map((i) => wear(i, 7, "Bitterpearl")));
+  expect(shaderName()).toBe("Bitterpearl (on armor)");
+  expect(document.body.innerHTML).not.toMatch(/equipped/i);
 });
 
 it("shows no swatch for mixed, unknown or previewed shaders", async () => {
   await show([wear(armor[0], 7, "One"), wear(armor[1], 8, "Two")]);
-  expect(shaderName()).toBe("Equipped shaders");
+  expect(shaderName()).toBe("Armor’s shaders");
   expect(swatch()).toBeUndefined();
   await show([wear(armor[0], 7, "One"), { ...armor[1], sockets: [] }]);
-  expect(shaderName()).toBe("Equipped shaders");
+  expect(shaderName()).toBe("Armor’s shaders");
   await show(armor.map((i) => ({ ...i, sockets: [] })));
-  expect(shaderName()).toBe("Equipped shader");
+  expect(shaderName()).toBe("Armor’s shader");
   await show(armor.map((i) => wear(i, 7, "One")));
   await choose("Preview shader", "2653012761");
   expect(shaderName()).toBe("Superblack");
   expect(swatch()).toBeUndefined();
 });
 
-it("restores the equipped shader, pose and view in one press", async () => {
+it("restores the armor’s shader, pose and view in one press", async () => {
   await show(armor.map((i) => wear(i, 7, "One")));
   const { reset } = view();
   await choose("Preview shader", "2653012761");
@@ -105,5 +112,5 @@ it("restores the equipped shader, pose and view in one press", async () => {
   expect(view()).toMatchObject({ pose: "relaxed", zoom: false });
   expect(view().reset).not.toBe(reset);
   expect(view().items[0].shader).toBe("7");
-  expect(shaderName()).toBe("One (equipped)");
+  expect(shaderName()).toBe("One (on armor)");
 });
