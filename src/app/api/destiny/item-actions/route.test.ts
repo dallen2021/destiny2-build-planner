@@ -113,8 +113,8 @@ async function inventory(stored: StoredSession, timestamp?: unknown) {
   network.mockResolvedValueOnce(
     success({
       responseMintedTimestamp: timestamp,
-      characters: { data: {} },
-      characterEquipment: { data: {} },
+      characters: { data: { [characterId]: { characterId, classType: 0 } } },
+      characterEquipment: { data: { [characterId]: { items: [] } } },
     }),
   );
   const req = new NextRequest(host + "/api/destiny/inventory");

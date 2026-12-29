@@ -1,11 +1,12 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BungieApiError } from "@/lib/bungie/client";
 import { readWorld } from "@/lib/bungie/world";
 import type { DestinyInventoryApiPayload } from "@/lib/destiny/inventory";
 import { reviewVault } from "@/lib/destiny/vault-clean";
 import { abilityCatalog } from "@/lib/planner/abilities/catalog";
 import { SESSION_COOKIE_NAME } from "@/lib/session/cookies";
-import { sealSession } from "@/lib/session/session";
+import { sealSession, unsealSession } from "@/lib/session/session";
 import { GET } from "./route";
 
 vi.mock("@/lib/bungie/world", () => ({ readWorld: vi.fn() }));
@@ -130,6 +131,189 @@ async function inventory(overrides: Record<string, unknown> = {}) {
   );
   return { payload, report };
 }
+
+describe("inventory refresh and account selection", () => {
+  const current = { membershipType: 3, membershipId: saved };
+  const next = { membershipType: 1, membershipId: other };
+  const network = vi.fn();
+  beforeEach(() => {
+    vi.stubGlobal("fetch", network);
+  });
+  async function load(account = next.membershipId, refresh = false) {
+    const now = new Date().toISOString();
+    const cookie = await sealSession({
+      id: "switch",
+      createdAt: now,
+      updatedAt: now,
+      expiresAt: new Date(Date.now() + 600000).toISOString(),
+      accessExpiresAt: refresh ? 1 : Date.now() + 600000,
+      accessToken: "fixture-initial",
+      refreshToken: "fixture-refresh",
+      membershipId: "1",
+      memberships: [current, next],
+      destinyMembership: current,
+    });
+    const request = new NextRequest(
+      "https://example.test/api/destiny/inventory?membership=" + account,
+    );
+    request.cookies.set(SESSION_COOKIE_NAME, cookie);
+    const response = await GET(request);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    const text = await response.text();
+    expect(text).not.toMatch(/fixture-|accessToken|refreshToken|memberships/);
+    const issued = response.cookies.get(SESSION_COOKIE_NAME);
+    if (issued) expect(issued.httpOnly).toBe(true);
+    return {
+      status: response.status,
+      retry: response.headers.get("retry-after"),
+      payload: JSON.parse(text),
+      updated: issued ? await unsealSession(issued.value) : null,
+    };
+  }
+  function rotate() {
+    network.mockResolvedValueOnce(
+      Response.json({
+        access_token: "fixture-renewed",
+        refresh_token: "fixture-rotated",
+        expires_in: 3600,
+        refresh_expires_in: 86400,
+        membership_id: "1",
+      }),
+    );
+  }
+  it("rejects an unlinked membership before spending a refresh token", async () => {
+    expect((await load("999", true)).status).toBe(409);
+    expect(network).not.toHaveBeenCalled();
+  });
+  it("selects the requested membership only on a successful read", async () => {
+    network.mockResolvedValueOnce(
+      Response.json({ ErrorCode: 1, Response: profile }),
+    );
+    const result = await load();
+    expect(result.status).toBe(200);
+    expect(result.payload.membershipId).toBe(next.membershipId);
+    expect(result.updated?.destinyMembership).toEqual(next);
+    expect(network.mock.calls[0][0]).toContain(
+      "/Destiny2/1/Profile/" + next.membershipId + "/",
+    );
+    expect(network.mock.calls[0][1].method).toBe("GET");
+  });
+  it("saves rotated credentials without switching accounts if the profile read fails", async () => {
+    rotate();
+    network.mockResolvedValueOnce(
+      Response.json({ Message: "fixture-private" }, { status: 503 }),
+    );
+    const result = await load(next.membershipId, true);
+    expect(result.status).toBe(502);
+    expect(result.updated?.destinyMembership).toEqual(current);
+    expect(result.updated?.refreshToken === "fixture-rotated").toBe(true);
+    expect(result.updated?.accessToken === "fixture-renewed").toBe(true);
+    expect(network).toHaveBeenCalledTimes(2);
+    expect(readWorld).not.toHaveBeenCalled();
+  });
+  it("keeps a usable partial sync and a successful account change through renewal", async () => {
+    rotate();
+    network.mockResolvedValueOnce(
+      Response.json({
+        ErrorCode: 1,
+        Response: { ...profile, characterInventories: { data: { a: empty } } },
+      }),
+    );
+    const result = await load(next.membershipId, true);
+    expect(result.status).toBe(200);
+    expect(result.payload.partial).toBe(true);
+    expect(result.payload.membershipId).toBe(next.membershipId);
+    expect(result.updated?.destinyMembership).toEqual(next);
+    expect(result.updated?.refreshToken === "fixture-rotated").toBe(true);
+    expect(network).toHaveBeenCalledTimes(2);
+  });
+  it("does not rewrite the cookie on an ordinary same-account sync", async () => {
+    network.mockResolvedValueOnce(
+      Response.json({ ErrorCode: 1, Response: profile }),
+    );
+    const result = await load(current.membershipId);
+    expect(result.status).toBe(200);
+    expect(result.updated).toBeNull();
+  });
+  it("retains the current account when the public manifest is unavailable", async () => {
+    network.mockResolvedValueOnce(
+      Response.json({ ErrorCode: 1, Response: profile }),
+    );
+    vi.mocked(readWorld).mockRejectedValueOnce(
+      new BungieApiError("fixture-private", 403, 2101),
+    );
+    const result = await load();
+    expect(result.status).toBe(502);
+    expect(result.updated).toBeNull();
+  });
+  it.each([
+    [{ characters: { ...profile.characters, disabled: true } }, 403],
+    [{ characterEquipment: { ...both, disabled: true } }, 403],
+    [{ characters: { data: {} } }, 409],
+    [{ characters: { data: { a: { characterId: "b" } } } }, 502],
+  ] as const)(
+    "refuses an unusable roster or disabled equipment before changing accounts %#",
+    async (fields, expected) => {
+      network.mockResolvedValueOnce(
+        Response.json({ ErrorCode: 1, Response: { ...profile, ...fields } }),
+      );
+      const result = await load();
+      expect(result.status).toBe(expected);
+      expect(result.updated).toBeNull();
+      expect(readWorld).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    [200, 2115, 1, 401, null],
+    [200, 2108, 1, 403, null],
+    [401, 1, 0, 401, null],
+    [403, 2101, 0, 502, null],
+    [200, 51, 0, 429, "30"],
+    [429, 1, 49, 429, "49"],
+  ] as const)(
+    "handles profile HTTP %i, platform code %i and delay %i without switching accounts",
+    async (status, ErrorCode, ThrottleSeconds, expected, wait) => {
+      network.mockResolvedValueOnce(
+        Response.json(
+          { ErrorCode, ThrottleSeconds, Message: "fixture-private" },
+          { status },
+        ),
+      );
+      const result = await load();
+      expect(result.status).toBe(expected);
+      expect(result.retry).toBe(wait);
+      expect(result.updated).toBeNull();
+      expect(network).toHaveBeenCalledTimes(1);
+    },
+  );
+  it.each([
+    [400, 401, null],
+    [429, 429, "47"],
+    [503, 502, null],
+  ] as const)(
+    "classifies HTTP %i during refresh before requesting a profile",
+    async (status, expected, wait) => {
+      network.mockResolvedValueOnce(
+        Response.json(
+          { error: "fixture-private" },
+          { status, headers: wait ? { "Retry-After": wait } : {} },
+        ),
+      );
+      const result = await load(next.membershipId, true);
+      expect(result.status).toBe(expected);
+      expect(result.retry).toBe(wait);
+      expect(result.updated).toBeNull();
+      expect(network).toHaveBeenCalledTimes(1);
+    },
+  );
+  it("treats a refresh timeout as a retryable failure", async () => {
+    network.mockRejectedValueOnce(
+      new DOMException("fixture-private", "TimeoutError"),
+    );
+    expect((await load(next.membershipId, true)).status).toBe(502);
+    expect(network).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("Inventory coverage for Vault Clean", () => {
   it("keeps the exact loaded copy protected, with no raw loadouts or session data", async () => {
