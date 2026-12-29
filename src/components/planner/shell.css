@@ -71,6 +71,7 @@ body:has(.planner) main {
   padding: 0 14px;
   color: var(--soft);
   font-weight: 520;
+  white-space: nowrap;
 }
 .planner .planner-top nav button:hover {
   color: var(--paper);

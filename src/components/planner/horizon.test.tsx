@@ -12,6 +12,7 @@ import {
 import * as pixels from "./pixel-field";
 import * as card from "./pixel-gl";
 import { createQuality, levels } from "./pixel-quality";
+import { calm as strength } from "./pixel-shaders";
 
 vi.mock("./pixel-field", { spy: true });
 vi.mock("./pixel-gl", { spy: true });
@@ -385,7 +386,7 @@ it("falls back to the plain painter without WebGL and stays still when paused", 
   // Calm behind the body, and as vivid as ever toward the edges.
   const { calm, cols } = vi.mocked(pixels.createField).mock.calls[0][0];
   const [x, y] = card.bodyOf(800, 600).map((v) => v / 5);
-  expect(calm!(x, y)).toBeGreaterThan(1.7);
+  expect(calm!(x, y)).toBeGreaterThan(strength * 0.95);
   expect(calm!(x + 30, y)).toBeLessThan(calm!(x, y) / 2);
   expect(calm!(0, y)).toBeLessThan(0.01);
   expect(calm!(cols, y)).toBeLessThan(0.01);

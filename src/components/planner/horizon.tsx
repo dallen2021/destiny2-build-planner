@@ -437,7 +437,7 @@ function paintedStage(
     calm: (x, y) =>
       calm *
       Math.exp(
-        -(((x * block - bodyX) / half / 0.55) ** 2) -
+        -(((x * block - bodyX) / half / 0.45) ** 2) -
           ((y * block - bodyY) / half / 1.2) ** 2,
       ),
   });

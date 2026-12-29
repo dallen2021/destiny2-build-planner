@@ -6,10 +6,10 @@ import { looks, type Painted } from "./pixel-scenes";
 
 // How strongly the brightest colors give way behind the Guardian's body. Dark
 // ones hardly change, so the contrast drops and no shadow shows.
-export const calm = 1.8;
+export const calm = 1.1;
 const calmAt = `
 float calmAt(vec2 px) {
-  vec2 d = (px - body.xy) / (body.z * vec2(.55, 1.2));
+  vec2 d = (px - body.xy) / (body.z * vec2(.45, 1.2));
   return ${calm} * dim * exp(-dot(d, d));
 }`;
 
