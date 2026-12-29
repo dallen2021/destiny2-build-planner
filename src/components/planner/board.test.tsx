@@ -16,6 +16,7 @@ let narrow: boolean;
 let screens: EventTarget[];
 let items: Item[];
 let calls: string[];
+let sync: object;
 const all = <T extends HTMLElement>(selector: string) =>
   Array.from(document.querySelectorAll<T>(selector));
 const popup = () => document.querySelector<HTMLDialogElement>(".item-popup");
@@ -73,6 +74,7 @@ beforeEach(() => {
   screens = [];
   items = SAMPLE.items;
   calls = [];
+  sync = {};
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", (query: string) => {
     const media = new EventTarget();
@@ -97,6 +99,7 @@ beforeEach(() => {
       partial: false,
       manifestMissingDefinitionCount: 0,
       fetchedAt: new Date(0).toISOString(),
+      ...sync,
     });
   });
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
@@ -166,6 +169,109 @@ it("shows every Guardian, the vault and the Postmaster on one page", async () =>
   const mail = document.querySelector('[aria-label="Postmaster"]')!;
   expect(mail.contains(tile("77"))).toBe(true);
   expect(mail.textContent).toContain("1/21");
+});
+
+describe("the Postmaster", () => {
+  const head = () =>
+    document.querySelector<HTMLButtonElement>(
+      '[aria-label="Postmaster"] .board-heading button',
+    )!;
+  const isOpen = () => head().getAttribute("aria-expanded") === "true";
+  const refresh = async (next: Item[], more: object = {}) => {
+    items = next;
+    sync = more;
+    await click(button("Refresh inventory"));
+    await wait(20);
+  };
+  const lost = (): Item => ({
+    ...weapon(),
+    id: "77",
+    itemInstanceId: "77",
+    location: "postmaster",
+    characterId: SAMPLE.characters[1].id,
+    isEquipped: false,
+  });
+
+  it("is one line while empty, and the player can open it", async () => {
+    await open();
+    expect(isOpen()).toBe(false);
+    expect(head().textContent).toContain("Empty");
+    expect(document.querySelector(".mail-count")).toBeNull();
+    await click(head());
+    expect(isOpen()).toBe(true);
+    expect(text(".mail-count")).toBe("0/21");
+    await refresh([...items]);
+    expect(isOpen()).toBe(true);
+    await click(head());
+    expect(isOpen()).toBe(false);
+  });
+
+  it("still names engrams, which show nowhere else", async () => {
+    items = [
+      ...items,
+      {
+        ...lost(),
+        id: "78",
+        itemInstanceId: "78",
+        kind: "engram",
+        location: "carried",
+      },
+    ];
+    await open();
+    expect(isOpen()).toBe(false);
+    expect(head().textContent).toContain("Empty · 1 engram held");
+  });
+
+  it("opens for items, and stays shut once shut until it was empty", async () => {
+    const before = items;
+    items = [...before, lost()];
+    await open();
+    expect(isOpen()).toBe(true);
+    expect(head().textContent).toContain("1 item");
+    await click(head());
+    expect(isOpen()).toBe(false);
+    await refresh([...before, lost()]);
+    expect(isOpen()).toBe(false);
+    await refresh(before);
+    expect(isOpen()).toBe(false);
+    await refresh([...before, lost()]);
+    expect(isOpen()).toBe(true);
+  });
+
+  it.each([{ partial: true }, { manifestMissingDefinitionCount: 1 }])(
+    "never calls itself empty after an incomplete sync %o",
+    async (more) => {
+      sync = more;
+      const before = items;
+      await open();
+      expect(isOpen()).toBe(true);
+      expect(head().textContent).toContain("Contents unknown");
+      expect(text('[aria-label="Postmaster"]')).not.toMatch(/Empty|0\/21/);
+      await refresh([...before, lost()], more);
+      expect(head().textContent).toContain("At least 1 item");
+      expect(text('[aria-label="Postmaster"]')).toContain("At least 1/21");
+    },
+  );
+});
+
+it("marks only the active Guardian’s column, in words too", async () => {
+  await open();
+  const banners = all(".board .banner[data-active]");
+  expect(banners).toHaveLength(1);
+  expect(banners[0].textContent).toContain(SAMPLE.characters[0].className);
+  expect(banners[0].textContent).toContain("Active");
+  // The class icon does not hang on a color or on the emblem.
+  expect(all(".banners .banner > svg")).toHaveLength(
+    SAMPLE.characters.length + 1,
+  );
+  const lane = () => document.querySelector<HTMLElement>(".lane")!;
+  expect(lane().style.getPropertyValue("--lane")).toBe("0");
+  expect(lane().dataset.on).toBe("true");
+  // A phone that shows another column shows no stripe beside it.
+  await click(
+    all(".store-tabs button").find((b) => b.textContent === "Vault")!,
+  );
+  expect(lane().dataset.on).toBeUndefined();
 });
 
 it("marks a masterwork without the letters MW", async () => {

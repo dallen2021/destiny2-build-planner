@@ -106,6 +106,8 @@ const every = sections.flatMap((s) => s.rows);
 // The items of one store, by row. The Postmaster has none.
 type Store = { all: Item[]; mail: Item[]; rows: Map<Row, Item[]> };
 const nearlyFull = 20;
+const counted = (n: number, what: string) =>
+  n + " " + what + (n === 1 ? "" : "s");
 
 type Look = {
   keys: Map<Item, string>;
@@ -131,6 +133,10 @@ type RowsProps = {
   closed: string[];
   folded: string[];
   toggle: (section: string) => void;
+  // Bungie left something out of this sync, so what isn’t here is unknown.
+  incomplete: boolean;
+  // What the Postmasters hold, in words.
+  mailNote: string;
   // The one Tab stop: a tile or a vault heading.
   stop?: string;
   current: string;
@@ -147,6 +153,8 @@ const Rows = memo(function Rows({
   closed,
   folded,
   toggle,
+  incomplete,
+  mailNote,
   stop,
   current,
 }: RowsProps) {
@@ -236,12 +244,13 @@ const Rows = memo(function Rows({
         for (const i of list) if (hits.has(i)) count++;
     return count;
   }
-  const heading = (name: string) => (
+  const heading = (name: string, note?: string) => (
     <div className="board-row board-heading">
       <h2>
         <button aria-expanded={!shut(name)} onClick={() => toggle(name)}>
           <ChevronDown size={18} aria-hidden="true" />
           {name}
+          {note && <small className="mail-note">{note}</small>}
           {found(name) > 0 && <small>{found(name)} found</small>}
         </button>
       </h2>
@@ -250,7 +259,7 @@ const Rows = memo(function Rows({
   return (
     <>
       <section aria-label="Postmaster">
-        {heading("Postmaster")}
+        {heading("Postmaster", mailNote)}
         {!shut("Postmaster") && (
           <div className="board-row">
             {characters.map((c) => {
@@ -263,13 +272,18 @@ const Rows = memo(function Rows({
                     className="mail-count"
                     data-full={mail.length >= postmasterSize - 3 || undefined}
                   >
-                    {mail.length}/{postmasterSize}
+                    {!incomplete
+                      ? mail.length + "/" + postmasterSize
+                      : mail.length
+                        ? "At least " + mail.length + "/" + postmasterSize
+                        : "Contents unknown"}
                     {mail.length >= postmasterSize - 3 && " · Nearly full"}
                   </p>
                   <div
                     className="engrams"
                     role="img"
                     aria-label={
+                      (incomplete ? "At least " : "") +
                       engrams.length +
                       " of " +
                       engramSlots +
@@ -412,9 +426,12 @@ export function Board({
   const [view, change] = useView();
   const [filtering, showFilters] = useState(false);
   const [cursor, moveCursor] = useState({ id: "", view: "" });
-  const [closed, close] = useState<string[]>(
+  const [shut, close] = useState<string[]>(
     sections.filter((s) => s.closed).map((s) => s.name),
   );
+  const [mailChoice, chooseMail] = useState<{ state: string; open?: boolean }>({
+    state: "",
+  });
   // Phones and tablets show one column at a time.
   // They start on the Guardian of the open build and follow it.
   const [shown, setShown] = useState({ guardian, id: guardian });
@@ -504,6 +521,35 @@ export function Board({
     }
     return map;
   }, [items, characters, view.sort, view.reverse, sortTags]);
+  const incomplete = data.partial || data.manifestMissingDefinitionCount > 0;
+  const mail = characters.flatMap((c) => stores.get(c.id)!.mail).length;
+  const engrams = characters.flatMap((c) =>
+    stores.get(c.id)!.all.filter(isEngram),
+  ).length;
+  // An empty Postmaster stays shut. A choice lasts until that changes, so new
+  // items are never hidden by one made about an empty Postmaster.
+  const mailState = mail ? "items" : incomplete ? "unknown" : "empty";
+  if (mailChoice.state !== mailState) chooseMail({ state: mailState });
+  const mailOpen = mailChoice.open ?? mailState !== "empty";
+  // A shut one still names the engrams, which show nowhere else.
+  const mailNote = [
+    incomplete
+      ? mail
+        ? "At least " + counted(mail, "item")
+        : "Contents unknown, sync incomplete"
+      : mail
+        ? counted(mail, "item")
+        : "Empty",
+    !mailOpen &&
+      engrams > 0 &&
+      (incomplete ? "at least " : "") + counted(engrams, "engram") + " held",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const closed = useMemo(
+    () => (mailOpen ? shut : [...shut, "Postmaster"]),
+    [shut, mailOpen],
+  );
   const hasSets = useMemo(() => gear.some((i) => setName(i)), [gear]);
   const armorBy = view.armor === "set" && !hasSets ? "class" : view.armor;
   const groupTags =
@@ -620,11 +666,15 @@ export function Board({
   const cellAt = (target: EventTarget) =>
     (target as Element).closest<HTMLElement>(".tile, .tile-family");
   const toggle = useCallback(
-    (name: string) =>
-      close((all) =>
-        all.includes(name) ? all.filter((n) => n !== name) : [...all, name],
-      ),
-    [],
+    (name: string) => {
+      if (name === "Postmaster")
+        chooseMail({ state: mailState, open: !mailOpen });
+      else
+        close((all) =>
+          all.includes(name) ? all.filter((n) => n !== name) : [...all, name],
+        );
+    },
+    [mailState, mailOpen],
   );
   const fold = (id: string) =>
     change({
@@ -641,12 +691,10 @@ export function Board({
     update({ query: "", filters: [], active: false, matches: false });
   const vaulted = stores.get(vaultId)!.all.filter((i) => !inAccount(i)).length;
   // Bungie sends the free space. The total holds only if every item is known.
-  const free =
-    data.partial || data.manifestMissingDefinitionCount
-      ? undefined
-      : data.itemSpace?.vault;
+  const free = incomplete ? undefined : data.itemSpace?.vault;
   const size = free == null ? undefined : vaulted + free;
   const doubles = filters.includes("Duplicates");
+  const lane = characters.findIndex((c) => c.id === guardian);
   return (
     <section
       ref={root}
@@ -671,6 +719,14 @@ export function Board({
         else moveFocus(e, root.current, ".tile, .tile-family");
       }}
     >
+      {lane >= 0 && (
+        <i
+          className="lane"
+          data-on={current === guardian || undefined}
+          style={{ "--lane": lane } as React.CSSProperties}
+          aria-hidden="true"
+        />
+      )}
       <div className="board-top" ref={top}>
         <div className="search-row">
           <SearchBox value={query} change={(query) => update({ query })} />
@@ -745,9 +801,15 @@ export function Board({
           {characters.map((c) =>
             column(
               c.id,
-              <div className="banner">
+              <div
+                className="banner"
+                data-active={c.id === guardian || undefined}
+                title={c.id === guardian ? "Your active Guardian" : undefined}
+              >
                 <GameImage path={c.emblemBackgroundPath} />
+                <ClassIcon cls={c.classType} />
                 <strong>{c.className}</strong>
+                {c.id === guardian && <span className="sr-only">Active</span>}
                 <b aria-label={c.light + " Power"}>{c.light}</b>
               </div>,
             ),
@@ -847,6 +909,8 @@ export function Board({
         closed={closed}
         folded={view.closed}
         toggle={toggle}
+        incomplete={incomplete}
+        mailNote={mailNote}
         stop={stop}
         current={current}
       />
