@@ -123,6 +123,58 @@ function makeDefinitions(): DestinyDefinitionBundle {
 }
 
 describe("normalizeDestinyInventory", () => {
+  it("keeps hard Vault restrictions separate from a false instance equip flag", () => {
+    const definitions = makeDefinitions();
+    definitions.inventoryItems[1002] = {
+      ...definitions.inventoryItems[1001],
+      equippable: false,
+    };
+    const profile: DestinyProfileResponse = {
+      profileInventory: {
+        data: {
+          items: [
+            { itemHash: 1001, itemInstanceId: "ordinary" },
+            { itemHash: 1001, itemInstanceId: "locked" },
+            { itemHash: 1002, itemInstanceId: "invalid" },
+          ],
+        },
+      },
+      itemComponents: {
+        instances: {
+          data: {
+            ordinary: {
+              canEquip: false,
+              cannotEquipReason: 0,
+              unlockHashesRequiredToEquip: [],
+            },
+            locked: { canEquip: false, unlockHashesRequiredToEquip: [123] },
+            invalid: { canEquip: false },
+          },
+        },
+      },
+    };
+    const [ordinary, locked, invalid] = normalizeDestinyInventory(
+      profile,
+      definitions,
+      "planner",
+    ).items;
+    expect(ordinary).toMatchObject({
+      location: "vault",
+      characterId: null,
+      state: { canEquip: false, cannotEquipReason: 0 },
+    });
+    expect(ordinary.state.missingEquipUnlock).toBeUndefined();
+    expect(locked.state).toMatchObject({
+      canEquip: false,
+      missingEquipUnlock: true,
+    });
+    expect(locked.state).not.toHaveProperty("unlockHashesRequiredToEquip");
+    expect(invalid.state).toMatchObject({
+      canEquip: false,
+      notEquippable: true,
+    });
+  });
+
   it("preserves the full equip restriction flags without relabeling the copy as equippable", () => {
     const profile: DestinyProfileResponse = {
       profileInventory: {

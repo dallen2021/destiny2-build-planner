@@ -43,8 +43,8 @@ const reasons: [Reason, string, string][] = [
   ["exotic", "Ruled out by your Exotic", "Only the required Exotic fits."],
   [
     "unavailable",
-    "Can’t be equipped",
-    "This Guardian can’t wear these right now.",
+    "Equip restrictions",
+    "Vault armor is included. These copies have a restriction or need another check.",
   ],
   ["class", "For other classes", "Another class wears these."],
 ];
@@ -107,8 +107,8 @@ export function PoolView({
         </small>
       </summary>
       <p className="quiet">
-        Every piece on your account counts: all Guardians and the vault. Set
-        requirements and the one Exotic limit still apply to each result.
+        Searches all Guardians and the Vault. Planning a piece doesn’t move it.
+        Each result respects set requirements and the one Exotic limit.
       </p>
       {partial && (
         <p className="gold">
@@ -198,6 +198,7 @@ export function PoolView({
                     {r.roll ? "Collections" : identify(r.item)}
                     {r.missingStats && " · No " + listed(r.missingStats)}
                   </small>
+                  {r.restriction && <small>{r.restriction}</small>}
                 </div>
               </li>
             ))}

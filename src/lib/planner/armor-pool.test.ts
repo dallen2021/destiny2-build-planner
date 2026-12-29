@@ -10,6 +10,7 @@ import {
   armorBaseline,
   armorGoalStatus,
   baseDraft,
+  swapIssue,
   SLOTS,
   STATS,
   type Item,
@@ -219,6 +220,80 @@ describe("Armor objectives", () => {
   });
 });
 describe("Candidate sources and constraints", () => {
+  it.each([undefined, 0, 128])(
+    "plans Vault armor without a Guardian-specific equip verdict (%s)",
+    (cannotEquipReason) => {
+      const state = { ...worn[3].state, canEquip: false, cannotEquipReason };
+      const boots = piece(3, "vault-boots", [35, 30, 25], {
+        ...vault,
+        state,
+        itemHash: 77,
+        rarity: "Exotic",
+      });
+      const cloak = piece(4, "vault-cloak", [20, 20, 20], { ...vault, state });
+      const r = req(boots, cloak);
+      const pool = armorPool(r);
+      expect(pool.rows.slice(-2).map((c) => c.reason ?? c.source)).toEqual([
+        "vault",
+        "vault",
+      ]);
+      expect(pool.exotics).toMatchObject([{ itemHash: 77, owned: 1 }]);
+      expect(swapIssue(boots, r.items.slice(0, 5), r.cls, r.draft)).toBeNull();
+      r.draft.exoticHash = 77;
+      r.draft.pins = [cloak.id];
+      const best = solve(r).matches[0];
+      expect(best.ids).toEqual(expect.arrayContaining([boots.id, cloak.id]));
+      expect(
+        resolveArmorMatch(r, best, armorBaseline(hero, r.items))?.owned,
+      ).toContain(boots);
+      expect(boots.state.canEquip).toBe(false);
+    },
+  );
+  it("keeps explicit restrictions, unknown flags and unverifiable copies out of the Vault fallback", () => {
+    const blocked = [1, 2, 4, 6, 8, 16, 32, 64, 128 + 4, 256, -1, 2 ** 32];
+    const state = { ...worn[0].state, canEquip: false };
+    const r = req(
+      ...blocked.map((cannotEquipReason) =>
+        piece(0, "block-" + cannotEquipReason, zero(), {
+          ...vault,
+          state: { ...state, cannotEquipReason },
+        }),
+      ),
+      piece(1, "restricted", zero(), {
+        ...vault,
+        state: { ...state, canTransfer: false, transferStatus: 2 },
+      }),
+      piece(2, "missing-unlock", zero(), {
+        ...vault,
+        state: { ...state, missingEquipUnlock: true },
+      }),
+      piece(3, "definition", zero(), {
+        ...vault,
+        state: { ...state, notEquippable: true },
+      }),
+      piece(4, "carried", zero(), {
+        location: "carried",
+        isEquipped: false,
+        state,
+      }),
+      piece(4, "wrong-class", zero(), { ...vault, classType: 2, state }),
+      piece(4, "post", zero(), { ...vault, location: "postmaster", state }),
+      piece(4, "no-room", zero(), {
+        ...vault,
+        state: { ...state, canTransfer: false, transferStatus: 4 },
+      }),
+    );
+    expect(
+      armorPool(r)
+        .rows.slice(5)
+        .map((c) => c.reason ?? c.source),
+    ).toEqual([
+      ...Array(blocked.length + 4).fill("unavailable"),
+      "class",
+      "postmaster",
+      "vault",
+    ]);
+  });
   it("prefers an equally scoring legendary over the equipped grey cloak and still honors a pin or fewest edits", () => {
     const r = req(piece(4, "vault-cloak", zero(), vault));
     r.items[4].rarity = "Common";
