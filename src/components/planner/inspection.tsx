@@ -33,7 +33,14 @@ import {
   type Mod,
 } from "@/lib/planner/model";
 import { GameImage, Icon, Select, statesBeyond, useDialog } from "./parts";
-import { Comparison, ItemStats } from "./item-stats";
+import {
+  Comparison,
+  energyOf,
+  ItemStats,
+  nameOwners,
+  placeOf,
+  StatSummary,
+} from "./item-stats";
 import { addPicks, overlay, sameMods, touched } from "./draft-changes";
 import { StatReasons } from "./stat-check";
 import { convertRoll, hasEnhanced, useSocketBoard } from "./socket-board";
@@ -41,6 +48,7 @@ import { champion, ChampionIcon, ElementIcon } from "./marks";
 import { AmmoIcon, GlyphFilter, TypeIcon } from "./type-icon";
 import { growPage, type Origin } from "./zoom";
 import type { Summary } from "@/lib/planner/catalog";
+import type { CharacterSummary } from "@/lib/destiny/inventory";
 
 // Everything a button here can do to one copy.
 type Actions = {
@@ -64,6 +72,8 @@ type Props = {
   gear: Item[];
   close: () => void;
   identify: (i: Item) => string;
+  // Tells two Guardians of one class apart.
+  characters?: CharacterSummary[];
   current?: Item;
   compareId?: string;
   // Socket choices already made in the inventory popup.
@@ -114,22 +124,23 @@ function Art({ item }: { item: Item }) {
   );
 }
 function Energy({ item, mods }: { item: Item; mods: Mod[] }) {
-  const energy = item.inspector?.energy;
-  const free = selectedOption(item, mods)?.free;
-  if (item.kind !== "armor" || !energy || free == null) return null;
+  const energy = energyOf(item, mods);
+  if (!energy) return null;
   return (
     <div className="energy rise">
       <div className="rule">
         <h3>Armor energy</h3>
         <span>
-          {energy.capacity - free} of {energy.capacity} used · {free} free
+          {energy.used} of {energy.capacity} used
+          {energy.free != null && " · " + energy.free + " free"}
         </span>
       </div>
       <div aria-hidden="true">
         {Array.from({ length: energy.capacity }, (_, i) => (
-          <i key={i} className={i < energy.capacity - free ? "paid" : ""} />
+          <i key={i} className={i < energy.used ? "paid" : ""} />
         ))}
       </div>
+      {energy.note && <p className="quiet">{energy.note}</p>}
     </div>
   );
 }
@@ -274,13 +285,15 @@ export function Inspector({
   current,
   used,
   actions,
-  identify,
+  identify: placed,
+  characters = [],
   compareId,
   start,
   baseline,
   onPreview,
   catalog,
 }: Props) {
+  const identify = nameOwners(placed, characters);
   const dialog = useDialog();
   const tagButton = useRef<HTMLButtonElement>(null);
   const chooser = useRef<HTMLSelectElement>(null);
@@ -355,6 +368,7 @@ export function Inspector({
     mods,
     change,
     enhanced,
+    drafted: catalog ? undefined : roll,
     enhance:
       catalog && weapon
         ? (on) => change(convertRoll(item, mods, on), on)
@@ -455,7 +469,7 @@ export function Inspector({
               <option value="">Compare</option>
               {matches.map((i) => (
                 <option key={i.id} value={i.id}>
-                  {i.name} · {identify(i)}
+                  {i.name} · {placeOf(i, identify)}
                 </option>
               ))}
             </Select>
@@ -543,6 +557,7 @@ export function Inspector({
                       <span className="spec">{item.className}</span>
                     )}
                   </div>
+                  <StatSummary item={item} mods={mods} />
                   {item.flavor && <p className="flavor">{item.flavor}</p>}
                   {catalog?.source && (
                     <p className="source">{catalog.source}</p>
@@ -587,7 +602,7 @@ export function Inspector({
                 >
                   <b>{n ? "B" : "A"}</b>
                   <span>
-                    {i.name} <small>{identify(i)}</small>
+                    {i.name} <small>{placeOf(i, identify)}</small>
                   </span>
                 </button>
               ))}
