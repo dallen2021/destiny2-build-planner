@@ -70,6 +70,19 @@ export function rankedGoals({ priorities, targets }: ArmorGoals) {
     }
     return 0;
   }
+  // Necessary (not sufficient) stat floors for matching a ranked cutoff.
+  // A better earlier tier can win regardless of the later ones, so stop at
+  // the first tier where the current cutoff still has room to improve.
+  function floors(cutoff: number[]) {
+    const result = STATS.map(() => -Infinity);
+    for (const { indices } of tiers) {
+      let worst = 0;
+      for (const i of indices) worst = Math.max(worst, desired[i] - cutoff[i]);
+      for (const i of indices) result[i] = desired[i] - worst;
+      if (worst > 0) break;
+    }
+    return result;
+  }
   // A single mod cannot be spent on two stats. Check the total points
   // available for each prefix of ranks. Only extend the prefix when no
   // earlier rank can improve on the cutoff. Otherwise a better high rank
@@ -117,5 +130,5 @@ export function rankedGoals({ priorities, targets }: ArmorGoals) {
     }
     return score;
   }
-  return { desired, compare, cannotCatch, preference };
+  return { desired, compare, cannotCatch, preference, floors };
 }

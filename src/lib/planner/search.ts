@@ -66,6 +66,7 @@ type Score = Omit<Match, "ids" | "mods" | "collectionRolls"> & {
 };
 type Choice = Pick<Match, "stats" | "energy" | "edits" | "moves"> & {
   id: string;
+  preference: number;
   lowTier: number;
   roll?: CollectionRoll;
   mods: Mod[];
@@ -82,6 +83,9 @@ const subsets = STATS.reduce<number[][]>(
 
 const MAX_MATCHES = 3;
 const BLOCK = 16;
+// A search heuristic only. Any positive weight gives a valid upper bound
+// because we subtract it per actual edit and refund the full edit allowance.
+const EDIT_WEIGHT = 10;
 type Plan = {
   matchLimit: number;
   choices: { row: Choice; next: Plan }[];
@@ -91,13 +95,22 @@ type Plan = {
   minEdits: number;
   minMoves: number;
   maxEnergy: number | null;
+  maxNet: number;
+  visits: number;
+  candidates?: Uint32Array;
+  screens?: Map<number, Map<number, Uint32Array>>;
 };
 
 // At a given slot, the outstanding set counts and the Exotic flag determine
 // which suffixes are legal. Compute this once per state, keeping the original
 // row order for ties. Each bound may come from a different legal completion.
-function buildPlan(groups: { rows: Choice[] }[], need: number[]) {
+function buildPlan(
+  groups: { rows: Choice[] }[],
+  need: number[],
+  goals: number[],
+) {
   const end: Plan = {
+    visits: 0,
     matchLimit: 1,
     blocks: [],
     choices: [],
@@ -106,6 +119,7 @@ function buildPlan(groups: { rows: Choice[] }[], need: number[]) {
     minEdits: 0,
     minMoves: 0,
     maxEnergy: 0,
+    maxNet: 0,
   };
   const cache = groups.map(() => new Map<string, Plan | null>());
   function suffix(depth: number, exotic: boolean): Plan | null {
@@ -117,6 +131,7 @@ function buildPlan(groups: { rows: Choice[] }[], need: number[]) {
     if (cached !== undefined) return cached;
 
     const plan: Plan = {
+      visits: 0,
       matchLimit: 0,
       blocks: [],
       choices: [],
@@ -125,6 +140,7 @@ function buildPlan(groups: { rows: Choice[] }[], need: number[]) {
       minEdits: Infinity,
       minMoves: Infinity,
       maxEnergy: null,
+      maxNet: -Infinity,
     };
     for (const row of groups[depth].rows) {
       if (exotic && row.exotic) continue;
@@ -141,6 +157,9 @@ function buildPlan(groups: { rows: Choice[] }[], need: number[]) {
         plan.blocks.push(subsets.map(() => -Infinity));
       const block = plan.blocks[plan.blocks.length - 1];
       plan.choices.push({ row, next });
+      let net = next.maxNet - row.edits * EDIT_WEIGHT;
+      for (const j of goals) net += row.stats[j];
+      plan.maxNet = Math.max(plan.maxNet, net);
       // options() always emits one unchanged row per item. Count each gear
       // combination once so even fully pinned searches can prune mod variants.
       if (!row.mods.length)
@@ -177,6 +196,112 @@ function buildPlan(groups: { rows: Choice[] }[], need: number[]) {
   return suffix(0, false);
 }
 
+// A tie is settled by the joined item IDs. An unequal decimal digit before
+// either ID ends decides the primary order regardless of any remaining
+// slots. Keep prefix, mixed-format and locale-sensitive cases in the search.
+function losesTie(stack: Choice[], last: Match) {
+  for (let j = 0; j < stack.length; j++) {
+    const a = stack[j].id,
+      b = last.ids[j];
+    if (a === b) continue;
+    let k = 0;
+    while (a[k] === b[k]) k++;
+    return (
+      /^[0-9]+$/.test(a.slice(k)) &&
+      /^[0-9]+$/.test(b.slice(k)) &&
+      a.localeCompare(b) > 0
+    );
+  }
+  return false;
+}
+
+// A large slot can have thousands of alternatives, revisited with different
+// partial builds. Index the rows that can still supply a given number of
+// points, including the best legal suffix after each row. A bit represents
+// one row in the original order. Intersections can only discard losers.
+function createRowScreen(
+  { targets, priority, ranking = "stat" }: Draft,
+  ranked: ReturnType<typeof rankedGoals>,
+) {
+  let wordsLeft = 1 << 20; // At most 4 MiB of cached row masks per solve.
+  let previous: Match | undefined;
+  let requirements: { mask: number; min: number }[] = [];
+  function thresholds(last: Match) {
+    const floors = ranked
+      ? ranked.floors(last.stats)
+      : targets.map((n) => (n > 0 ? n : -Infinity));
+    if (!ranked && !last.missing && ranking === "stat")
+      floors[priority] = Math.max(
+        floors[priority],
+        Math.min(200, last.stats[priority]),
+      );
+    const active = floors.reduce(
+      (m, n, j) => (Number.isFinite(n) ? m | (1 << j) : m),
+      0,
+    );
+    requirements = [];
+    for (let mask = active; mask; mask = (mask - 1) & active) {
+      // For many goals keep only the total and individual floors. The full
+      // scorer still checks every subset for the surviving rows.
+      if (
+        subsets[active].length > 3 &&
+        mask !== active &&
+        subsets[mask].length > 1
+      )
+        continue;
+      let min = ranked ? 0 : -last.missing;
+      for (const j of subsets[mask]) min += floors[j];
+      requirements.push({ mask, min });
+    }
+    previous = last;
+  }
+  // undefined means scan normally. null means no row can catch the cutoff.
+  return function screen(plan: Plan, last: Match, stats: number[]) {
+    if (plan.choices.length < 64 || ++plan.visits < 4) return;
+    if (previous !== last) thresholds(last);
+    const count = Math.ceil(plan.choices.length / 32);
+    const screens = (plan.screens ??= new Map());
+    let candidates: Uint32Array | undefined;
+    for (const { mask, min } of requirements) {
+      let need = min;
+      for (const i of subsets[mask]) need -= stats[i];
+      if (!Number.isSafeInteger(need)) continue;
+      if (need > plan.maxPoints[mask]) return null;
+      let byNeed = screens.get(mask);
+      if (!byNeed) screens.set(mask, (byNeed = new Map()));
+      let allowed = byNeed.get(need);
+      if (!allowed) {
+        // Charge a minimum even for short masks to limit map overhead.
+        const charge = Math.max(count, 32);
+        if (wordsLeft < charge) continue;
+        wordsLeft -= charge;
+        allowed = new Uint32Array(count);
+        for (let k = 0; k < plan.choices.length; k++) {
+          const { row, next } = plan.choices[k];
+          let high = next.maxPoints[mask];
+          for (const j of subsets[mask]) high += row.stats[j];
+          if (high >= need) allowed[k >>> 5] |= 1 << (k & 31);
+        }
+        byNeed.set(need, allowed);
+      }
+      if (!candidates) {
+        // Children always have a different plan, so this buffer is safe to
+        // reuse for the next partial build at the same depth.
+        candidates = plan.candidates ??= new Uint32Array(count);
+        candidates.set(allowed);
+      } else {
+        let any = 0;
+        for (let j = 0; j < count; j++) {
+          candidates[j] &= allowed[j];
+          any |= candidates[j];
+        }
+        if (!any) return null;
+      }
+    }
+    return candidates;
+  };
+}
+
 export function solve(request: Request, budgetMs = 1600): Result {
   const { draft } = request;
   const start = performance.now();
@@ -199,11 +324,11 @@ export function solve(request: Request, budgetMs = 1600): Result {
         ? (b.energy ?? -1) - (a.energy ?? -1)
         : 0;
 
-  function preference(v: Choice) {
-    if (ranked) return ranked.preference(v.stats);
+  function preference(stats: number[]) {
+    if (ranked) return ranked.preference(stats);
     return (
-      Math.min(200, v.stats[priority]) +
-      v.stats.reduce((s, n, j) => s + Math.min(n, targets[j] / 5) * 2, 0)
+      Math.min(200, stats[priority]) +
+      stats.reduce((s, n, j) => s + Math.min(n, targets[j] / 5) * 2, 0)
     );
   }
   const groups = SLOTS.map((slot) => {
@@ -224,6 +349,7 @@ export function solve(request: Request, budgetMs = 1600): Result {
       for (const { stats, mods, free } of variants)
         rows.push({
           id,
+          preference: preference(stats),
           stats,
           mods,
           energy: free,
@@ -238,7 +364,7 @@ export function solve(request: Request, budgetMs = 1600): Result {
     rows.sort(
       (a, b) =>
         (ranked ? 0 : rank(a, b)) ||
-        preference(b) - preference(a) ||
+        b.preference - a.preference ||
         Number(!!a.roll) - Number(!!b.roll) ||
         a.lowTier - b.lowTier ||
         a.mods.length - b.mods.length ||
@@ -262,9 +388,13 @@ export function solve(request: Request, budgetMs = 1600): Result {
     return fail(
       "No eligible gear for " + empty.map((g) => g.slot).join(", ") + ".",
     );
+  const desired = ranked?.desired ?? targets;
+  const goals = STATS.flatMap((_, i) => (desired[i] > 0 ? [i] : []));
+  const goalTotal = goals.reduce((sum, i) => sum + desired[i], 0);
   const plan = buildPlan(
     groups,
     sets.map(([, n]) => Math.ceil(n)),
+    goals,
   );
   if (!plan) return fail(noCombination);
   const limit = plan.matchLimit;
@@ -292,6 +422,8 @@ export function solve(request: Request, budgetMs = 1600): Result {
   // Only use this scratch vector during comparison. Accepted matches take
   // their own copy of the actual stats and preserve the original tiebreakers.
   const bestStats = stats.slice();
+  const screen = createRowScreen(draft, ranked);
+
   function visit(
     left: Plan,
     edits: number,
@@ -308,6 +440,24 @@ export function solve(request: Request, budgetMs = 1600): Result {
       return;
     }
     const last = matches.length === limit ? matches[limit - 1] : null;
+    // If the cutoff has achieved every goal and cannot be beaten on the
+    // earlier tiebreakers, a contender must reach them within its edit count.
+    if (
+      last &&
+      (ranked || ranking === "edits") &&
+      (ranking === "edits" ||
+        (ranking === "stat" &&
+          !last.collectionRolls &&
+          !last.lowTier &&
+          !last.overflow)) &&
+      goals.every((i) => last.stats[i] >= desired[i])
+    ) {
+      const budget = last.edits - edits;
+      if (budget < left.minEdits) return;
+      let possible = left.maxNet + EDIT_WEIGHT * budget;
+      for (const i of goals) possible += stats[i];
+      if (possible < goalTotal) return;
+    }
     // Once the cutoff meets every target, a stat-ranked build must at least
     // tie its capped priority stat. Check this before scanning other subsets.
     const minPriority =
@@ -366,10 +516,8 @@ export function solve(request: Request, budgetMs = 1600): Result {
         if (bestStats[priority] < minPriority) return;
       }
     }
-    // Keep equal scores in play until we can compare the actual item IDs.
-    if (
-      last &&
-      compareScore(
+    if (last) {
+      const order = compareScore(
         {
           missing,
           stats: bestStats,
@@ -384,9 +532,9 @@ export function solve(request: Request, budgetMs = 1600): Result {
               : Math.max(0, energy + left.maxEnergy),
         },
         score(last),
-      ) > 0
-    )
-      return;
+      );
+      if (order > 0 || (order === 0 && losesTie(stack, last))) return;
+    }
 
     if (leaf) {
       const ids = stack.map((r) => r.id);
@@ -418,7 +566,18 @@ export function solve(request: Request, budgetMs = 1600): Result {
       if (matches.length > limit) matches.pop();
       return;
     }
+    const survivors = last ? screen(left, last, stats) : undefined;
+    if (survivors === null) return;
     for (let k = 0; k < left.choices.length; k++) {
+      if (survivors) {
+        const bits = survivors[k >>> 5] & (-1 << (k & 31));
+        if (!bits) {
+          k |= 31;
+          continue;
+        }
+        // Jump to the first surviving choice without changing tie order.
+        k = (k & ~31) + 31 - Math.clz32(bits & -bits);
+      }
       if (
         ranked &&
         k % BLOCK === 0 &&
