@@ -56,9 +56,36 @@ it("samples wisp patterns in original UVs and armor channels in mapped UVs", () 
   bindDyes(material, new Texture(), new Texture());
   const shader = compile(material);
   expect(shader.vertexShader).toContain("vPatternUv = uv;");
-  expect(shader.fragmentShader).toContain("texture2D(starPattern, vPatternUv");
+  expect(shader.fragmentShader).toContain("vec2 uv = vPatternUv * 2.0;");
+  expect(shader.fragmentShader).toContain("textureGrad(starPattern, flow");
+  expect(shader.fragmentShader).toContain("if (dye.wisp * mask > 0.0)");
   expect(shader.fragmentShader).toContain("texture2D(dyeCodes, vMapUv)");
   expect(shader.fragmentShader).toContain("texture2D(gearChannels, vMapUv)");
+});
+
+it("shares phase across pieces and only runs for resolved wisp materials", () => {
+  const phase = { value: 0 };
+  const pattern = new Texture();
+  const ordinary = dye(0, 12);
+  const star = { ...ordinary, investment: 13, wisp: true };
+  for (const slots of [null, new Texture()]) {
+    const material = new MeshStandardMaterial();
+    const shade = bindDyes(material, new Texture(), slots, phase);
+    const { uniforms } = compile(material);
+    expect(uniforms.wispPhase).toBe(phase);
+    expect(uniforms.hasStarPattern.value).toBe(false);
+    const layers = layersFor(selectDyes([], [ordinary, star], [13]));
+    expect(layers.map((l) => l.wisp)).toEqual([0, 1, 0, 0, 0, 0]);
+    expect(shade(layers, null)).toBe(false);
+    expect(shade(layers, pattern)).toBe(true);
+    expect(uniforms.hasStarPattern.value).toBe(true);
+    expect(uniforms.starPattern.value).toBe(pattern);
+    const locked = layersFor(selectDyes([dye(0, 1, true)], [star], [13]));
+    expect(shade(locked, pattern)).toBe(false);
+    expect(uniforms.hasStarPattern.value).toBe(false);
+    expect(shade(layersFor([ordinary]), null)).toBe(false);
+    expect(uniforms.starPattern.value).toBeNull();
+  }
 });
 
 describe("armor dye selection", () => {
