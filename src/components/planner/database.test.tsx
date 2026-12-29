@@ -1008,6 +1008,18 @@ describe("Database item page", () => {
     ).toBe(true);
   });
 
+  it("keeps headings above desktop and touch perk pools in both viewers", () => {
+    const detail = readFileSync("src/components/planner/inspect.css", "utf8");
+    const preview = readFileSync("src/components/planner/database.css", "utf8");
+    expect(preview).toMatch(
+      /\.show-perks > div \{[^}]*flex-direction: column;/,
+    );
+    expect(detail).toMatch(/\.perk-column \{[^}]*flex-direction: column;/);
+    expect(detail).toMatch(/\.perk-column > small \{[^}]*top: 0;/);
+    expect(detail).toMatch(/\.perk-column > small \{[^}]*grid-row: 1;/);
+    expect(detail).toMatch(/\.perk-column > div \{[^}]*grid-row: 2;/);
+  });
+
   it("sizes fourteen perks for a small laptop", () => {
     const css = readFileSync("src/components/planner/inspect.css", "utf8");
     const block = css.slice(css.indexOf("(max-height: 860px)"));
