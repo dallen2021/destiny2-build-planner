@@ -1,8 +1,8 @@
+import type { SolverItem, SolverPlug } from "./solver-input";
 import { validRoll } from "./roll-validation";
 import type {
   CharacterSummary,
   NormalizedDestinyItem,
-  NormalizedPlug,
 } from "../destiny/inventory";
 
 export type Item = NormalizedDestinyItem;
@@ -86,10 +86,10 @@ export function baseDraft(
 
 // A missing row isn't an observed zero. Keep that distinction until we know
 // whether the caller needs a verified adjustment or just the known points.
-function normalizedStat(item: Pick<Item, "stats">, index: number) {
+function normalizedStat(item: Pick<SolverItem, "stats">, index: number) {
   const name = STATS[index];
   const hash = armorHashes[index];
-  let row: Item["stats"][number] | null = null;
+  let row: SolverItem["stats"][number] | null = null;
   for (const stat of item.stats) {
     if (stat.hash !== hash && stat.name !== name) continue;
     if (
@@ -109,18 +109,18 @@ function normalizedStat(item: Pick<Item, "stats">, index: number) {
 
 // The summary ranker supports legacy stats identified by normalized name.
 // Inferring a residual or simulating plugs also needs the exact stat hash.
-export function reportedStat(item: Pick<Item, "stats">, index: number) {
+export function reportedStat(item: Pick<SolverItem, "stats">, index: number) {
   const row = normalizedStat(item, index);
   return row?.hash === armorHashes[index] ? row.value : null;
 }
 
-function completeStats(item: Item) {
+function completeStats(item: SolverItem) {
   return STATS.every((_, index) => reportedStat(item, index) !== null);
 }
 
 // Vault instances have no Guardian context (Bungie-net/api#674). For a
 // plan, check the proposed wearer and loadout. Never authorize an action here.
-function armorRestriction(item: Item) {
+function armorRestriction(item: SolverItem) {
   const { state } = item;
   if (item.isEquipped) return null;
   if (state.notEquippable)
@@ -153,7 +153,7 @@ function armorRestriction(item: Item) {
     : "Bungie did not confirm equip eligibility";
 }
 
-export function planningIssue(item: Item, cls: number | null) {
+export function planningIssue(item: SolverItem, cls: number | null) {
   if (!item.itemInstanceId) return "Missing item instance";
   if (item.location === "postmaster") return "In the Postmaster";
   if (
@@ -208,7 +208,7 @@ export function swapIssue(
   return null;
 }
 
-export function values(item: Pick<Item, "stats">) {
+export function values(item: Pick<SolverItem, "stats">) {
   return STATS.map((_, index) => normalizedStat(item, index)?.value ?? 0);
 }
 export function plus(a: number[], b: number[]) {
@@ -217,7 +217,7 @@ export function plus(a: number[], b: number[]) {
 
 // Both equipped and preview totals require one unambiguous copy per slot.
 // Don't choose arbitrarily between conflicting sightings during a refresh.
-function armorBySlot(items: Item[]) {
+function armorBySlot<T extends SolverItem>(items: T[]) {
   const armor = items.filter((item) => item.kind === "armor");
   return SLOTS.map((slot) => {
     const matches = armor.filter((item) => item.slotName === slot);
@@ -239,7 +239,7 @@ function armorBySlot(items: Item[]) {
 export function equippedArmorStats(
   characterId: string,
   cls: number | null,
-  items: Item[],
+  items: SolverItem[],
 ) {
   const equipped = armorBySlot(
     items.filter((item) => item.isEquipped && item.characterId === characterId),
@@ -271,7 +271,7 @@ export function equippedArmorStats(
 // would carry a missing piece's points into every replacement and search.
 export function armorBaseline(
   character: Pick<CharacterSummary, "id" | "classType" | "stats">,
-  items: Item[],
+  items: SolverItem[],
 ) {
   const rows = equippedArmorStats(character.id, character.classType, items).map(
     (row, index) => {
@@ -364,11 +364,14 @@ export function armorGoalStatus(
 export type Option = { stats: number[]; mods: Mod[]; free: number | null };
 const tuning = "core.gear_systems.armor_tiering.plugs.tuning.mods";
 const general = "enhancements.v2_general";
+export function isStatSocket(s: Pick<SolverPlug, "category">) {
+  return s.category === tuning || s.category === general;
+}
 // The empty entry in Bungie's general stat plug set has no energyCost block.
-function emptyStatSocket(plug: NormalizedPlug) {
+function emptyStatSocket(plug: SolverPlug) {
   return plug.category === general && plug.plugHash === 1980618587;
 }
-function cost(plug: NormalizedPlug) {
+function cost(plug: SolverPlug) {
   const value =
     plug.cost ??
     (plug.category === tuning || emptyStatSocket(plug) ? 0 : undefined);
@@ -376,7 +379,7 @@ function cost(plug: NormalizedPlug) {
     ? value
     : undefined;
 }
-function hasContribution(plug: NormalizedPlug) {
+function hasContribution(plug: SolverPlug) {
   return (
     emptyStatSocket(plug) || STATS.some((name) => plug.changes?.[name] != null)
   );
@@ -384,14 +387,14 @@ function hasContribution(plug: NormalizedPlug) {
 
 // Enumerate only the changes supported by this instance. Fixed combat mods,
 // masterwork and the active stat plug are already included in ItemStats.
-export function options(item: Item, allowMods: boolean): Option[] {
+export function options(item: SolverItem, allowMods: boolean): Option[] {
   return armorOptions(item, allowMods);
 }
 
 // An inspector or restored build asks for just one assignment. The solver
 // enumerates all assignments using the same plug and energy checks.
 function armorOptions(
-  item: Item,
+  item: SolverItem,
   allowMods: boolean,
   requested?: Mod[],
 ): Option[] {
@@ -419,7 +422,7 @@ function armorOptions(
       !s.isEnabled ||
       !s.isVisible ||
       paid == null ||
-      ![tuning, general].includes(s.category ?? "") ||
+      !isStatSocket(s) ||
       !hasContribution(s)
     )
       continue;
@@ -482,7 +485,7 @@ export function modLabel(item: Item, m: Mod) {
     "Unavailable mod"
   );
 }
-export function setName(item: Item) {
+export function setName(item: SolverItem) {
   return item.inspector?.setBonus?.name ?? "";
 }
 export function bonuses(items: Item[]) {

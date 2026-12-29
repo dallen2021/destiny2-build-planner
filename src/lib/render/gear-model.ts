@@ -1,3 +1,4 @@
+import { paletteUrl } from "./gear-request";
 import * as THREE from "three";
 import { rigGeometry } from "./pose";
 import type { GearDye } from "./gear-asset-db";
@@ -12,7 +13,7 @@ import {
 export async function loadPalette(hash: string, signal: AbortSignal) {
   if (!/^\d{1,10}$/.test(hash) || Number(hash) > 0xffffffff)
     throw new Error("Invalid shader hash");
-  const response = await fetch("/api/render/gear/" + hash + "?format=dye1", {
+  const response = await fetch(paletteUrl(hash), {
     signal,
   });
   if (!response.ok) throw new Error("Shader unavailable");

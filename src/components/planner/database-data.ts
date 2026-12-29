@@ -6,6 +6,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { catalogDetail, catalogSearch } from "@/lib/planner/catalog";
+import type { CompactIndex } from "@/lib/planner/catalog-wire";
 import {
   catalogQuery,
   createCatalogSearch,
@@ -126,10 +127,12 @@ export function loadIndex() {
   return (fetching ??= (async () => {
     try {
       const res = await fetch(
-        "/api/destiny/catalog?index=" + encodeURIComponent(game.version),
+        "/api/destiny/catalog?index=" +
+          encodeURIComponent(game.version) +
+          "&format=rows1",
       );
       if (!res.ok) throw Error();
-      const index: CatalogIndex = await res.json();
+      const index: CatalogIndex | CompactIndex = await res.json();
       if (index.version !== game.version) throw Error();
       search = createCatalogSearch(index);
       waiting.forEach((listener) => listener());

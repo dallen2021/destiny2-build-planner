@@ -45,7 +45,12 @@ import {
   Undo2,
 } from "lucide-react";
 import type { DestinyInventoryApiPayload } from "@/lib/destiny/inventory";
-import { decodeInventory, inventoryAccept } from "@/lib/destiny/inventory-wire";
+import {
+  inventoryHeaders,
+  reconcileInventory,
+  type InventorySync,
+} from "@/lib/destiny/reconcile-inventory";
+import { sameSearch } from "@/lib/planner/solver-input";
 import type { DestinyMembership } from "@/lib/session/session";
 import { useItemTags } from "../destiny/use-item-tags";
 import { SAMPLE } from "@/lib/planner/sample";
@@ -234,7 +239,7 @@ type Work = {
 export function Planner(account: Account) {
   const [live, setLive] = useState<Data>();
   // The inventory on screen. A move is checked against this same one.
-  const accepted = useRef<Data>(undefined);
+  const accepted = useRef<InventorySync>(undefined);
   const [membership, setMembership] = useState(account.membership);
   const [busy, setBusy] = useState(!!account.membership);
   const [error, setError] = useState(
@@ -256,29 +261,38 @@ export function Planner(account: Account) {
     setBusy(true);
     setError("");
     try {
+      // A concurrent refresh may finish first. Resolve page references against
+      // the snapshot whose keys went out with this exact request.
+      const previous =
+        accepted.current?.data.membershipId === membership
+          ? accepted.current
+          : undefined;
       const res = await fetch(
         "/api/destiny/inventory?membership=" + encodeURIComponent(membership),
-        { cache: "no-store", headers: { Accept: inventoryAccept } },
+        { cache: "no-store", headers: inventoryHeaders(previous) },
       );
       if (res.status === 429)
         hold(1000 * (Number(res.headers.get("Retry-After")) || 30));
       const payload = await res.json();
       if (!res.ok) throw new Error(payload.error || "Inventory unavailable");
-      const json = decodeInventory(payload);
+      const received = reconcileInventory(payload, previous);
+      const json = received.data;
       if (!json.characters.length)
         throw new Error("No Guardians found on this account.");
       // Bungie can answer with an older copy than the one on screen. Whether
       // moves are allowed comes from our own server, so that part is new.
       const last = accepted.current;
-      const next: Data =
-        last?.membershipId === json.membershipId &&
-        newer(last?.mintedAt, json.mintedAt)
-          ? { ...last!, itemActions: json.itemActions }
-          : json;
+      const next =
+        last &&
+        last.data.membershipId === json.membershipId &&
+        last.data.membershipType === json.membershipType &&
+        newer(last.data.mintedAt, json.mintedAt)
+          ? { ...last, data: { ...last.data, itemActions: json.itemActions } }
+          : received;
       accepted.current = next;
-      setLive(next);
+      setLive(next.data);
       setStale(false);
-      return next;
+      return next.data;
     } catch (e) {
       setStale(true);
       setError(
@@ -693,6 +707,7 @@ function Workbench({
   const abilityKey = (sample ? "sample" : data.membershipId) + ":" + hero;
   const { chunk: abilityChunk, failed: abilityError } = useAbilityChunk(
     view === "planner",
+    panel === "subclass" || plan.abilities !== undefined,
   );
   // The draft holds the planned abilities. The rest is the editor's own undo.
   const abilityPlan = useMemo(
@@ -1213,7 +1228,7 @@ function Workbench({
       !!request &&
       searched !== data &&
       (!armorGoalStatus(statBaseline, plan).canOptimize ||
-        JSON.stringify(ask(plan, request.tryId)) !== JSON.stringify(request))
+        !sameSearch(ask(plan, request.tryId), request))
     );
   }
   function apply(m: Match) {

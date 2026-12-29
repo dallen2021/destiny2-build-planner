@@ -1,0 +1,130 @@
+import { isStatSocket, type Item } from "./model";
+import type { Request, SolverRequest } from "./search";
+
+type Plug = Item["sockets"][number]["reusablePlugs"][number];
+
+// Keep the solver's input structural. A new rule that starts using a field
+// absent from the worker message should fail at compile time.
+function mod(p: Plug): SolverPlug {
+  return {
+    index: p.index,
+    plugHash: p.plugHash,
+    category: p.category,
+    cost: p.cost,
+    changes: p.changes,
+    canInsert: p.canInsert,
+    isVisible: p.isVisible,
+    isEnabled: p.isEnabled,
+  };
+}
+
+export type SolverPlug = Pick<
+  Plug,
+  | "index"
+  | "plugHash"
+  | "category"
+  | "cost"
+  | "changes"
+  | "canInsert"
+  | "isVisible"
+  | "isEnabled"
+>;
+export type SolverItem = Pick<
+  Item,
+  | "id"
+  | "name"
+  | "icon"
+  | "kind"
+  | "itemHash"
+  | "itemInstanceId"
+  | "slotName"
+  | "location"
+  | "isEquipped"
+  | "characterId"
+  | "classType"
+  | "rarity"
+> & {
+  state: Pick<
+    Item["state"],
+    | "canEquip"
+    | "canTransfer"
+    | "cannotEquipReason"
+    | "transferStatus"
+    | "missingEquipUnlock"
+    | "notEquippable"
+  >;
+  stats: Pick<Item["stats"][number], "name" | "hash" | "value">[];
+  inspector?: {
+    energy?: { used: number; capacity: number } | null;
+    setBonus?: { name: string } | null;
+  } | null;
+  sockets: (SolverPlug & { reusablePlugs: SolverPlug[] })[];
+};
+
+// Do not prefilter candidates. The worker must see ambiguous copies, excluded
+// and equipped items as well as unowned previews, even on a trial search.
+export function solverInput(request: Request): SolverRequest {
+  const { allowMods } = request.draft;
+  return {
+    ...request,
+    items: request.items.map((item) => {
+      const { state, inspector } = item;
+      return {
+        id: item.id,
+        name: item.name,
+        icon: item.icon,
+        kind: item.kind,
+        itemHash: item.itemHash,
+        itemInstanceId: item.itemInstanceId,
+        slotName: item.slotName,
+        location: item.location,
+        isEquipped: item.isEquipped,
+        characterId: item.characterId,
+        classType: item.classType,
+        rarity: item.rarity,
+        state: {
+          canEquip: state.canEquip,
+          canTransfer: state.canTransfer,
+          cannotEquipReason: state.cannotEquipReason,
+          transferStatus: state.transferStatus,
+          missingEquipUnlock: state.missingEquipUnlock,
+          notEquippable: state.notEquippable,
+        },
+        stats: item.stats.map(({ hash, name, value }) => ({
+          hash,
+          name,
+          value,
+        })),
+        inspector: {
+          energy: inspector?.energy,
+          setBonus: inspector?.setBonus && { name: inspector.setBonus.name },
+        },
+        sockets:
+          allowMods && inspector?.energy
+            ? item.sockets.filter(isStatSocket).map((s) => ({
+                ...mod(s),
+                reusablePlugs: s.reusablePlugs.map(mod),
+              }))
+            : [],
+      };
+    }),
+  };
+}
+
+// The results UI still displays complete items from the submitted snapshot.
+// Skip identical references after a refresh but invalidate on any real change,
+// even to display data that the worker did not need.
+export function sameSearch(a: Request, b: Request) {
+  const { items: left, ...first } = a;
+  const { items: right, ...second } = b;
+  return (
+    left.length === right.length &&
+    JSON.stringify(first) === JSON.stringify(second) &&
+    (left === right ||
+      left.every(
+        (item, i) =>
+          item === right[i] ||
+          JSON.stringify(item) === JSON.stringify(right[i]),
+      ))
+  );
+}

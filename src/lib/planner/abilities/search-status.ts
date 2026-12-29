@@ -1,6 +1,6 @@
 import type { CharacterSummary } from "../../destiny/inventory";
 import { armorBaseline, armorGoalStatus, plus, STATS } from "../model";
-import type { Request } from "../search";
+import type { SolverRequest } from "../search";
 import { readAbilityDraft } from "./records";
 
 export type AbilitySource = {
@@ -17,7 +17,7 @@ export function abilitySearchStatus({
   cls,
   offset,
   abilitySource: source,
-}: Request):
+}: SolverRequest):
   | { offset: number[]; adjustmentDelta?: number[] }
   | { error: string } {
   const saved = readAbilityDraft(draft);

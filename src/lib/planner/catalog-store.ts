@@ -1,3 +1,4 @@
+import { packCatalog } from "./catalog-wire";
 import type { DatabaseSync } from "node:sqlite";
 import type { CatalogIndex } from "./catalog-search";
 import type { game, Scale } from "./gear";
@@ -47,6 +48,7 @@ export function populateStore(
   const meta = db.prepare("INSERT INTO metadata VALUES (?, ?)");
   meta.run("version", version);
   meta.run("index", JSON.stringify(index));
+  meta.run("rows1", JSON.stringify(packCatalog(index)));
   meta.run("definitions", JSON.stringify({ plugs, groups }));
   const insert = db.prepare("INSERT INTO items VALUES (?, ?, ?, ?)");
   items.forEach((item, i) =>
@@ -69,7 +71,7 @@ export function readStore(db: DatabaseSync, version: string) {
   );
   let definitions: Definitions | undefined;
   return {
-    indexJSON: () => get("index"),
+    indexJSON: (key: "index" | "rows1" = "index") => get(key),
     definitions: () =>
       (definitions ??= JSON.parse(get("definitions")) as Definitions),
     entry(hash: number): Entry | undefined {

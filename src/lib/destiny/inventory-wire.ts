@@ -23,7 +23,7 @@ type EncodedItem = Omit<
   masterwork: number | null;
 };
 
-type EncodedInventory = Omit<Inventory, "items"> & {
+export type EncodedInventory = Omit<Inventory, "items"> & {
   items: EncodedItem[];
   plugTable: NormalizedPlug[];
 };

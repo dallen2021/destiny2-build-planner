@@ -108,3 +108,41 @@ Pass coverage failures to `reviewVault`. It preserves known protections and with
 The [ability planning library](ability-planning.md) can evaluate a separate draft and suggest fragments. It shares the planner's definition version, stat order and rules for already installed gear choices. Use verified totals and only the selected gear to evaluate a plan. Load the library on demand.
 
 The armor solver holds selected ability choices fixed. See the [persistence and search contract](ability-planning.md#persistence-and-search-handoff) for attaching an ability plan, validating live artifact progression, and keeping the original armor offset separate from preview totals.
+
+## Keeping planning fast
+
+The UI keeps full item records for comparison, preview and applying a match.
+Send `solverInput(request)` to the worker. It retains the whole candidate pool,
+the equipped baseline, eligibility and set data. With mods enabled it also
+retains stat and tuning options, insertion rules and energy. When adding a
+solver rule, extend the narrow input if needed and compare both result sets.
+`sameSearch` skips unchanged references and compares changed rows including the
+display fields that an open result still uses.
+
+The Database client requests `format=rows1` with the pinned index version.
+The build writes both encodings to the server catalog for rolling upgrades.
+The compact rows share repeated labels, icons, facets and watermarks. A pool
+reference in two sockets still denotes two independent choices. Keep the
+legacy index URL and response stable.
+
+Inventory v2 is an optional representation for the current tab. Every refresh
+still authenticates, reads the profile and rebuilds the inventory. For a complete
+snapshot the server groups the compact items in pages of 64. A page key covers
+the account scope, manifest and language, entire plug table, page position and
+exact item JSON. A matching key lets the server omit that page and the shared
+table. The browser resolves references against the snapshot that made the
+request. It always takes current metadata from the response, including character
+stats, loadout protections and action availability, subject to the existing
+older-profile guard. Partial snapshots and inventories over 32 pages transfer
+in full. Older servers can answer with ordinary or v1 compact JSON.
+
+Keep snapshots and page keys in memory only. The page header is private.
+Never put it in a URL or logs, forward it to Bungie, or use it to authorize
+a move. Responses remain private and uncached.
+
+On Node 22, `npm test` checks catalog and worker message sizes, snapshot reuse
+and equivalence. `npm run build` also checks the actual home and worker chunks
+against raw and gzip budgets. Recheck the manifest reader on a Next.js upgrade.
+If a budget trips, compare the added modules or definitions with the previous
+build before changing the limit. For timings use the same device, viewport,
+public catalog and synthetic inventory, warm the code first and compare medians.
