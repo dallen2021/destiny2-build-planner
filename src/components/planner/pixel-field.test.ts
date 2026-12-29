@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createField } from "./pixel-field";
-import { looks, themes, type Theme } from "./pixel-scenes";
+import { looks, type Painted } from "./pixel-scenes";
 import { createShatter } from "./pixel-shatter";
 
-const make = (theme: Theme = "starfall") =>
+const ids = Object.keys(looks) as Painted[];
+const make = (theme: Painted = "starfall") =>
   createField({ scene: looks[theme].scene, cols: 120, rows: 80, focus: 45 });
 function draw(field: ReturnType<typeof make>, t = 0) {
   const pixels = new Uint32Array(field.cols * field.rows);
@@ -14,7 +15,7 @@ const differing = (a: Uint32Array, b: Uint32Array) =>
   a.reduce((n, v, i) => n + Number(v !== b[i]), 0);
 
 describe("pixel field", () => {
-  it.each(themes.map((t) => t.id))("draws %s in full, opaque color", (id) => {
+  it.each(ids)("draws %s in full, opaque color", (id) => {
     const { sky, world, motes } = looks[id].scene;
     for (const stops of [sky, world.colors, motes.colors])
       expect(stops).toMatch(/^#[0-9a-f]{6}( #[0-9a-f]{6})+$/);

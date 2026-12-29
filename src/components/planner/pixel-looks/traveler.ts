@@ -1,4 +1,5 @@
 import type { Look } from "../pixel-scenes";
+import { portalColors, portalPaint, portalPalette } from "./portal";
 
 const look: Look = {
   palette: [
@@ -6,8 +7,9 @@ const look: Look = {
     "#0a0e18 #1b2233 #333e55 #56637c #8090a8 #abb8c8 #d0d8e0 #ebeff2 #ffffff",
     "#120e18 #2b2530 #4b4149 #75675f #a8978a #d8c9b8",
     "#141030 #2a2154 #4b3c82",
+    ...portalPalette,
   ],
-  paint: `
+  paint: `${portalPaint}
 // A broken piece of shell: x is its light and y its coverage.
 vec2 shard(vec2 d, float r, float seed, float spin) {
   if (dot(d, d) > r * r * 2.6) return vec2(0);
@@ -45,6 +47,8 @@ vec3 scene(vec2 p) {
   c += stars(.6, 37., .5, 12., hex(0xffffff), hex(0xb8dcf0));
   // Light spills past the lit rim only.
   c += hex(0x3466a0) * glow(max(0., far - R), 7.) * max(0., .22 - dot(d / far, vec2(.44, .7)) * .36);
+  // The portal's light hangs behind the other rim.
+  c += hex(0x8c3c78) * glow(max(0., far - R), 26.) * smoothstep(-.1, 1., dot(d / far, vec2(.93, -.37))) * (.3 + tex(q + vec2(t * .2, 0), 90.).r * .5);
   }
   vec3 sun = normalize(vec3(-.5, -.74, .32));
   if (far < R + .6) {
@@ -93,6 +97,7 @@ vec3 scene(vec2 p) {
     }
     // Torn lips catch the sun.
     shell = mix(shell, hex(0xffffff), glow(open + 1., .9) * .5 * day);
+    shell = pierced(shell, d - vec2(11, 20), vec2(68, 64));
     // Blue light from below fills the night side, brightest at the rim.
     float rim = pow(1. - n.z, 3.);
     shell += hex(0x3466a0) * rim * smoothstep(-.1, .9, n.y * .8 + n.x * .5) * .75;
@@ -137,6 +142,7 @@ vec3 scene(vec2 p) {
       sun: [-0.44, -0.7],
       belts: 0.04,
       glow: 0.16,
+      portal: { x: 11, y: 20, w: 68, h: 64, colors: portalColors },
     },
     motes: {
       colors: "#d0d8e0 #8090a8 #6ea2cf",

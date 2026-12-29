@@ -78,6 +78,25 @@ it("previews on focus, reverts on Escape and saves only a confirmed selection", 
   expect(localStorage.getItem("d2bp:theme")).toBe("red-sands");
 });
 
+it.each([
+  ["black", "Black", "rgb(0, 0, 0)"],
+  ["dark-blue", "Dark blue", "rgb(14, 24, 40)"],
+])("fills %s with one color and draws no frames", (id, label, color) => {
+  const frames = vi.fn(() => 1);
+  vi.stubGlobal("requestAnimationFrame", frames);
+  act(() => root.render(<Picker />));
+  act(() => button("Themes").click());
+  expect(button(label).closest('[aria-label="Simple"]')).not.toBeNull();
+  act(() => button(label).click());
+  expect(localStorage.getItem("d2bp:theme")).toBe(id);
+  frames.mockClear();
+  act(() => root.render(<Horizon theme={id as Theme} moving />));
+  const sky = document.querySelector<HTMLElement>(".horizon")!;
+  expect(sky.style.background).toBe(color);
+  expect(sky.childElementCount).toBe(0);
+  expect(frames).not.toHaveBeenCalled();
+});
+
 it("still switches scenes when storage is unavailable", () => {
   vi.stubGlobal("localStorage", undefined);
   act(() => root.render(<Picker />));
@@ -467,7 +486,7 @@ it("shows a picture and a name for every scene in the picker", () => {
   act(() => root.render(<Picker />));
   act(() => button("Themes").click());
   const tiles = document.querySelectorAll(".theme-panel button[aria-pressed]");
-  expect(tiles).toHaveLength(10);
+  expect(tiles).toHaveLength(13);
   for (const tile of tiles) {
     expect(tile.querySelector("canvas.pixel-thumb")).not.toBeNull();
     expect(tile.textContent).not.toBe("");

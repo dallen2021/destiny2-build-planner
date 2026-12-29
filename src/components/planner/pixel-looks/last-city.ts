@@ -1,4 +1,5 @@
 import type { Look } from "../pixel-scenes";
+import { portalColors, portalPaint, portalPalette } from "./portal";
 
 const look: Look = {
   palette: [
@@ -8,8 +9,9 @@ const look: Look = {
     "#33252f #644746 #9f715c #dda878",
     "#3a0f18 #7a1c22 #b8352e #e2604a",
     "#2f7f92 #a8ecea",
+    ...portalPalette,
   ],
-  paint: `
+  paint: `${portalPaint}
 const vec2 SUN = vec2(39., 103.);
 // Cumulus: x is coverage and y is how much sun it catches.
 vec2 puffs(vec2 p, float period, float cut, float seed) {
@@ -83,6 +85,7 @@ vec3 scene(vec2 p) {
       hull = mix(hull, hex(0x9f715c), day * step(.6, rib) * room);
       shell = mix(shell, hull, bare);
     }
+    shell = pierced(shell, d - vec2(19, 13), vec2(29, 34));
     // City glow from below, then haze.
     shell = mix(shell, hex(0xcf8f8e), smoothstep(.35, 1., n.y) * .34 + .06);
     c = mix(c, shell, edge(R - far));
@@ -253,6 +256,7 @@ vec3 scene(vec2 p) {
       sun: [0.8, 0.2],
       belts: 0.05,
       glow: 0.3,
+      portal: { x: 19, y: 13, w: 29, h: 34, colors: portalColors },
     },
     land: {
       colors: "#070912 #121728 #232a42 #644746 #9f715c",
