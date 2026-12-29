@@ -170,6 +170,32 @@ describe("browser Database search", () => {
     expect(run("", ["onetwo"], "").count).toBe(0);
     expect(run("", ["one", "one", "one"], "").count).toBe(0);
   });
+  it("switches between browsing, perk filters and text search without leaking matches", () => {
+    const [first, second] = data.items;
+    const items = [
+      { ...first, name: "Trust", type: "Hand Cannon", pools: [0, 0] },
+      { ...second, name: "Trustee", type: "Scout Rifle", pools: [0, 1] },
+    ];
+    const run = createCatalogSearch({
+      version: "fixture",
+      pools: ["firefly", "rapidhit"],
+      items,
+    });
+    expect(run("", [], "", 1, 1).results[0]).not.toHaveProperty("pools");
+    expect(
+      run("", ["Firefly", "Firefly"], "").results.map((r) => r.name),
+    ).toEqual(["Trust"]);
+    expect(
+      run("type:scout", ["Rapid Hit"], "").results.map((r) => r.name),
+    ).toEqual(["Trustee"]);
+    expect(run("type:hand", ["Rapid Hit"], "").count).toBe(0);
+    expect(run("  ", ["---"], "").count).toBe(0);
+    expect(run("", [], "").count).toBe(2);
+    expect(items.map((item) => item.pools)).toEqual([
+      [0, 0],
+      [0, 1],
+    ]);
+  });
   it("retains the public input limits and trims empty perk choices", () => {
     const q = "a".repeat(120);
     expect(

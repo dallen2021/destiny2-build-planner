@@ -103,6 +103,27 @@ it("round trips sparse sockets, flags, missing definitions and instance IDs", ()
   expect(JSON.stringify(data)).toBe(raw);
 });
 
+it("shares the installed variant without sharing that socket's alternatives", () => {
+  const data = fixture();
+  const [a, b] = data.items.map((item) => item.sockets[0]);
+  b.isEnabled = a.isEnabled;
+  b.reusablePlugs.pop();
+  b.reusablePlugHashes.pop();
+  const wire = encodeInventory(data);
+  const [first, second] = wire.items.map((item) => item.sockets[0]);
+  expect(first[0]).toBe(second[0]);
+  expect(first).toHaveLength(4);
+  expect(second).toHaveLength(3);
+  for (const plug of wire.plugTable) {
+    expect(plug).not.toHaveProperty("reusablePlugs");
+    expect(plug).not.toHaveProperty("reusablePlugHashes");
+  }
+  const decoded = decodeInventory(JSON.parse(JSON.stringify(wire)));
+  expect(decoded.items.map((item) => item.sockets[0])).toEqual(
+    JSON.parse(JSON.stringify([a, b])),
+  );
+});
+
 it("keeps every response self-contained across concurrent memberships and versions", () => {
   const original = encodeInventory(fixture());
   const updated = encodeInventory({
