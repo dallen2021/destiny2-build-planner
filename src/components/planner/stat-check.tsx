@@ -18,8 +18,25 @@ type GoalStatus = ReturnType<typeof armorGoalStatus>;
 // of armor have readings for the stat.
 export const unproven = (rows: StatRows | undefined, i: number) =>
   !!rows && unverifiedStat(rows[i]);
+// Without a reading from any chosen piece there is no number to show.
 export const shownStat = (n: number, rows: StatRows | undefined, i: number) =>
-  (unproven(rows, i) ? "~" : "") + n;
+  rows?.[i].unverifiedDraftSlots?.length === SLOTS.length
+    ? "—"
+    : (unproven(rows, i) ? "~" : "") + n;
+// A target is only met or missed by a proven number.
+export const targetState = (
+  n: number,
+  target: number,
+  rows: StatRows | undefined,
+  i: number,
+) =>
+  !target
+    ? undefined
+    : unproven(rows, i)
+      ? "unknown"
+      : n < target
+        ? "missed"
+        : "met";
 // The sum of one armor piece. Only six readings make a total.
 export function pieceTotal(readings: (number | null)[]) {
   const known = readings.filter((n) => n !== null);

@@ -429,6 +429,10 @@
   background: #f7fbff;
   color: #0a121d;
 }
+.planner .tile-marks .changed {
+  background: var(--ice);
+  color: #0a121d;
+}
 /* A gold strip as on a masterworked item in game, so the state has a shape and
    not only a rim color. Its name is in the label. */
 .planner .tile-mw {

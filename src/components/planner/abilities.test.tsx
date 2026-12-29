@@ -440,8 +440,8 @@ describe("the subclass editor", () => {
       false,
     );
     await press(/^Warlock/);
-    await until(() => find("Plan abilities · Shadebinder"));
-    await press("Plan abilities · Shadebinder");
+    await until(() => find(/^Subclass · Shadebinder/));
+    await press(/^Subclass · Shadebinder/);
     const before = [stat("Health"), stat("Super"), stat("Melee")].map(Number);
     await press(/^Fragment 1/);
     await look("Whisper of Hunger");
@@ -461,7 +461,7 @@ describe("the subclass editor", () => {
     expect(stat("Melee")).toBe(before[2] - 20 + "−20");
     await back();
     await refresh([...items]);
-    await press("Plan abilities · Shadebinder");
+    await press(/^Subclass · Shadebinder/);
     expect(stat("Melee")).toBe(before[2] - 20 + "−20");
   });
 });
@@ -479,11 +479,11 @@ describe("fragment suggestions", () => {
       false,
     );
     await press(/^Warlock/);
-    await until(() => find("Plan abilities · Shadebinder"));
+    await until(() => find(/^Subclass · Shadebinder/));
     await press("Edit targets");
     await type('[aria-label="Health minimum"]', "200");
     await press("Set targets");
-    await press("Plan abilities · Shadebinder");
+    await press(/^Subclass · Shadebinder/);
     await press("Suggest fragments");
   }
   it("previews one change, keeps what is there and can be undone", async () => {
@@ -695,7 +695,7 @@ describe("advice", () => {
     expect(card("Weighted Throwing Knife")).toBeUndefined();
     await back();
     await refresh(trust(trait));
-    await press("Plan abilities · Gunslinger");
+    await press(/^Subclass · Gunslinger/);
     await tab("Advice");
     expect(card("Weighted Throwing Knife")).toContain("ignite");
     expect(card("Weighted Throwing Knife")).toContain("On Trust");
@@ -709,7 +709,7 @@ describe("advice", () => {
       false,
     );
     // The sample Hunter wears Celestial Nighthawk, which wants Golden Gun.
-    await press("Plan abilities · Gunslinger");
+    await press(/^Subclass · Gunslinger/);
     await choose(/^Super/, "Blade Barrage");
     expect(status()).toContain("1 mismatch");
     await back();
@@ -1093,22 +1093,39 @@ describe("a plan next to the rest of the planner", () => {
     await start(setup());
     await back();
     await refresh(wearing(subclass(prismatic)));
-    expect(find("Plan abilities · Prismatic Hunter")).toBeDefined();
-    await press("Plan abilities · Prismatic Hunter");
+    expect(find(/^Subclass · Prismatic Hunter/)).toBeDefined();
+    await press(/^Subclass · Prismatic Hunter/);
     await choose(/^Super/, "Storm's Edge");
     await back();
     await refresh(setup());
     expect(find(/^Subclass · Prismatic Hunter · Planned/)).toBeDefined();
-    await press("Plan abilities · Prismatic Hunter");
+    await press(/^Subclass · Prismatic Hunter/);
     expect(button(/^Super/).textContent).toContain("Storm's Edge");
+  });
+  it("shows what the subclass holds in its one tile", async () => {
+    await planned();
+    const tile = document.querySelector(".subclass-slot")!;
+    const group = (name: string) =>
+      tile.querySelector(`[data-group="${name}"]`)!.textContent;
+    expect(group("Super")).toMatch(/^Super: ./);
+    expect(group("Abilities")).toContain("Healing Grenade");
+    expect(group("Aspects")).toMatch(/^Aspects: ./);
+    expect(group("Fragments")).toMatch(/^Fragments 5 of \d/);
+    expect(group("Artifact")).toContain("picks");
+    // The advice below no longer names the subclass a second time.
+    expect(
+      Array.from(document.querySelectorAll("button, h2, h3, strong")).filter(
+        (e) => e.textContent === "Gunslinger",
+      ),
+    ).toHaveLength(1);
   });
   it("keeps one plan per Guardian", async () => {
     await planned();
     await press(new RegExp("^" + titan.className));
-    await until(() => find("Plan abilities · Striker"));
+    await until(() => find(/^Subclass · Striker/));
     expect(find(/^Subclass · Striker/)!.textContent).not.toContain("Planned");
     await press(new RegExp("^" + hunter.className));
-    await press("Plan abilities · Gunslinger");
+    await press(/^Subclass · Gunslinger/);
     expect(button(/^Grenade/).textContent).toContain("Healing Grenade");
   });
   it("survives other views, and goes with a save and a search", async () => {
@@ -1139,7 +1156,7 @@ describe("a plan next to the rest of the planner", () => {
     );
     expect(asked!.abilitySource).toBeDefined();
     await press("Close");
-    await press("Plan abilities · Gunslinger");
+    await press(/^Subclass · Gunslinger/);
     expect(button(/^Grenade/).textContent).toContain("Healing Grenade");
   });
   it("counts fragment stats once in the totals, and Undo takes them back", async () => {
@@ -1155,7 +1172,7 @@ describe("a plan next to the rest of the planner", () => {
       false,
     );
     await press(/^Warlock/);
-    await until(() => find("Plan abilities · Shadebinder"));
+    await until(() => find(/^Subclass · Shadebinder/));
     const all = () =>
       STATS.map((stat) =>
         Number(
@@ -1165,7 +1182,7 @@ describe("a plan next to the rest of the planner", () => {
         ),
       );
     const before = all();
-    await press("Plan abilities · Shadebinder");
+    await press(/^Subclass · Shadebinder/);
     await press("Remove Whisper of Conduction");
     await back();
     const fragment = Object.values(catalog.plugs).find(

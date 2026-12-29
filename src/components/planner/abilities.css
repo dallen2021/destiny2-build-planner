@@ -1,7 +1,6 @@
 /* The ability planner: the band on the build page and the full screen view.
    The tint follows the element. State always has text or a glyph as well. */
-.planner
-  :where(.intel, .ability-screen, .subclasses button, .element, .keyword) {
+.planner :where(.ability-screen, .subclasses button, .element, .keyword) {
   --tint: #d9e2f0;
 }
 .planner [data-element="arc"] {
@@ -321,22 +320,13 @@
 
 /* The band on the build page */
 .planner :is(.intel, .intel-wait) {
-  min-height: 268px;
+  min-height: 200px;
   margin: 4px 0 28px;
 }
 .planner .intel {
-  display: grid;
-  grid-template-columns: minmax(250px, 300px) minmax(0, 1fr);
-  gap: 20px clamp(20px, 2.4vw, 44px);
   padding: 18px 20px 20px;
   border: 1px solid var(--line);
-  background:
-    radial-gradient(
-      ellipse 420px 300px at 0 0,
-      color-mix(in srgb, var(--tint) 20%, transparent),
-      transparent
-    ),
-    #0c121cf2;
+  background: #0c121cf2;
 }
 .planner .intel-wait {
   display: grid;
@@ -345,71 +335,9 @@
 }
 .planner .intel-empty {
   display: grid;
-  grid-column: 1 / -1;
   align-content: center;
   justify-items: start;
   gap: 10px;
-}
-.planner .intel-plan {
-  display: grid;
-  align-content: start;
-  gap: 14px;
-}
-.planner .intel-subclass {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  text-align: left;
-}
-.planner .intel-subclass .glyph {
-  width: 64px;
-}
-.planner .intel-subclass > span:nth-child(2) {
-  display: grid;
-  flex: 1;
-}
-.planner .intel-subclass small {
-  color: var(--soft);
-}
-.planner .intel-subclass strong {
-  font: 600 25px/1.1 var(--display);
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-}
-.planner .intel-subclass:hover strong {
-  color: var(--gold-bright);
-}
-.planner .intel-kit {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.planner .intel-kit li {
-  position: relative;
-}
-.planner .intel-kit .glyph {
-  width: 34px;
-}
-.planner .intel-kit li[data-role="super"] .glyph {
-  border-color: var(--tint);
-}
-.planner .intel dl {
-  display: flex;
-  gap: 26px;
-}
-.planner .intel dt {
-  color: var(--soft);
-  font-size: 12.5px;
-}
-.planner .intel dd {
-  display: flex;
-  align-items: center;
-  min-height: 24px;
-  font-weight: 560;
-}
-.planner .intel dd .text-link {
-  min-height: 24px;
-  gap: 3px;
 }
 .planner .intel-stats {
   display: flex;
@@ -434,6 +362,35 @@
   flex: 1;
   gap: 0 14px;
   white-space: nowrap;
+}
+
+/* Inside the subclass tile. */
+.planner .kit-group {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+}
+.planner .kit-group > span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  font-weight: 560;
+}
+.planner .kit-group > span > span {
+  position: relative;
+}
+.planner .kit-group small,
+.planner .kit-note {
+  color: var(--soft);
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+.planner .kit-note {
+  flex-basis: 100%;
+}
+.planner .kit-group .glyph {
+  width: 26px;
+  font-size: 11px;
 }
 
 /* Full screen */
@@ -1443,9 +1400,6 @@
 /* ability-parts.tsx opens the choices in a sheet at this width. */
 @media (max-width: 940px) {
   .planner .ability-body > .ability-columns {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .planner .intel {
     grid-template-columns: minmax(0, 1fr);
   }
 }

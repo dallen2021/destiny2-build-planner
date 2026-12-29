@@ -1,5 +1,11 @@
 /* eslint-disable @next/next/no-img-element -- Bungie PNG layers are already sized and served from their CDN. */
-import { shownStat, unproven, whyUnproven, type StatRows } from "./stat-check";
+import {
+  shownStat,
+  targetState,
+  unproven,
+  whyUnproven,
+  type StatRows,
+} from "./stat-check";
 import {
   useEffect,
   useEffectEvent,
@@ -16,7 +22,9 @@ import {
   ChevronsUp,
   Hammer,
   LockKeyhole,
+  Pencil,
   Pin,
+  Triangle,
   X,
 } from "lucide-react";
 import { STATS, type Item } from "@/lib/planner/model";
@@ -68,7 +76,18 @@ export function statesBeyond(item: Item, place: string) {
     .filter((state) => state.toLowerCase() !== said)
     .join(" · ");
 }
-export function Icon({ item, small }: { item: Item; small?: boolean }) {
+export function Icon({
+  item,
+  small,
+  worn = item.isEquipped,
+  changed,
+}: {
+  item: Item;
+  small?: boolean;
+  // Off for a piece that another Guardian has equipped.
+  worn?: boolean;
+  changed?: boolean;
+}) {
   const layers = item.iconLayers;
   const { masterworked, locked, crafted, enhanced } = item.state;
   return (
@@ -76,7 +95,7 @@ export function Icon({ item, small }: { item: Item; small?: boolean }) {
       className={"tile-icon" + (small ? " small" : "")}
       data-rarity={item.rarity?.toLowerCase()}
       data-masterwork={masterworked || undefined}
-      title={itemStates(item)}
+      title={[item.rarity, itemStates(item)].filter(Boolean).join(" · ")}
     >
       <GameImage
         path={item.icon}
@@ -99,11 +118,20 @@ export function Icon({ item, small }: { item: Item; small?: boolean }) {
               <LockKeyhole size={11} />
             </span>
           )}
-          {(item.isEquipped || crafted || enhanced) && (
+          {(worn || changed || crafted || enhanced) && (
             <span className="tile-marks">
-              {item.isEquipped && (
+              {worn && (
                 <span className="on" role="img" aria-label="Equipped">
                   <Check size={11} strokeWidth={3.5} />
+                </span>
+              )}
+              {changed && (
+                <span
+                  className="changed"
+                  role="img"
+                  aria-label="Changed in draft"
+                >
+                  <Pencil size={11} strokeWidth={3} />
                 </span>
               )}
               {crafted && (
@@ -244,6 +272,7 @@ export function StatBar({
     <div
       className="stat-lines"
       data-ranked={priorities?.some(Boolean) || undefined}
+      data-targets={targets.some(Boolean) || undefined}
     >
       {order.map((i) => {
         const name = STATS[i];
@@ -253,7 +282,8 @@ export function StatBar({
         const target = targets[i];
         const rank = priorities?.[i] ?? 0;
         const unknown = unproven(rows, i);
-        const short = !unknown && target > n;
+        const state = targetState(n, target, rows, i);
+        const value = shownStat(n, rows, i);
         const why = unknown && "Armor only: " + whyUnproven(rows[i]) + ".";
         return (
           <button
@@ -261,11 +291,16 @@ export function StatBar({
             onClick={edit}
             aria-label={
               name +
-              (unknown ? " about " : " ") +
-              n +
-              " of 200, " +
+              (value === "—"
+                ? " unknown, "
+                : (unknown ? " about " : " ") + n + " of 200, ") +
               (why ? "not verified. " + why + " Target " : "target ") +
               target +
+              (state === "missed"
+                ? ", missed by " + (target - n)
+                : state === "met"
+                  ? ", met"
+                  : "") +
               (diff ? ", " + (diff > 0 ? "+" : "") + diff : "") +
               (rank ? ", rank " + rank : "") +
               ". Edit targets"
@@ -276,7 +311,7 @@ export function StatBar({
               (target ? " Target " + target + "." : " No target.")
             }
             className="stat-row"
-            data-short={short || undefined}
+            data-short={state === "missed" || undefined}
             data-estimate={unknown || undefined}
           >
             <StatIcon index={i} />
@@ -293,7 +328,19 @@ export function StatBar({
               />
               {target > 0 && <b style={{ left: target / 2 + "%" }} />}
             </span>
-            <strong>{shownStat(n, rows, i)}</strong>
+            <span className="stat-value">
+              <strong>{value}</strong>
+              {target > 0 && <span className="stat-goal"> / {target}</span>}
+            </span>
+            <span className="stat-state" data-state={state}>
+              {state === "met" ? (
+                <Check size={14} strokeWidth={3} />
+              ) : state === "missed" ? (
+                <Triangle size={12} strokeWidth={3} />
+              ) : (
+                state && "?"
+              )}
+            </span>
             <small className={diff > 0 ? "positive" : "negative"}>
               {diff ? (diff > 0 ? "+" : "−") + Math.abs(diff) : ""}
             </small>
@@ -316,6 +363,8 @@ export function GearSlot({
   status,
   tags = [],
   marks,
+  glyph,
+  worn,
 }: {
   item?: Item;
   slot: string;
@@ -331,12 +380,21 @@ export function GearSlot({
   tags?: ItemTag[];
   // Tag and Champion icons, and the gear tier.
   marks?: { line: ReactNode; tier: ReactNode; champion?: string };
+  glyph?: ReactNode;
+  // This Guardian has it equipped.
+  worn?: boolean;
 }) {
   // "Kinetic" and "Energy" name a slot. The damage type of a weapon can differ.
   const label = slot.replace(" Weapons", " slot");
   const element = item?.damageType.name && item.damageType.name + " damage";
   // The group already says these are weapons. Their type tells more.
   const kind = item?.kind === "weapon" && item.family;
+  const states =
+    item &&
+    itemStates(item).replace(
+      /^Equipped/,
+      worn ? "Equipped" : "Equipped on another Guardian",
+    );
   return (
     <div className="slot" data-active={active || undefined}>
       <button
@@ -350,7 +408,8 @@ export function GearSlot({
           " · " +
           (item?.name ?? issue?.name ?? "Choose gear") +
           (issue ? " · " + issue.note : "") +
-          (item ? " · " + itemStates(item) : "") +
+          (states ? " · " + states : "") +
+          (item?.rarity ? " · " + item.rarity : "") +
           (item?.power != null ? " · " + item.power + " Power" : "") +
           (kind ? " · " + kind : "") +
           (item?.gearTier ? " · Tier " + item.gearTier : "") +
@@ -368,7 +427,7 @@ export function GearSlot({
       >
         {item ? (
           <span className="slot-art">
-            <Icon item={item} />
+            <Icon item={item} worn={worn} changed={status === "Draft"} />
             {marks?.tier}
           </span>
         ) : (
@@ -411,6 +470,7 @@ export function GearSlot({
         aria-label={"Browse " + slot}
         title={"Change " + label}
       >
+        {glyph}
         <ArrowLeftRight size={15} />
       </button>
     </div>
@@ -449,11 +509,14 @@ export function Subclass({
   item,
   planned,
   onPick,
+  children,
 }: {
   item?: Item;
   // Set once the user has planned abilities, also for the same subclass.
   planned?: { name: string; icon: string | null };
   onPick: () => void;
+  // What the subclass holds, once the ability catalog is there.
+  children?: ReactNode;
 }) {
   const { name, icon } = planned ?? item ?? { name: "Choose one", icon: null };
   return (
@@ -464,8 +527,9 @@ export function Subclass({
         "Subclass · " +
         name +
         (planned ? " · Planned" : "") +
-        " · Plan abilities"
+        " · Edit abilities"
       }
+      aria-describedby="subclass-kit"
     >
       <span className="subclass-face">
         <GameImage path={icon} />
@@ -474,6 +538,13 @@ export function Subclass({
         <small>Subclass</small>
         <strong>{name}</strong>
         {planned && <em>Planned</em>}
+      </span>
+      <span className="subclass-edit">
+        <Pencil size={15} aria-hidden="true" />
+        Edit
+      </span>
+      <span className="subclass-kit" id="subclass-kit">
+        {children}
       </span>
     </button>
   );

@@ -388,6 +388,25 @@ body:has(.planner) main {
   font-size: 12.5px;
 }
 
+/* The title keeps to two lines, so a long name leaves the Guardian its room. */
+@media (min-width: 1101px) {
+  .planner .build-title {
+    flex-wrap: nowrap;
+  }
+  .planner .build-title > :not(.project-name) {
+    flex: none;
+  }
+  .planner .project-name h1 {
+    display: -webkit-box;
+    overflow: hidden;
+    text-wrap: wrap;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .planner .project-name[data-long] h1 {
+    font-size: 28px;
+  }
+}
 @media (min-width: 1001px) and (max-width: 1100px) {
   .planner .planner-top nav svg {
     display: none;

@@ -2,6 +2,8 @@
 
 import Image from "next/image";
 import { Stage3D } from "./stage3d";
+import { SlotGlyph, SlotGlyphFilter } from "./planner-view";
+import { GlyphFilter } from "./type-icon";
 import { Themes, useBackground } from "./horizon";
 import "@fontsource/barlow-condensed/latin-500.css";
 import "@fontsource/barlow-condensed/latin-600.css";
@@ -103,6 +105,7 @@ import {
   provenTargets,
   shownStat,
   StatEvidence,
+  targetState,
   unproven,
 } from "./stat-check";
 import { SavedBuilds } from "./saved-builds";
@@ -1331,6 +1334,8 @@ function Workbench({
         item={item}
         slot={s}
         active={slot === s}
+        glyph={<SlotGlyph slot={s} item={item} />}
+        worn={!!item && baseline.selected[s] === item.id}
         pinned={!!item && draft.pins.includes(item.id)}
         tags={item && tagOrder(tagMap[item.id])}
         marks={
@@ -1432,9 +1437,20 @@ function Workbench({
       },
     };
   }
+  const kit = {
+    classType: character.classType,
+    subclass,
+    manifestVersion: data.manifestVersion,
+    progress: character.artifactProgress,
+    gear: checked,
+    mods: result.active.mods,
+    state: abilityPlan,
+  };
   // Keyed, so crossing the phone width moves these and keeps focus.
   const stage = (
     <div key="stage" className="stage">
+      <GlyphFilter />
+      <SlotGlyphFilter />
       <Stage3D
         key={hero}
         theme={background.active}
@@ -1457,7 +1473,9 @@ function Workbench({
               : undefined
           }
           onPick={() => openAbilities("subclass")}
-        />
+        >
+          {abilityChunk && <abilityChunk.SubclassKit {...kit} />}
+        </Subclass>
         <h2>Weapons</h2>
         {WEAPONS.map(renderSlot)}
       </section>
@@ -1474,8 +1492,8 @@ function Workbench({
           <span
             key={i}
             data-short={
-              (!unproven(statRows, i) && points[i] < draft.targets[i]) ||
-              undefined
+              targetState(points[i], draft.targets[i], statRows, i) ===
+                "missed" || undefined
             }
             data-estimate={unproven(statRows, i) || undefined}
           >
@@ -1848,7 +1866,8 @@ function Workbench({
                 <div className="build-title">
                   <button
                     className="project-name"
-                    title="Rename build"
+                    data-long={draft.name.length > 26 || undefined}
+                    title={"Rename build · " + draft.name}
                     onClick={() => {
                       edit(draft.name);
                       setPanel("rename");
@@ -2180,20 +2199,14 @@ function Workbench({
         {abilityChunk ? (
           <abilityChunk.Abilities
             key={abilityKey}
+            {...kit}
             band={view === "planner"}
-            classType={character.classType}
-            subclass={subclass}
-            manifestVersion={data.manifestVersion}
-            progress={character.artifactProgress}
-            gear={checked}
-            mods={result.active.mods}
             totals={{
               points: totals(checked, result.active, offset),
               rows: verifiedRows,
               gear: checked,
             }}
             goals={abilityGoals}
-            state={abilityPlan}
             problem={abilityProblem}
             change={changeAbilities}
             tab={panel === "subclass" ? abilityTab : null}

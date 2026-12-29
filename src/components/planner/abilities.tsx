@@ -14,7 +14,6 @@ import type { ArmorGoals, Draft, Item } from "@/lib/planner/model";
 import "./abilities.css";
 import {
   artifact,
-  elementOf,
   evidenceFor,
   freshPlan,
   plannedTotals,
@@ -39,7 +38,7 @@ import { order } from "@/lib/planner/gear";
 
 // This file is the entry of a separate chunk. It brings the ability catalog,
 // so planner.tsx loads it on demand and passes everything it needs.
-type Props = {
+type Kit = {
   classType: number | null;
   // The equipped subclass and the gear come from the same inventory refresh.
   subclass?: Item;
@@ -48,11 +47,13 @@ type Props = {
   progress?: ArtifactProgress;
   gear: Item[];
   mods: Draft["mods"];
+  state?: Abilities;
+};
+type Props = Kit & {
   totals: Totals;
   goals: ArmorGoals;
   // Why the draft’s totals and searches can’t count the plan.
   problem?: string;
-  state?: Abilities;
   change: (update: (from: Abilities) => Abilities) => void;
   // The open tab of the full screen planner.
   tab: AbilityTab | null;
@@ -67,32 +68,16 @@ type Props = {
 export { abilitySource, AbilitySummary };
 export const subclassInfo = (hash: number) => catalog.subclasses[hash];
 
-export function Abilities({
+// The planned abilities, or the equipped ones until something is planned.
+function useSetup({
   classType,
   subclass: item,
   manifestVersion,
   progress,
   gear,
   mods,
-  totals,
-  goals,
-  problem,
   state = untouched,
-  change,
-  tab,
-  open,
-  close,
-  editGoals,
-  band,
-  recheck,
-}: Props) {
-  const [said, say] = useState("");
-  const advice = useRef<HTMLDivElement>(null);
-  // On the build page, Undo can go together with the last change.
-  useEffect(() => {
-    if (said && document.activeElement === document.body)
-      advice.current?.focus({ preventScroll: true });
-  }, [said, state.past]);
+}: Kit) {
   const equipped = useMemo(() => {
     const plan = item && readEquippedSubclass(item, manifestVersion);
     return plan
@@ -129,11 +114,118 @@ export function Abilities({
     }),
     [classType, gear, mods, item, manifestVersion, setup?.points, progress],
   );
-  const find = useMemo(() => evidenceFor(context), [context]);
   const evaluation = useMemo(
     () => setup && evaluatePlan(setup.plan, context),
     [setup, context],
   );
+  return { equipped, setup, context, evaluation };
+}
+
+// What the subclass holds, inside its tile on the build page.
+const groups = [
+  ["Super", ["super"]],
+  [
+    "Abilities",
+    [
+      "classAbility",
+      "movement",
+      "melee",
+      "grenade",
+      "transcendence",
+      "transcendenceGrenade",
+    ],
+  ],
+  ["Aspects", ["aspect"]],
+  ["Fragments", ["fragment"]],
+] as const;
+export function SubclassKit(props: Kit) {
+  const { equipped, setup, evaluation } = useSetup(props);
+  const sub = setup && catalog.subclasses[setup.plan.subclassHash];
+  if (!evaluation || !sub) return null;
+  const { fragments, artifact: picked } = evaluation;
+  return (
+    <>
+      {!props.state?.setup && !equipped && (
+        <span className="kit-note">Showing default abilities</span>
+      )}
+      {groups.map(([name, roles]) => {
+        const sockets = sub.sockets.filter((s) =>
+          (roles as readonly string[]).includes(s.role),
+        );
+        const plugs = sockets.flatMap(
+          (s) => catalog.plugs[setup.plan.sockets[s.index]] ?? [],
+        );
+        return (
+          <span key={name} className="kit-group" data-group={name}>
+            <small>
+              {name}
+              {name === "Fragments" && fragments
+                ? " " + fragments.used + " of " + fragments.capacity
+                : ""}
+              <span className="sr">: </span>
+            </small>
+            <span>
+              {plugs.map((p, i) => (
+                <span key={i} title={p.name}>
+                  <Glyph icon={p.icon} name={p.name} />
+                  <span className="sr">
+                    {p.name + (i < plugs.length - 1 ? ", " : ". ")}
+                  </span>
+                </span>
+              ))}
+              {!plugs.length && "None"}
+            </span>
+          </span>
+        );
+      })}
+      {picked && artifact && (
+        <span className="kit-group" data-group="Artifact">
+          <small>
+            Artifact<span className="sr">: </span>
+          </small>
+          <span>{pointsText(picked)}</span>
+        </span>
+      )}
+    </>
+  );
+}
+
+export function Abilities({
+  classType,
+  subclass: item,
+  manifestVersion,
+  progress,
+  gear,
+  mods,
+  totals,
+  goals,
+  problem,
+  state = untouched,
+  change,
+  tab,
+  open,
+  close,
+  editGoals,
+  band,
+  recheck,
+}: Props) {
+  const [said, say] = useState("");
+  const advice = useRef<HTMLElement>(null);
+  // On the build page, Undo can go together with the last change.
+  useEffect(() => {
+    if (said && document.activeElement === document.body)
+      advice.current?.focus({ preventScroll: true });
+  }, [said, state.past]);
+  const { equipped, setup, context, evaluation } = useSetup({
+    classType,
+    subclass: item,
+    manifestVersion,
+    progress,
+    gear,
+    mods,
+    state,
+  });
+  const find = useMemo(() => evidenceFor(context), [context]);
   const defaults = useMemo(
     () => (setup ? freshPlan(setup.plan.subclassHash) : null),
     [setup],
@@ -236,151 +328,87 @@ export function Abilities({
     recs.filter((r) => r.status === status).length;
   const moved = order.filter((i) => stats?.adjustmentDelta?.[i]);
   const unknown = plannedTotals(evaluation, totals).some((n) => n === null);
-  const plugs = sub.sockets.flatMap((s) => {
-    const plug = catalog.plugs[setup.plan.sockets[s.index]];
-    return plug ? [{ ...plug, index: s.index }] : [];
-  });
   return (
     <>
       <section
-        className="intel"
-        aria-label="Abilities and advice"
-        data-element={elementOf(sub.hash).toLowerCase()}
+        className="intel intel-advice"
+        ref={advice}
+        tabIndex={-1}
+        aria-label="Build advice"
       >
-        <div className="intel-plan">
-          <button
-            className="intel-subclass"
-            aria-label={"Plan abilities · " + sub.name}
-            onClick={() => open("subclass")}
-          >
-            <Glyph icon={sub.icon} name={sub.name} shape="diamond" />
-            <span>
-              <small>
-                {state.setup
-                  ? "Planned abilities"
-                  : equipped
-                    ? "Equipped abilities"
-                    : "Default abilities"}
-              </small>
-              <strong>{sub.name}</strong>
+        <div className="rule">
+          <h2>Build advice</h2>
+          {recs.length > 0 && (
+            <span className="intel-counts">
+              {count("mismatch") > 0 && (
+                <b className="negative">
+                  {count("mismatch")}{" "}
+                  {count("mismatch") > 1 ? "mismatches" : "mismatch"}
+                </b>
+              )}
+              <span>{count("planned")} working together</span>
+              <span>{count("suggested")} to try</span>
             </span>
-            <ChevronRight size={18} aria-hidden="true" />
+          )}
+          {back && (
+            <button className="text-link" onClick={back}>
+              <Undo2 size={15} aria-hidden="true" />
+              Undo<span className="sr"> ability change</span>
+            </button>
+          )}
+          <button className="text-link" onClick={() => open("advice")}>
+            All advice
+            <ChevronRight size={15} aria-hidden="true" />
           </button>
-          <ul className="intel-kit" role="list" aria-label="Planned abilities">
-            {plugs.map((p) => (
-              <li key={p.index} title={p.name} data-role={p.role}>
-                <Glyph icon={p.icon} name={p.name} />
-                <span className="sr">{p.name}</span>
-              </li>
+        </div>
+        {state.setup && (
+          <p className="intel-stats">
+            {moved.map((i) => (
+              <StatChange
+                key={i}
+                index={i}
+                value={stats!.adjustmentDelta![i]}
+              />
+            ))}
+            <span className="quiet">
+              {moved.length
+                ? "From planned fragments. " +
+                  (problem ?? "Counted in your totals and armor searches.")
+                : unknown
+                  ? whyNoTotals(
+                      evaluation,
+                      totals,
+                      setup.plan,
+                      context.equipped,
+                    )
+                  : "Planned fragments don’t change your stats."}
+            </span>
+          </p>
+        )}
+        <Problems board={board} go={open} />
+        {top.length > 0 ? (
+          <ul className="advice-list" role="list">
+            {top.map((rec) => (
+              <AdviceCard
+                key={rec.id}
+                rec={rec}
+                board={board}
+                applied={() => advice.current?.focus({ preventScroll: true })}
+              />
             ))}
           </ul>
-          <dl>
-            {evaluation.fragments && (
-              <div>
-                <dt>Fragments</dt>
-                <dd>
-                  {evaluation.fragments.used} of {evaluation.fragments.capacity}
-                </dd>
-              </div>
-            )}
-            {evaluation.artifact && artifact && (
-              <div>
-                <dt>Artifact</dt>
-                <dd>
-                  <button
-                    className="text-link"
-                    onClick={() => open("artifact")}
-                  >
-                    {pointsText(evaluation.artifact)}
-                    <span className="sr"> · Open artifact</span>
-                    <ChevronRight size={14} aria-hidden="true" />
-                  </button>
-                </dd>
-              </div>
-            )}
-          </dl>
-          {state.setup && (
-            <p className="intel-stats">
-              {moved.map((i) => (
-                <StatChange
-                  key={i}
-                  index={i}
-                  value={stats!.adjustmentDelta![i]}
-                />
-              ))}
-              <span className="quiet">
-                {moved.length
-                  ? "From planned fragments. " +
-                    (problem ?? "Counted in your totals and armor searches.")
-                  : unknown
-                    ? whyNoTotals(
-                        evaluation,
-                        totals,
-                        setup.plan,
-                        context.equipped,
-                      )
-                    : "Planned fragments don’t change your stats."}
-              </span>
+        ) : (
+          !evaluation.issues.length && (
+            <p className="quiet">
+              No links found between the parts of this build yet.
             </p>
-          )}
-        </div>
-        <div
-          className="intel-advice"
-          ref={advice}
-          tabIndex={-1}
-          aria-label="Build advice"
-          role="group"
-        >
-          <div className="rule">
-            <h2>Build advice</h2>
-            {recs.length > 0 && (
-              <span className="intel-counts">
-                {count("mismatch") > 0 && (
-                  <b className="negative">
-                    {count("mismatch")}{" "}
-                    {count("mismatch") > 1 ? "mismatches" : "mismatch"}
-                  </b>
-                )}
-                <span>{count("planned")} working together</span>
-                <span>{count("suggested")} to try</span>
-              </span>
-            )}
-            {back && (
-              <button className="text-link" onClick={back}>
-                <Undo2 size={15} aria-hidden="true" />
-                Undo<span className="sr"> ability change</span>
-              </button>
-            )}
-            <button className="text-link" onClick={() => open("advice")}>
-              All advice
-              <ChevronRight size={15} aria-hidden="true" />
-            </button>
-          </div>
-          <Problems board={board} go={open} />
-          {top.length > 0 ? (
-            <ul className="advice-list" role="list">
-              {top.map((rec) => (
-                <AdviceCard
-                  key={rec.id}
-                  rec={rec}
-                  board={board}
-                  applied={() => advice.current?.focus({ preventScroll: true })}
-                />
-              ))}
-            </ul>
-          ) : (
-            !evaluation.issues.length && (
-              <p className="quiet">
-                No links found between the parts of this build yet.
-              </p>
-            )
-          )}
-          {!screen && (
-            <span className="sr" role="status">
-              {said}
-            </span>
-          )}
-        </div>
+          )
+        )}
+        {!screen && (
+          <span className="sr" role="status">
+            {said}
+          </span>
+        )}
       </section>
       {screen}
     </>

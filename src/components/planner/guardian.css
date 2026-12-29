@@ -110,6 +110,8 @@
 .planner .slot-browse {
   display: grid;
   place-content: center;
+  place-items: center;
+  gap: 7px;
   flex: none;
   width: 40px;
   color: var(--soft);
@@ -117,12 +119,51 @@
 .planner .slot-browse:is(:hover, [aria-pressed="true"]) {
   color: var(--gold);
 }
+/* Bungie's armor glyphs fill about 40% of a framed square. */
+.planner .slot-glyph {
+  display: grid;
+  grid-template: 100% / 100%;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  overflow: hidden;
+}
+.planner .slot-glyph img {
+  width: 52px;
+  max-width: none;
+  height: 52px;
+  filter: url("#slot-glyph");
+}
+/* One button holds the subclass and all that belongs to it. */
 .planner .subclass-slot {
   flex: none;
-  padding-left: 11px;
+  flex-wrap: wrap;
+  padding: 7px 0 10px 11px;
   background: #0a0f17e0;
 }
-.planner .subclass-slot:hover strong {
+.planner .subclass-slot > .slot-text {
+  flex: 1;
+}
+.planner .subclass-edit {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  width: 40px;
+  color: var(--gold);
+  font-size: 12.5px;
+  font-weight: 560;
+}
+.planner .subclass-kit {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 9px 10px;
+  min-height: 95px;
+  margin-top: -5px;
+  padding-right: 8px;
+}
+.planner .subclass-slot:hover :is(strong, .subclass-edit) {
   color: var(--gold-bright);
 }
 .planner .subclass-face {
@@ -150,7 +191,7 @@
   position: relative;
   flex: 1;
   min-height: 0;
-  margin: -20px -70px 0;
+  margin: 0 -70px;
 }
 .planner .guardian-poster {
   position: absolute;
@@ -310,6 +351,41 @@
 .planner .stat-row strong {
   font: 600 23px/1 var(--display);
   text-align: right;
+}
+.planner .stat-value {
+  display: grid;
+  align-items: baseline;
+  white-space: nowrap;
+}
+.planner .stat-lines[data-targets] .stat-value {
+  grid-template-columns: 1fr 39px;
+}
+.planner .stat-goal {
+  padding-left: 5px;
+  color: var(--soft);
+  font: 600 16px/1 var(--display);
+}
+/* Shapes, so that a missed target and an unknown one never look the same. */
+.planner .stat-state {
+  display: none;
+  place-items: center;
+  font-weight: 700;
+}
+.planner .stat-lines[data-targets] .stat-state {
+  display: grid;
+}
+.planner .stat-state[data-state="met"] {
+  color: var(--good);
+}
+.planner .stat-state[data-state="missed"] {
+  color: var(--bad);
+}
+.planner .stat-state[data-state="unknown"] {
+  color: var(--gold);
+}
+.planner .stat-lines[data-targets] .stat-row {
+  grid-template-columns: 20px 4.6em minmax(20px, 1fr) 85px 14px 1.9em;
+  gap: 7px;
 }
 .planner .stat-row small {
   font-size: 12.5px;
@@ -614,8 +690,29 @@
     --gear-size: clamp(60px, 9dvh, 72px);
   }
   .planner .stage-tools {
+    flex-wrap: nowrap;
     padding-top: 4px;
     gap: 5px;
+  }
+  .planner
+    .stage-tools
+    :is(.planner-select, .planner-select + .planner-select) {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .planner .stage-tools .planner-select + .planner-select {
+    flex-grow: 1.2;
+  }
+  .planner .stage-tools .planner-select select {
+    padding-right: 17px;
+    font-size: 12.5px;
+    text-overflow: ellipsis;
+  }
+  .planner .stage-tools .planner-select svg:last-child {
+    right: 2px;
+  }
+  .planner .tool-icon {
+    width: 30px;
   }
   .planner .rail {
     gap: 8px;
