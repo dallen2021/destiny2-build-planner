@@ -1,7 +1,13 @@
 import * as THREE from "three";
 import { rigGeometry } from "./pose";
 import type { GearDye } from "./gear-asset-db";
-import { bindDyes, layersFor, selectDyes, type Palette } from "./dye-material";
+import {
+  bindDyes,
+  bindStaticSurface,
+  layersFor,
+  selectDyes,
+  type Palette,
+} from "./dye-material";
 
 export async function loadPalette(hash: string, signal: AbortSignal) {
   if (!/^\d{1,10}$/.test(hash) || Number(hash) > 0xffffffff)
@@ -55,26 +61,90 @@ export async function loadGear(url: string, signal: AbortSignal) {
   type PartHeader = {
     v: number;
     i: number;
+    short?: boolean;
+    atlas?: number;
+    staticSurface?: boolean;
     diffuse: Plate;
     normal: Plate;
     gearstack: Plate;
     dyeslot: Plate;
   };
 
-  // The slot atlas may occupy a different part of its plate. Align each
-  // placement to the matching diffuse rectangle. Codes must not interpolate.
+  // Most mobile armor maps are single images in half-empty square plates.
+  // Upload those bitmaps directly. Canvas compositing premultiplies RGB by
+  // alpha, which destroys packed material channels when alpha is small.
+  const singleImage = (part: PartHeader, uv: Float32Array) => {
+    const d = part.diffuse;
+    if (!d || d.placements.length !== 1) return false;
+    const { x, y, w, h } = d.placements[0];
+    if (!(w > 0 && h > 0)) return false;
+    for (const p of [part.normal, part.gearstack]) {
+      if (!p) continue;
+      if (p.placements.length !== 1) return false;
+      const r = p.placements[0];
+      if (
+        x * p.w !== r.x * d.w ||
+        y * p.h !== r.y * d.h ||
+        w * p.w !== r.w * d.w ||
+        h * p.h !== r.h * d.h
+      )
+        return false;
+    }
+    if (part.dyeslot && part.dyeslot.placements.length !== 1) return false;
+    for (let i = 0; i < uv.length; i += 2) {
+      const u = uv[i] * d.w,
+        v = uv[i + 1] * d.h;
+      if (u < x || v < y || u > x + w || v > y + h) return false;
+    }
+    return true;
+  };
+  // A slot map can have different dimensions and placement from the
+  // diffuse image. Both must sample the same material at a given UV.
   const compositePlate = async (
     buffer: ArrayBuffer,
     offset: number,
     plate: NonNullable<Plate>,
     kind: "diffuse" | "normal" | "gearstack" | "dyeslot",
     diffuse: Plate,
+    direct: boolean,
   ) => {
+    const codes = kind === "dyeslot";
+    const prepare = (texture: THREE.Texture) => {
+      resources.add(texture);
+      texture.flipY = false;
+      if (kind === "diffuse") texture.colorSpace = THREE.SRGBColorSpace;
+      if (codes) {
+        // Filter each bit mask at its native resolution, then threshold
+        // in the shader. Never average the actual dye indices or mip them.
+        texture.magFilter = texture.minFilter = THREE.LinearFilter;
+        texture.generateMipmaps = false;
+      }
+      texture.needsUpdate = true;
+      return texture;
+    };
+    if (direct && diffuse) {
+      signal.throwIfAborted();
+      const bytes = new Uint8Array(buffer, offset, plate.placements[0].png);
+      const bmp = await createImageBitmap(new Blob([bytes]), {
+        premultiplyAlpha: "none",
+        colorSpaceConversion: "none",
+      }).catch(() => null);
+      if (bmp) {
+        resources.add({ dispose: () => bmp.close() });
+        const t = prepare(new THREE.Texture(bmp));
+        const { x, y, w, h } = diffuse.placements[0];
+        t.repeat.set(diffuse.w / w, diffuse.h / h);
+        t.offset.set(-x / w, -y / h);
+        return t;
+      }
+      // Falling back to a full plate for a single failed channel would
+      // misalign it with the other maps. Keep the other channels usable.
+      return null;
+    }
     const canvas = document.createElement("canvas");
     canvas.width = plate.w;
     canvas.height = plate.h;
     const ctx = canvas.getContext("2d");
-    const codes = kind === "dyeslot";
     if (ctx && codes) ctx.imageSmoothingEnabled = false;
     for (const [i, pl] of plate.placements.entries()) {
       signal.throwIfAborted();
@@ -108,15 +178,7 @@ export async function loadGear(url: string, signal: AbortSignal) {
       }
     }
     signal.throwIfAborted();
-    const texture = new THREE.CanvasTexture(canvas);
-    resources.add(texture);
-    texture.flipY = false;
-    if (kind === "diffuse") texture.colorSpace = THREE.SRGBColorSpace;
-    if (codes) {
-      texture.magFilter = texture.minFilter = THREE.NearestFilter;
-      texture.generateMipmaps = false;
-    }
-    return texture;
+    return prepare(new THREE.CanvasTexture(canvas));
   };
   try {
     const fallbackMaterial = new THREE.MeshStandardMaterial({
@@ -142,14 +204,10 @@ export async function loadGear(url: string, signal: AbortSignal) {
     };
     // Geometry section (4-byte aligned) first.
     let cursor = (4 + jsonLength + 3) & ~3;
-    const built: {
+    const built: (PartHeader & {
       geometry: THREE.BufferGeometry;
-      v: number;
-      diffuse: Plate;
-      normal: Plate;
-      gearstack: Plate;
-      dyeslot: Plate;
-    }[] = [];
+      direct: boolean;
+    })[] = [];
     for (const part of header.parts) {
       const positions = new Float32Array(buffer, cursor, part.v * 3);
       cursor += part.v * 3 * 4;
@@ -157,8 +215,9 @@ export async function loadGear(url: string, signal: AbortSignal) {
       cursor += part.v * 3 * 4;
       const uvs = new Float32Array(buffer, cursor, part.v * 2);
       cursor += part.v * 2 * 4;
-      const indices = new Uint32Array(buffer, cursor, part.i);
-      cursor += part.i * 4;
+      const Index = part.short ? Uint16Array : Uint32Array;
+      const indices = new Index(buffer, cursor, part.i);
+      cursor = (cursor + indices.byteLength + 3) & ~3;
 
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute(
@@ -168,14 +227,12 @@ export async function loadGear(url: string, signal: AbortSignal) {
       geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
       geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
       geometry.setIndex(new THREE.BufferAttribute(indices, 1));
-      built.push({
-        geometry,
-        v: part.v,
-        diffuse: part.diffuse,
-        normal: part.normal,
-        gearstack: part.gearstack,
-        dyeslot: part.dyeslot,
-      });
+      const shared = part.atlas === undefined ? undefined : built[part.atlas];
+      if (part.atlas !== undefined && (!shared || shared.atlas !== undefined))
+        throw new Error("Invalid atlas reference");
+      const direct = singleImage(shared ?? part, uvs);
+      if (shared && !direct) shared.direct = false;
+      built.push({ ...part, geometry, direct });
       resources.add(geometry);
     }
 
@@ -198,14 +255,26 @@ export async function loadGear(url: string, signal: AbortSignal) {
 
     // Reserve offsets synchronously in wire order. Decode independent plates
     // concurrently, still drawing placements within each in authored order.
-    const plates = (kind: "diffuse" | "normal" | "gearstack" | "dyeslot") =>
-      built.map((part) => {
+    const plates = (kind: "diffuse" | "normal" | "gearstack" | "dyeslot") => {
+      const row: Promise<THREE.Texture | null>[] = [];
+      for (const part of built) {
+        if (part.atlas !== undefined) {
+          row.push(row[part.atlas]);
+          continue;
+        }
         const plate = part[kind];
-        if (!plate) return Promise.resolve(null);
+        if (!plate) {
+          row.push(Promise.resolve(null));
+          continue;
+        }
         const start = cursor;
         for (const p of plate.placements) cursor += p.png;
-        return compositePlate(buffer, start, plate, kind, part.diffuse);
-      });
+        row.push(
+          compositePlate(buffer, start, plate, kind, part.diffuse, part.direct),
+        );
+      }
+      return row;
+    };
     const jobs = [
       plates("diffuse"),
       plates("normal"),
@@ -236,7 +305,8 @@ export async function loadGear(url: string, signal: AbortSignal) {
       });
       resources.add(material);
       const stack = stacks[k];
-      if (stack) bindings.push(bindDyes(material, stack, slots[k]));
+      if (stack && part.staticSurface) bindStaticSurface(material, stack);
+      else if (stack) bindings.push(bindDyes(material, stack, slots[k]));
       model.add(new THREE.Mesh(part.geometry, material));
     });
 

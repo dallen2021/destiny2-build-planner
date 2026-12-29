@@ -20,6 +20,28 @@ const cdnUrl = (kind: "geometry" | "textures", file: string) =>
 type Textures = Map<string, Uint8Array>;
 const textureCache = new Map<string, Promise<Textures | null>>();
 
+// Several items and body variants use the same public meshes. Share only
+// in-flight parsing so warm instances don't retain expanded geometry.
+const pendingMeshes = new Map<string, Promise<GearMesh[]>>();
+function geometryFile(file: string): Promise<GearMesh[]> {
+  const existing = pendingMeshes.get(file);
+  if (existing) return existing;
+  const pending = fetch(cdnUrl("geometry", file)).then(async (response) => {
+    if (!response.ok) return [];
+    try {
+      return extractGearMeshes(await response.arrayBuffer());
+    } catch {
+      return [];
+    }
+  });
+  if (pendingMeshes.size < 64) {
+    pendingMeshes.set(file, pending);
+    const release = () => pendingMeshes.delete(file);
+    void pending.then(release, release);
+  }
+  return pending;
+}
+
 function textureFile(file: string) {
   const cached = textureCache.get(file);
   if (cached) return cached;
@@ -125,10 +147,12 @@ type Placement = {
 };
 type Plate = { w: number; h: number; placements: Placement[] };
 type Part = {
+  atlas?: number;
+  staticSurface?: boolean;
   positions: Float32Array;
   normals: Float32Array;
   uvs: Float32Array;
-  indices: Uint32Array;
+  indices: Uint32Array | Uint16Array;
   diffuse: Plate;
   normal: Plate;
   gearstack: Plate;
@@ -149,6 +173,9 @@ export async function GET(
   const shaderHash = request.nextUrl.searchParams.get("shader");
   // Older viewer tabs expect only dye indices before the texture section.
   const rigged = request.nextUrl.searchParams.get("format") === "rig1";
+  // Opt in independently of the skin flag so a cached rig1 response is
+  // still usable during a rolling update.
+  const compact = rigged && request.nextUrl.searchParams.get("compact") === "1";
   // Applied dye hashes for THIS piece (from CharacterRenderData.peerView). A
   // shader carries ~5 dye "sets"; this picks the one set the piece actually uses.
   const appliedDyes = new Set(
@@ -184,17 +211,7 @@ export async function GET(
     // Public texture and dye files are known before geometry is parsed.
     // Overlap the three downloads and keep mesh order deterministic.
     const [containers, textureIndex, defaults] = await Promise.all([
-      Promise.all(
-        geometryFiles.map(async (file) => {
-          const response = await fetch(cdnUrl("geometry", file));
-          if (!response.ok) return [];
-          try {
-            return extractGearMeshes(await response.arrayBuffer());
-          } catch {
-            return [];
-          }
-        }),
-      ),
+      Promise.all(geometryFiles.map(geometryFile)),
       loadTextureIndex(textureFiles),
       getGearDyes(content?.gear ?? []).catch(() => []),
     ]);
@@ -215,18 +232,58 @@ export async function GET(
       return { w: plate?.width ?? 0, h: plate?.height ?? 0, placements };
     };
 
-    const parts: Part[] = meshes.map((mesh) => ({
-      positions: new Float32Array(mesh.positions),
-      normals: new Float32Array(mesh.normals),
-      uvs: new Float32Array(mesh.uvs),
-      indices: new Uint32Array(mesh.indices),
-      diffuse: resolvePlate(mesh.diffusePlate),
-      normal: resolvePlate(mesh.normalPlate),
-      gearstack: resolvePlate(mesh.gearstackPlate),
-      dyeslot: resolvePlate(mesh.dyeslotPlate),
-      dyeIndex: new Uint8Array(mesh.dyeIndex),
-      skin: rigged ? mesh.skin : new Uint8Array(0),
-    }));
+    // A static map is a single image, with UVs in the image's own space.
+    const standalone = (name: string): Plate | null => {
+      const png = textureIndex.get(name);
+      if (!png || png.byteLength < 24) return null;
+      const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+      if (view.getUint32(0) !== 0x89504e47 || view.getUint32(12) !== 0x49484452)
+        return null;
+      const w = view.getUint32(16),
+        h = view.getUint32(20);
+      if (!w || !h || w > 4096 || h > 4096) return null;
+      return { w, h, placements: [{ x: 0, y: 0, w, h, png }] };
+    };
+    const atlases = new Map<string, number>();
+    const parts: Part[] = meshes.map((mesh, index) => {
+      // Identical names, sizes and placements within this texture index
+      // imply identical bytes and UV transforms, including dye alignment.
+      const key =
+        compact && mesh.diffusePlate
+          ? JSON.stringify([
+              mesh.diffusePlate,
+              mesh.normalPlate,
+              mesh.gearstackPlate,
+              mesh.dyeslotPlate,
+            ])
+          : undefined;
+      const atlas = key ? atlases.get(key) : undefined;
+      if (key && atlas === undefined) atlases.set(key, index);
+      const maps = compact && mesh.staticMaps;
+      const color = maps && standalone(maps.diffuse);
+      const normal = maps && standalone(maps.normal);
+      const mrc = maps && standalone(maps.mrc);
+      const fixed = !!(color && normal && mrc);
+      const plate = (p: GearMesh["diffusePlate"]) =>
+        resolvePlate(atlas === undefined ? p : null);
+      return {
+        atlas,
+        staticSurface: fixed ? true : undefined,
+        positions: new Float32Array(mesh.positions),
+        normals: new Float32Array(mesh.normals),
+        uvs: new Float32Array(mesh.uvs),
+        indices:
+          compact && mesh.positions.length / 3 <= 65535
+            ? new Uint16Array(mesh.indices)
+            : new Uint32Array(mesh.indices),
+        diffuse: fixed ? color : plate(mesh.diffusePlate),
+        normal: fixed ? normal : plate(mesh.normalPlate),
+        gearstack: fixed ? mrc : plate(mesh.gearstackPlate),
+        dyeslot: plate(mesh.dyeslotPlate),
+        dyeIndex: new Uint8Array(mesh.dyeIndex),
+        skin: rigged ? mesh.skin : new Uint8Array(0),
+      };
+    });
 
     const headerPlate = (plate: Plate) =>
       plate.placements.length > 0
@@ -266,6 +323,9 @@ export async function GET(
       wisp: wispPng?.byteLength ?? null,
       skin: rigged,
       parts: parts.map((part) => ({
+        atlas: part.atlas,
+        staticSurface: part.staticSurface,
+        short: part.indices instanceof Uint16Array || undefined,
         v: part.positions.length / 3,
         i: part.indices.length,
         diffuse: headerPlate(part.diffuse),
@@ -285,7 +345,7 @@ export async function GET(
         part.positions.byteLength +
         part.normals.byteLength +
         part.uvs.byteLength +
-        part.indices.byteLength;
+        align4(part.indices.byteLength);
       dyeBytes += part.dyeIndex.byteLength + part.skin.byteLength;
       for (const pl of part.diffuse.placements) pngBytes += pl.png.byteLength;
       for (const pl of part.normal.placements) pngBytes += pl.png.byteLength;
@@ -301,7 +361,7 @@ export async function GET(
     payload.set(jsonBytes, 4);
 
     let cursor = geomStart;
-    const writeTyped = (arr: Float32Array | Uint32Array) => {
+    const writeTyped = (arr: Float32Array | Uint32Array | Uint16Array) => {
       payload.set(
         new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength),
         cursor,
@@ -313,6 +373,7 @@ export async function GET(
       writeTyped(part.normals);
       writeTyped(part.uvs);
       writeTyped(part.indices);
+      cursor = align4(cursor);
     }
     // Each part stores its dye indices, then optionally 4 joint IDs and 4 weights per vertex.
     for (const part of parts) {
@@ -356,7 +417,9 @@ export async function GET(
       parts: parts.length,
       vertexCount: parts.reduce((n, p) => n + p.positions.length / 3, 0),
       triangleCount: parts.reduce((n, p) => n + p.indices.length / 3, 0),
-      textured: parts.filter((p) => p.diffuse.placements.length > 0).length,
+      textured: parts.filter(
+        (p, i) => parts[p.atlas ?? i].diffuse.placements.length > 0,
+      ).length,
       dyes: dyes.length,
     };
     return new NextResponse(new Blob([payload]).stream(), {

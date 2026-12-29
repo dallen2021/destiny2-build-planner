@@ -1,6 +1,18 @@
 import { describe, it, expect, vi } from "vitest";
 import { loadPalette } from "./gear-model";
-import { layersFor, selectDyes, slotLayers } from "./dye-material";
+import {
+  MeshStandardMaterial,
+  ShaderLib,
+  Texture,
+  type WebGLRenderer,
+} from "three";
+import {
+  bindDyes,
+  bindStaticSurface,
+  layersFor,
+  selectDyes,
+  slotLayers,
+} from "./dye-material";
 import type { GearDye } from "./gear-asset-db";
 
 function dye(slot: number, investment: number, locked = false): GearDye {
@@ -16,6 +28,38 @@ function dye(slot: number, investment: number, locked = false): GearDye {
     cloth: false,
   };
 }
+
+function compile(material: MeshStandardMaterial) {
+  const shader = { ...ShaderLib.standard, uniforms: {} } as Parameters<
+    typeof material.onBeforeCompile
+  >[0];
+  material.onBeforeCompile(shader, {} as WebGLRenderer);
+  return shader;
+}
+
+it("keeps the static metal, roughness and cavity maps out of the shader palette", () => {
+  const material = new MeshStandardMaterial();
+  const mrc = new Texture();
+  bindStaticSurface(material, mrc);
+  const shader = compile(material);
+  expect(shader.uniforms.staticSurface.value).toBe(mrc);
+  expect(shader.fragmentShader).toContain("metalnessFactor = finishMRC.r");
+  expect(shader.fragmentShader).toContain(
+    "roughnessFactor = clamp(finishMRC.g",
+  );
+  expect(shader.fragmentShader).toContain("indirectDiffuse *= finishMRC.b");
+  expect(shader.fragmentShader).not.toContain("dyeMaterials");
+});
+
+it("samples wisp patterns in original UVs and armor channels in mapped UVs", () => {
+  const material = new MeshStandardMaterial();
+  bindDyes(material, new Texture(), new Texture());
+  const shader = compile(material);
+  expect(shader.vertexShader).toContain("vPatternUv = uv;");
+  expect(shader.fragmentShader).toContain("texture2D(starPattern, vPatternUv");
+  expect(shader.fragmentShader).toContain("texture2D(dyeCodes, vMapUv)");
+  expect(shader.fragmentShader).toContain("texture2D(gearChannels, vMapUv)");
+});
 
 describe("armor dye selection", () => {
   it("only requests public definition hashes and forwards cancellation", async () => {

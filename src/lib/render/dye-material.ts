@@ -50,6 +50,41 @@ export function layersFor(dyes: (GearDye | undefined)[]) {
   );
 }
 
+// Mobile static draws (gloves, collars) use a separate metalness, roughness
+// and cavity texture. It has no wear or dye mask. See the undyed path in
+// Glubus/destiny-fashion-lab's scene.wgsl.
+export function bindStaticSurface(
+  material: THREE.MeshStandardMaterial,
+  mrc: THREE.Texture,
+) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.staticSurface = { value: mrc };
+    shader.fragmentShader =
+      "uniform sampler2D staticSurface;\n" +
+      shader.fragmentShader
+        .replace(
+          "#include <roughnessmap_fragment>",
+          `
+        vec3 finishMRC = texture2D(staticSurface, vMapUv).rgb;
+        float roughnessFactor = clamp(finishMRC.g, 0.0525, 1.0);
+      `,
+        )
+        .replace(
+          "#include <metalnessmap_fragment>",
+          "float metalnessFactor = finishMRC.r;",
+        )
+        .replace(
+          "#include <aomap_fragment>",
+          `
+          #include <aomap_fragment>
+          reflectedLight.indirectDiffuse *= finishMRC.b;
+          reflectedLight.indirectSpecular *= finishMRC.b;
+        `,
+        );
+  };
+  material.customProgramCacheKey = () => "armor-static-mrc-1";
+}
+
 // Destiny 2 gearstack conventions documented by the community in
 // lowlines/destiny-tgx-loader (three.tgxmaterial) and
 // Glubus/destiny-fashion-lab (scene.wgsl). Mobile materials approximate
@@ -69,14 +104,15 @@ export function bindDyes(
       starPattern: pattern,
     });
     shader.vertexShader =
-      "attribute float aDyeIndex; varying float vDyeIndex;\n" +
+      "attribute float aDyeIndex; varying float vDyeIndex; varying vec2 vPatternUv;\n" +
       shader.vertexShader.replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\nvDyeIndex = aDyeIndex;",
+        "#include <begin_vertex>\nvDyeIndex = aDyeIndex; vPatternUv = uv;",
       );
     shader.fragmentShader =
       `
       varying float vDyeIndex;
+      varying vec2 vPatternUv;
       uniform sampler2D gearChannels, dyeCodes, starPattern;
       struct ArmorLayer {
         vec3 tint, worn, glow;
@@ -145,7 +181,7 @@ export function bindDyes(
           `
       #include <emissivemap_fragment>
       float lightMask = saturate((packedGear.b * 255.0 - 40.0) / 215.0);
-      float stars = texture2D(starPattern, vMapUv * 2.0).r * dye.wisp * mask;
+      float stars = texture2D(starPattern, vPatternUv * 2.0).r * dye.wisp * mask;
       totalEmissiveRadiance += dye.glow * lightMask + dye.tint * stars * stars;
     `,
         );

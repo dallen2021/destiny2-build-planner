@@ -19,6 +19,7 @@ type View = { pose: Pose; zoom: boolean; reset: number };
 function gearUrl(item: GearItem, female: boolean) {
   const params = new URLSearchParams({
     format: "rig1",
+    compact: "1",
     body: female ? "1" : "0",
   });
   if (item.shader) params.set("shader", item.shader);

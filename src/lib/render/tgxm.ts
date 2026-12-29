@@ -44,6 +44,8 @@ export type GearMesh = {
   gearstackPlate: DiffusePlate | null;
   /** Dyeslot encodes a discrete primary or secondary material per pixel. */
   dyeslotPlate: DiffusePlate | null;
+  /** Undyed geometry can supply individual maps instead of an atlas. */
+  staticMaps?: StaticMaps;
   /** Per-vertex gear dye index (slot*2 + primary/secondary), one per vertex. */
   dyeIndex: number[];
   skin: Uint8Array;
@@ -61,6 +63,7 @@ type StagePart = {
   start_index: number;
   index_count: number;
   primitive_type: number;
+  shader?: { static_textures?: string[] };
   lod_category?: { value: number };
   /** Which gear dye slot (0/1/2) tints this part. */
   gear_dye_change_color_index?: number;
@@ -205,6 +208,20 @@ function readVec3(
   ];
 }
 
+type StaticMaps = { diffuse: string; normal: string; mrc: string };
+
+// Glove and collar draws may list detail layers before their base maps.
+// Only accept a matching metal/roughness/cavity triplet, never guess by order.
+function staticMaps(files: string[] = []): StaticMaps | undefined {
+  for (const mrc of files) {
+    if (!mrc.endsWith("_mrc")) continue;
+    const base = mrc.slice(0, -4);
+    const diffuse = files.find((f) => f === base + "_dif" || f === base + "_diffuse");
+    const normal = files.find((f) => f === base + "_norm" || f === base + "_normal");
+    if (diffuse && normal) return { diffuse, normal, mrc };
+  }
+}
+
 function extractRenderMesh(
   mesh: RenderMesh,
   files: Map<string, Uint8Array>,
@@ -212,15 +229,15 @@ function extractRenderMesh(
   normalPlate: DiffusePlate | null,
   gearstackPlate: DiffusePlate | null,
   dyeslotPlate: DiffusePlate | null,
-): GearMesh | null {
+): GearMesh[] {
   const position = findElement(mesh, "position");
-  if (!position) return null;
+  if (!position) return [];
   const normal = findElement(mesh, "normal");
   const texcoord = findElement(mesh, "texcoord");
 
   const positionFile = mesh.vertex_buffers?.[position.bufferIndex]?.file_name;
   const positionBytes = positionFile ? files.get(positionFile) : undefined;
-  if (!positionBytes) return null;
+  if (!positionBytes) return [];
   const vbView = new DataView(
     positionBytes.buffer,
     positionBytes.byteOffset,
@@ -241,48 +258,28 @@ function extractRenderMesh(
 
   const skin = new Uint8Array(vertexCount * 8);
   const source = files.get(mesh.single_pass_skin_vertex_buffer?.file_name ?? "");
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const uvs: number[] = [];
   const sameBuffer = normal != null && normal.bufferIndex === position.bufferIndex;
-  for (let v = 0; v < vertexCount; v += 1) {
-    const vertexBase = v * stride;
-    const p = readVec3(vbView, vertexBase + position.offset, position.type, position.normalized);
-    if (position.type.endsWith("float4")) {
-      readSkin(vbView.getFloat32(vertexBase + position.offset + 12, true), v, source, skin);
-    }
-    positions.push(p[0], p[1], p[2]);
-    if (sameBuffer && normal) {
-      const n = readVec3(vbView, vertexBase + normal.offset, normal.type, normal.normalized);
-      normals.push(n[0], n[1], n[2]);
-    } else {
-      normals.push(0, 0, 1);
-    }
-    if (uvView && texcoord) {
-      const o = v * texcoord.stride + texcoord.offset;
-      const rawU = uvView.getInt16(o, true) / 32767;
-      const rawV = uvView.getInt16(o + 2, true) / 32767;
-      uvs.push(rawU * su + ou, rawV * sv + ov);
-    } else {
-      uvs.push(0, 0);
-    }
-  }
 
   const indexBytes = files.get(mesh.index_buffer.file_name);
-  if (!indexBytes) return null;
+  if (!indexBytes) return [];
   const ibView = new DataView(indexBytes.buffer, indexBytes.byteOffset, indexBytes.byteLength);
   const indexIsU16 = (mesh.index_buffer.value_byte_size ?? 2) === 2;
   const RESTART = indexIsU16 ? 0xffff : 0xffffffff;
   const readIndex = (i: number) =>
     indexIsU16 ? ibView.getUint16(i * 2, true) : ibView.getUint32(i * 4, true);
 
-  const indices: number[] = [];
-  // Per-vertex gear dye index — different stage parts within a mesh can use
-  // different dye slots (e.g. the legs mix slot 0 and slot 2), so a single
-  // per-mesh color is wrong. Stamp each part's index onto its vertices.
-  const dyeIndex = new Array<number>(vertexCount).fill(0);
-  // Depth, shadow and color passes often reference exactly the same range.
+  // A later pass may combine several earlier strips under just one dye.
+  // Keep the first occurrence of a triangle at a given buffer offset. Faces
+  // with the same vertices at other offsets can be intentional.
+  const drawn = new Uint8Array(indexBytes.length / (indexIsU16 ? 2 : 4));
   const rendered = new Set<string>();
+  const groups = new Map<string, {
+    maps?: StaticMaps;
+    byDye: Map<number, Uint32Array>;
+    vertices: number[];
+    indices: number[];
+    dyeIndex: number[];
+  }>();
   for (const part of mesh.stage_part_list ?? []) {
     if ((part.lod_category?.value ?? 0) !== HIGHEST_LOD) continue;
     const start = part.start_index;
@@ -290,7 +287,31 @@ function extractRenderMesh(
     const key = start + ":" + count;
     if (rendered.has(key)) continue;
     rendered.add(key);
-    const partDye = part.gear_dye_change_color_index ?? 0;
+    const dye = part.gear_dye_change_color_index ?? 0;
+    const partDye = Number.isInteger(dye) && dye >= 0 && dye <= 255 ? dye : 0;
+    const maps = diffusePlate ? undefined : staticMaps(part.shader?.static_textures);
+    const material = maps?.mrc ?? "";
+    let group = groups.get(material);
+    if (!group) {
+      group = { maps, byDye: new Map(), vertices: [], indices: [], dyeIndex: [] };
+      groups.set(material, group);
+    }
+    const { vertices, indices, byDye, dyeIndex } = group;
+    // Split a vertex only when the material or dye changes across an edge.
+    // The one-based lookup leaves zero free for an unreferenced vertex.
+    const ids = byDye.get(partDye) ?? new Uint32Array(vertexCount);
+    byDye.set(partDye, ids);
+    const vertex = (i: number) => {
+      if (ids[i]) return ids[i] - 1;
+      dyeIndex.push(partDye);
+      ids[i] = vertices.push(i);
+      return ids[i] - 1;
+    };
+    const triangle = (at: number, a: number, b: number, c: number) => {
+      if (drawn[at] || a === b || b === c || a === c) return;
+      drawn[at] = 1;
+      indices.push(vertex(a), vertex(b), vertex(c));
+    };
     if (part.primitive_type === 5) {
       // Triangle strip. Bungie joins sub-strips with a 0xFFFF primitive-restart
       // sentinel (and sometimes degenerate triangles). Reset the running window
@@ -307,12 +328,9 @@ function extractRenderMesh(
           tri = 0;
           continue;
         }
-        dyeIndex[idx] = partDye;
         if (a >= 0 && b >= 0) {
-          if (a !== b && b !== idx && a !== idx) {
-            if (tri % 2 === 0) indices.push(a, b, idx);
-            else indices.push(a, idx, b);
-          }
+          if (tri % 2 === 0) triangle(start + i, a, b, idx);
+          else triangle(start + i, a, idx, b);
           tri += 1;
         }
         a = b;
@@ -325,26 +343,53 @@ function extractRenderMesh(
         const b = readIndex(start + i + 1);
         const c = readIndex(start + i + 2);
         if (a >= vertexCount || b >= vertexCount || c >= vertexCount) continue;
-        dyeIndex[a] = partDye;
-        dyeIndex[b] = partDye;
-        dyeIndex[c] = partDye;
-        indices.push(a, b, c);
+        triangle(start + i + 2, a, b, c);
       }
     }
   }
 
-  return {
-    positions,
-    normals,
-    uvs,
-    indices,
-    diffusePlate,
-    normalPlate,
-    gearstackPlate,
-    dyeslotPlate,
-    dyeIndex,
-    skin,
-  };
+  // Decode only the referenced LOD-0 vertices. Packed skin markers select
+  // lanes by their original source index, not their new position in a draw.
+  const skinWords = new Uint32Array(skin.buffer);
+  const result: GearMesh[] = [];
+  for (const { vertices, indices, dyeIndex, maps } of groups.values()) {
+    if (!indices.length) continue;
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+    const output = new Uint8Array(vertices.length * 8);
+    const outputWords = new Uint32Array(output.buffer);
+    for (let dest = 0; dest < vertices.length; dest++) {
+      const v = vertices[dest];
+      const vertexBase = v * stride;
+      const p = readVec3(vbView, vertexBase + position.offset, position.type, position.normalized);
+      if (position.type.endsWith("float4")) {
+        readSkin(vbView.getFloat32(vertexBase + position.offset + 12, true), v, source, skin);
+        outputWords[dest * 2] = skinWords[v * 2];
+        outputWords[dest * 2 + 1] = skinWords[v * 2 + 1];
+      }
+      positions.push(p[0], p[1], p[2]);
+      if (sameBuffer && normal) {
+        const n = readVec3(vbView, vertexBase + normal.offset, normal.type, normal.normalized);
+        normals.push(n[0], n[1], n[2]);
+      } else {
+        normals.push(0, 0, 1);
+      }
+      if (uvView && texcoord) {
+        const o = v * texcoord.stride + texcoord.offset;
+        const rawU = uvView.getInt16(o, true) / 32767;
+        const rawV = uvView.getInt16(o + 2, true) / 32767;
+        uvs.push(rawU * su + ou, rawV * sv + ov);
+      } else {
+        uvs.push(0, 0);
+      }
+    }
+    result.push({
+      positions, normals, uvs, dyeIndex, indices, skin: output,
+      staticMaps: maps, diffusePlate, normalPlate, gearstackPlate, dyeslotPlate,
+    });
+  }
+  return result;
 }
 
 function readPlate(
@@ -385,9 +430,7 @@ export function extractGearMeshes(buffer: ArrayBuffer): GearMesh[] {
       gearstackPlate,
       dyeslotPlate,
     );
-    if (extracted && extracted.indices.length > 0) {
-      meshes.push(extracted);
-    }
+    meshes.push(...extracted);
   }
   return meshes;
 }
