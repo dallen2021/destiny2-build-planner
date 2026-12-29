@@ -59,7 +59,7 @@
     --column: calc(3 * var(--tile) + 2 * var(--gap));
   }
   .planner .standings .store > dl {
-    grid-template-columns: repeat(3, auto);
+    grid-template-columns: repeat(3, 1fr);
   }
   .planner .banners .store:not([data-vault]) .banner {
     gap: 5px;
@@ -270,25 +270,20 @@
 .planner .standings .store:not([data-vault]) {
   display: flex;
   align-items: center;
-  justify-content: space-between;
 }
 .planner .standings dl {
   display: grid;
   flex: 1;
-  grid-template-columns: repeat(6, auto);
+  grid-template-columns: repeat(6, 1fr);
   justify-content: space-between;
-  max-width: 330px;
 }
 .planner .standings dl div {
-  display: flex;
-  align-items: center;
-  gap: 1px;
-  color: var(--soft);
-  font-size: 12px;
+  color: var(--paper);
+  font-size: 13px;
 }
 .planner .standings .stat-glyph {
-  width: 13px;
-  height: 13px;
+  width: 18px;
+  height: 18px;
 }
 .planner .standings .stat-glyph img {
   width: 100%;
@@ -362,6 +357,9 @@
   contain-intrinsic-size: auto 260px;
 }
 .planner .board-slot > h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   grid-column: 1 / -1;
   margin-bottom: 6px;
   color: var(--soft);
@@ -428,13 +426,11 @@
   width: var(--tile);
   height: 100%;
   min-height: calc(var(--tile) + 18px);
-  background: linear-gradient(#141c28, #0d131d);
-  box-shadow: inset 0 2px 0 #ffffff38;
+  background: #111823;
   color: #e6ebf2;
   text-align: center;
 }
 .planner .tile-family:hover {
-  box-shadow: inset 0 2px 0 var(--gold);
   color: var(--gold-bright);
 }
 .planner .tile-family:focus-visible {
@@ -448,13 +444,12 @@
 .planner .tile-family small {
   display: flex;
   align-items: center;
-  gap: 1px;
+  gap: 2px;
   font: 600 17px/1 var(--display);
 }
 .planner .tile-family small svg {
-  width: 11px;
-  margin-right: -4px;
-  color: var(--soft);
+  margin-left: -5px;
+  color: var(--gold);
 }
 .planner .tile-family[aria-expanded="false"] small svg {
   transform: rotate(-90deg);
@@ -1860,16 +1855,101 @@
   }
 }
 
-.planner .stack-stores {display:grid;grid-template-columns:minmax(0, 1.5fr) minmax(0, 1fr);gap:14px}
-.planner .stack-stores h3 {font:600 15px/1.5 var(--display); letter-spacing:.1em; text-transform:uppercase; color:var(--soft);margin-bottom:6px}
-.planner .stack-stores > div+div {border-left:1px solid #ffffff40;padding-left:10px}
-.planner .standings .store:not([data-vault]) {flex-wrap:wrap}
-.planner .standings dl {min-width:min(100%,196px)}
-.planner .standings dd {margin:0}
-.planner .standings [data-info] {color:inherit; font:inherit; display:inline-flex;gap:2px;align-items:center;min-height:32px;min-width:24px}
-.planner .standings .active-bonus img {width:24px;height:24px}
-.planner .standings .active-bonus {margin-left:4px; color:#a3d4ff}
-@media(max-width:520px) {
- .planner .stack-stores {grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
- .planner .stack-stores .tiles {--tile:min(16vw,57px)}
+.planner .stack-stores {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 14px;
+}
+.planner .stack-stores h3 {
+  font: 600 15px/1.5 var(--display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--soft);
+  margin-bottom: 6px;
+}
+.planner .stack-stores > div + div {
+  border-left: 1px solid #ffffff40;
+  padding-left: 10px;
+}
+.planner .standings .store:not([data-vault]) {
+  flex-wrap: wrap;
+}
+.planner .standings dd {
+  margin: 0;
+}
+.planner .standings [data-info] {
+  color: inherit;
+  font: inherit;
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  min-height: 32px;
+  min-width: 24px;
+}
+.planner .standings dl [data-info] {
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  width: 100%;
+  min-width: 26px;
+  min-height: 40px;
+  line-height: 1.2;
+}
+.planner .standings dl [data-info]:is(:hover, :focus-visible) {
+  color: var(--gold-bright);
+}
+.planner .standings dl small {
+  display: none;
+  color: var(--soft);
+  font-size: 12px;
+}
+/* One column on screen leaves room for the names. */
+@media (max-width: 1000px) {
+  .planner .standings dl {
+    grid-template-columns: repeat(6, auto);
+    gap: 4px;
+  }
+  .planner .standings dl [data-info] {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 1px 3px;
+    justify-items: center;
+    min-height: 44px;
+  }
+  .planner .standings dl small {
+    display: block;
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 360px) {
+  .planner .standings dl {
+    grid-template-columns: repeat(3, auto);
+  }
+}
+@media (pointer: coarse) {
+  .planner .standings :is(.subclass-mark, .active-bonus, .material-link) {
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .planner .board .power-link {
+    min-height: 44px;
+  }
+}
+.planner .standings .active-bonus img {
+  width: 24px;
+  height: 24px;
+}
+.planner .standings .active-bonus {
+  margin-left: 4px;
+  color: #a3d4ff;
+}
+@media (max-width: 520px) {
+  .planner .stack-stores {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .planner .stack-stores .tiles {
+    --tile: min(16vw, 57px);
+  }
 }

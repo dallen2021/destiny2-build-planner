@@ -50,6 +50,7 @@ import {
 } from "./marks";
 import type { Moves, Snapshot } from "./moves";
 import { ClassIcon, GameImage, StatIcon } from "./parts";
+import { SlotGlyph, SlotGlyphFilter } from "./planner-view";
 import { TilePeek } from "./tile-peek";
 import { groupId, groupItems, sortItems } from "./vault-view";
 import { SortTools, useView, ViewMenu } from "./view-menu";
@@ -222,6 +223,8 @@ const Rows = memo(function Rows({
     // rest is hidden.
     const found = fold && hits ? items.filter((i) => hits.has(i)).length : 0;
     const count = fold ? items.length : list.length;
+    const label =
+      name + " · " + count + (found ? " · " + found + " found" : "");
     return [
       <h4 key={"group:" + name}>
         <button
@@ -231,15 +234,14 @@ const Rows = memo(function Rows({
           data-found={found > 0 || undefined}
           data-named={namedGroups.includes(by) || undefined}
           aria-expanded={!fold}
-          aria-label={
-            name + " · " + count + (found ? " · " + found + " found" : "")
-          }
+          aria-label={label}
+          title={label}
           tabIndex={stop === id ? 0 : -1}
         >
           <GroupMark by={by} name={name} item={items[0]} />
           <small aria-hidden="true">
+            <ChevronDown size={16} />
             {found ? found + "/" + count : count}
-            <ChevronDown size={12} />
           </small>
         </button>
       </h4>,
@@ -369,7 +371,10 @@ const Rows = memo(function Rows({
                   aria-label={row.name || name}
                   data-slot={row.slot}
                 >
-                  {row.name && <h3>{row.name}</h3>}
+                  <h3>
+                    {row.slot && <SlotGlyph slot={row.slot} />}
+                    {row.name}
+                  </h3>
                   {places.map((id, n) =>
                     column(
                       id,
@@ -797,6 +802,7 @@ export function Board({
         else moveFocus(e, root.current, ".tile, .tile-family");
       }}
     >
+      <SlotGlyphFilter />
       {lane >= 0 && (
         <i
           className="lane"
@@ -974,9 +980,7 @@ export function Board({
                   const stat = c.stats.find((s) => s.name === STATS[n]);
                   return (
                     <div key={n}>
-                      <dt className="sr-only">
-                        <span className="sr-only">{STATS[n]}</span>
-                      </dt>
+                      <dt className="sr-only">{STATS[n]}</dt>
                       <dd>
                         <Info
                           label={
@@ -985,7 +989,8 @@ export function Board({
                           detail={
                             <>
                               <strong>
-                                {STATS[n]} · {stat?.value ?? "—"} / 200
+                                {STATS[n]} ·{" "}
+                                {stat ? stat.value + " / 200" : "Unavailable"}
                               </strong>
                               {stat?.description ??
                                 (stat
@@ -996,6 +1001,7 @@ export function Board({
                         >
                           <StatIcon index={n} />
                           {stat?.value ?? "—"}
+                          <small>{STATS[n]}</small>
                         </Info>
                       </dd>
                     </div>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Item } from "@/lib/planner/model";
 import { SAMPLE } from "@/lib/planner/sample";
-import { allClear, copyNotes } from "./vault-notes";
+import { allClear, copyNotes, sharedAdvice } from "./vault-notes";
 
 const weapon = SAMPLE.items.find((i) => i.kind === "weapon")!;
 const armor = SAMPLE.items.find((i) => i.kind === "armor")!;
@@ -193,4 +193,32 @@ describe("the all-clear", () => {
     expect(allClear(["Protected"], true)).toBeUndefined();
     expect(allClear([], false)).toBeUndefined();
   });
+});
+
+it("shares advice only where every copy of an item has it", () => {
+  const list = [
+    copy(weapon, "a", { itemHash: 1 }),
+    copy(weapon, "b", { itemHash: 2 }),
+    copy(weapon, "c", { itemHash: 3 }),
+    copy(weapon, "d", { itemHash: 1 }),
+    copy(weapon, "e", { itemHash: 4 }),
+    copy(weapon, "f", { itemHash: 2 }),
+  ];
+  const why: Record<string, string[]> = {
+    a: ["Good"],
+    b: ["Good"],
+    c: ["Good"],
+    d: ["Other"],
+    e: ["Alone"],
+    f: ["Good"],
+  };
+  const parts = sharedAdvice(list, (i) => why[i.id]);
+  // Nothing is lost, copies stay together, and each part keeps the order.
+  expect(
+    parts.map((p) => [p.items.map((i) => i.id).join(""), p.reasons]),
+  ).toEqual([
+    ["ade", []],
+    ["bcf", ["Good"]],
+  ]);
+  expect(sharedAdvice([], () => [])).toEqual([]);
 });

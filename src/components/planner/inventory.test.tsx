@@ -98,3 +98,38 @@ it("says when nothing visible differs, and what could not be compared", () => {
   expect(text()).not.toContain("Nothing visible differs.");
   expect(text()).toContain("Unknown Power");
 });
+
+it("says shared keep advice once and still gives it for every item", () => {
+  const good = { ...loose, gearTier: 5, state: open };
+  const other = { itemHash: 77, name: "Other gun" };
+  show([copy("1", { ...good, ...other }), copy("2", good), copy("3", good)]);
+  const said = "Tier 5 gear is currently a chase-quality drop.";
+  expect(text().split(said)).toHaveLength(2);
+  expect(text()).toContain("Advice for these 3 items");
+  const cells = Array.from(document.querySelectorAll(".open-gear"));
+  expect(cells).toHaveLength(3);
+  for (const c of cells) expect(c.getAttribute("aria-label")).toContain(said);
+  // The list is one Tab stop, on the first item on screen.
+  expect(cells.map((c) => (c as HTMLElement).tabIndex)).toEqual([0, -1, -1]);
+});
+
+it("names each protection beside a shield, and gives advice no shield", () => {
+  show([
+    copy("1", { ...loose, state: { ...open, locked: true, crafted: true } }),
+    copy("2", { ...loose, itemHash: 77, stats: [], state: open }),
+  ]);
+  const [verify, safe] = ["Verify", "Protected"].map((g) =>
+    document.querySelector(`.reasons[data-group="${g}"]`)!,
+  );
+  expect(safe.querySelector(".lucide-shield-check")).not.toBeNull();
+  expect(Array.from(safe.children, (c) => c.textContent)).toEqual([
+    "Protected",
+    "Locked",
+    "Crafted",
+  ]);
+  expect(verify.querySelector(".lucide-shield-check")).toBeNull();
+  expect(verify.textContent).toMatch(/^Advice/);
+  expect(document.querySelector(".arsenal")!.textContent).toContain(
+    "It doesn’t judge perk rolls",
+  );
+});
