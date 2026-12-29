@@ -222,6 +222,20 @@ describe("the Postmaster", () => {
     expect(head().textContent).toContain("Empty · 1 engram held");
   });
 
+  it("says it counts every Guardian where only one is on screen", async () => {
+    const before = items;
+    items = [...before, lost()];
+    await open();
+    expect(head().textContent).toBe("Postmaster1 item");
+    narrow = true;
+    await act(async () =>
+      screens.forEach((s) => s.dispatchEvent(new Event("change"))),
+    );
+    expect(head().textContent).toBe("Postmaster1 item across all Guardians");
+    await refresh(before);
+    expect(head().textContent).toBe("PostmasterEmpty");
+  });
+
   it("opens for items, and stays shut once shut until it was empty", async () => {
     const before = items;
     items = [...before, lost()];

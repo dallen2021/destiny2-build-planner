@@ -8,7 +8,7 @@ import { tagOrder } from "./vault-view";
 type Row = { label: string; values: (string | null)[] };
 export type CopyNotes = {
   rows: Row[];
-  // What no copy has a reading for, so nobody can call it equal.
+  // What has no full reading on any copy, so nobody can call it equal.
   unknown: string[];
 };
 
@@ -18,21 +18,26 @@ const text = (n: number | null | undefined) =>
 type Socket = Item["sockets"][number];
 const named = (p: Socket | Socket["reusablePlugs"][number]) =>
   /^Plug \d+$/.test(p.name) ? null : title(p);
-// The plug in the socket, and for a perk the others this copy can switch to.
+// The other perks a copy has in this socket.
+const others = (s: Socket) => (rank(s) < 2 ? options(s).slice(1) : []);
+// Perks without a definition are counted, so they never go missing.
+function list(plugs: Socket["reusablePlugs"]) {
+  const names = plugs.map(named).filter(Boolean);
+  const nameless = plugs.length - names.length;
+  if (nameless)
+    names.push(nameless + " unknown perk" + (nameless > 1 ? "s" : ""));
+  return names.join(", ");
+}
+// The plug in the socket, and for a perk the others on this copy.
 function plugged(s?: Socket) {
-  if (!s) return null;
-  const others =
-    socketGroup(s) === "Perks"
-      ? options(s)
-          .slice(1)
-          .filter((p) => p.canInsert && p.isEnabled)
-          .map(named)
-          .filter(Boolean)
-      : [];
-  const name = named(s);
-  return (
-    name && name + (others.length ? " (or " + others.join(", ") + ")" : "")
-  );
+  const name = s && named(s);
+  if (!name) return null;
+  const usable = (p: Socket["reusablePlugs"][number]) =>
+    !!p.canInsert && p.isEnabled;
+  const open = list(others(s).filter(usable));
+  const barred = list(others(s).filter((p) => !usable(p)));
+  const more = [open && "or " + open, barred && "unavailable: " + barred];
+  return name + (open || barred ? ` (${more.filter(Boolean).join("; ")})` : "");
 }
 
 function stats(copies: Item[]): Row[] {
@@ -57,7 +62,7 @@ const rank = (s: Socket) => {
   const at = groups.indexOf(socketGroup(s));
   return at < 0 ? groups.length : at;
 };
-function sockets(copies: Item[]): (Row & { perk: boolean })[] {
+function sockets(copies: Item[]): (Row & { perk: boolean; vague: boolean })[] {
   // Copies of one item share a socket layout, so position settles it.
   const slots = new Map<number, Socket>();
   for (const s of copies.flatMap((i) => i.sockets))
@@ -69,12 +74,14 @@ function sockets(copies: Item[]): (Row & { perk: boolean })[] {
       const label = socketTitle(slot);
       const n = (seen.get(label) ?? 0) + 1;
       seen.set(label, n);
+      const own = copies.map((i) =>
+        i.sockets.find((s) => s.index === slot.index && s.isVisible),
+      );
       return {
         label: label + (n > 1 ? " " + n : ""),
         perk: rank(slot) < 2,
-        values: copies.map((i) =>
-          plugged(i.sockets.find((s) => s.index === slot.index && s.isVisible)),
-        ),
+        vague: own.some((s) => s && others(s).some((p) => !named(p))),
+        values: own.map(plugged),
       };
     });
 }
@@ -118,6 +125,7 @@ export function copyNotes(copies: Item[], tags: ItemTagMap = {}): CopyNotes {
   // these are missed when no copy has them.
   const expected = ["Power", "Locked", "Masterworked", ...STATS];
   const blank = (r: Row) => r.values.every((v) => v === null);
+  const differs = (r: Row) => r.values.some((v) => v !== r.values[0]);
   const unknown = rows
     .filter(
       (r) =>
@@ -125,10 +133,13 @@ export function copyNotes(copies: Item[], tags: ItemTagMap = {}): CopyNotes {
         (expected.includes(r.label) || plugs.some((p) => p.label === r.label)),
     )
     .map((r) => r.label);
+  // Equal wording proves nothing about perks that have no name.
+  for (const r of plugs)
+    if (r.vague && !blank(r) && !differs(r)) unknown.push(r.label + " options");
   if (!plugs.length) unknown.push("Perks");
   if (!readings.length) unknown.push("Stats");
   return {
-    rows: rows.filter((r) => r.values.some((v) => v !== r.values[0])),
+    rows: rows.filter(differs),
     unknown,
   };
 }

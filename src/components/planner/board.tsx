@@ -532,20 +532,23 @@ export function Board({
   if (mailChoice.state !== mailState) chooseMail({ state: mailState });
   const mailOpen = mailChoice.open ?? mailState !== "empty";
   // A shut one still names the engrams, which show nowhere else.
-  const mailNote = [
-    incomplete
-      ? mail
-        ? "At least " + counted(mail, "item")
-        : "Contents unknown, sync incomplete"
-      : mail
-        ? counted(mail, "item")
-        : "Empty",
-    !mailOpen &&
-      engrams > 0 &&
-      (incomplete ? "at least " : "") + counted(engrams, "engram") + " held",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const mailNote =
+    [
+      incomplete
+        ? mail
+          ? "At least " + counted(mail, "item")
+          : "Contents unknown, sync incomplete"
+        : mail
+          ? counted(mail, "item")
+          : "Empty",
+      !mailOpen &&
+        engrams > 0 &&
+        (incomplete ? "at least " : "") + counted(engrams, "engram") + " held",
+    ]
+      .filter(Boolean)
+      .join(" · ") +
+    // One column on screen, so say that the count is not only that one's.
+    (narrow && (mail || (!mailOpen && engrams)) ? " across all Guardians" : "");
   const closed = useMemo(
     () => (mailOpen ? shut : [...shut, "Postmaster"]),
     [shut, mailOpen],

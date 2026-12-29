@@ -76,9 +76,69 @@ describe("what differs between copies", () => {
     expect(notes.rows).toMatchObject([
       {
         label: "Trait",
-        values: ["Firefly", "Firefly (or Outlaw)", "Enhanced Firefly"],
+        values: [
+          "Firefly",
+          "Firefly (or Outlaw)",
+          "Enhanced Firefly (unavailable: Outlaw)",
+        ],
       },
     ]);
+  });
+
+  describe("the other perks in a socket", () => {
+    const s = weapon.sockets.find((s) => s.category === "frames")!;
+    const plug = (name: string, change = {}) => ({
+      ...s,
+      name,
+      plugHash: Number(name.match(/\d+/)?.[0] ?? 9),
+      canInsert: true,
+      ...change,
+    });
+    const rolled = (id: string, ...reusablePlugs: ReturnType<typeof plug>[]) =>
+      copy(weapon, id, {
+        sockets: weapon.sockets.map((x) =>
+          x === s ? { ...s, reusablePlugs } : x,
+        ),
+      });
+
+    it("counts the ones without a definition", () => {
+      const notes = copyNotes([
+        rolled("1"),
+        rolled("2", plug("Plug 777")),
+        rolled("3", plug("Plug 777"), plug("Outlaw"), plug("Plug 778")),
+      ]);
+      expect(row(notes, "Trait")).toEqual([
+        "Firefly",
+        "Firefly (or 1 unknown perk)",
+        "Firefly (or Outlaw, 2 unknown perks)",
+      ]);
+      expect(notes.unknown).toEqual([]);
+    });
+
+    it.each(["Plug 777", "Plug 778"])(
+      "calls the options unknown when every copy has a nameless one, %s",
+      (name) => {
+        expect(
+          copyNotes([rolled("1", plug("Plug 777")), rolled("2", plug(name))]),
+        ).toEqual({ rows: [], unknown: ["Trait options"] });
+      },
+    );
+
+    it.each([{ canInsert: false }, { isEnabled: false }])(
+      "names the ones a copy cannot use %o",
+      (change) => {
+        const notes = copyNotes([
+          rolled("1"),
+          rolled("2", plug("Outlaw", change)),
+          rolled("3", plug("Rampage"), plug("Outlaw", change)),
+        ]);
+        expect(row(notes, "Trait")).toEqual([
+          "Firefly",
+          "Firefly (unavailable: Outlaw)",
+          "Firefly (or Rampage; unavailable: Outlaw)",
+        ]);
+      },
+    );
   });
 
   it("keeps an unknown reading apart from an equal one", () => {
