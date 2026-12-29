@@ -384,6 +384,40 @@ describe("Database list", () => {
     expect(text(".browser-title")).toContain("8,237 items");
   });
 
+  it("names the element and ammo in use, counts them and keeps the search", async () => {
+    await open();
+    await fill("Search Database", "hand");
+    await press(/^Kinetic$/);
+    await press(/^Primary$/);
+    expect(button(/^Kinetic$/).textContent).toBe("Kinetic");
+    expect(button(/^Primary$/).textContent).toBe("Primary");
+    expect(button(/^Solar$/).textContent).toBe("");
+    expect(text(".active-filters")).toMatch(/^2 filters/);
+    expect(text(".browser .count")).toBe("2");
+    const query = () =>
+      document.querySelector<HTMLInputElement>(
+        '[aria-label="Search Database"]',
+      )!.value;
+    await press(/^Remove Ammo: Primary/);
+    expect(query()).toBe("hand");
+    expect(text(".active-filters")).toMatch(/^1 filterKinetic/);
+    expect(button(/^Kinetic$/).getAttribute("aria-pressed")).toBe("true");
+    await press(/^Clear filters/);
+    expect(query()).toBe("hand");
+    expect(document.querySelector(".active-filters")).toBeNull();
+    await until(() => searchCalls().at(-1)!.get("q") === "hand");
+  });
+
+  it("lists the item kind with the other filters", async () => {
+    await open();
+    await press(/^Weapons$/);
+    await press(/^Void$/);
+    expect(text(".active-filters")).toMatch(/^2 filters/);
+    await press(/^Remove Item kind: Weapons/);
+    expect(button(/^All$/).getAttribute("aria-pressed")).toBe("true");
+    expect(button(/^Void$/).getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("moves with the keys and has one Tab stop", async () => {
     localStorage.setItem("d2bp:database:page-size", "40");
     tall = 1e5;
@@ -1473,6 +1507,32 @@ describe("Database copies and rolls", () => {
     await page([copy("sample-1")]);
     expect(entry()).toContain("1 sample");
     expect(entry()).not.toContain("owned");
+  });
+
+  it("shows the active roll and its stat changes with the art", async () => {
+    await page([], true, "&item=174192097");
+    // The game sets no barrel, magazine or traits for Trust.
+    expect(text(".item-stage .roll-now")).toContain("4 perks not picked");
+    expect(text(".item-stage .roll-now")).toContain("From base stats");
+    const line = () => text(".inspect-side > .roll-now");
+    expect(line()).toContain("Fluted Barrel · Light Mag · Eye of the Storm");
+    expect(line()).toContain("No stat changes");
+    await press(/^Corkscrew Rifling/);
+    expect(line()).toMatch(/^Corkscrew Rifling · Light Mag/);
+    // The same numbers as the table under it.
+    const shown = Array.from(
+      document.querySelectorAll(".inspect-side > .roll-now b"),
+      (b) => b.textContent,
+    );
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown).toEqual(
+      Array.from(
+        document.querySelectorAll(".measures .measure > small"),
+        (d) => d.textContent,
+      ).filter(Boolean),
+    );
+    await press(/^Reset roll/);
+    expect(line()).toContain("No stat changes");
   });
 
   it("names the catalog version, and a roll once a perk differs", async () => {

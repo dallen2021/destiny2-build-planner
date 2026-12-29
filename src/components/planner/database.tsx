@@ -14,7 +14,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   BookOpen,
   Check,
@@ -29,7 +29,7 @@ import {
   X,
 } from "lucide-react";
 import type { Item, Draft, Mod } from "@/lib/planner/model";
-import { choice, game } from "@/lib/planner/gear";
+import { choice, formatDelta, game } from "@/lib/planner/gear";
 import { parseRoll, rollLink } from "@/lib/planner/roll-link";
 import {
   ALL,
@@ -62,7 +62,7 @@ import {
 } from "./database-data";
 import { ammoIcons, weaponIcons } from "./game-icons";
 import { Inspector } from "./inspection";
-import { Bar, Recoil, weaponRows } from "./item-stats";
+import { Bar, Recoil, statRows, weaponRows } from "./item-stats";
 import { champion, ChampionIcon, frameOf } from "./marks";
 import { ClassIcon, GameImage, Select, StatIcon } from "./parts";
 import { Face, perkColumns, tallest, title } from "./socket-board";
@@ -74,7 +74,9 @@ import "./database.css";
 const elements = ["Kinetic", "Arc", "Solar", "Void", "Stasis", "Strand"];
 const slots = ["Helmet", "Gauntlets", "Chest", "Legs", "Class Item"];
 const classes = ["Titan", "Hunter", "Warlock"];
+const kinds: Record<string, string> = { weapon: "Weapons", armor: "Armor" };
 const groups: [Group, string][] = [
+  ["kind", "Item kind"],
   ["element", "Element"],
   ["ammo", "Ammo"],
   ["type", "Weapon type"],
@@ -95,6 +97,7 @@ function Toggles({
   filters,
   pick,
   face,
+  named,
 }: {
   group: Group;
   label: string;
@@ -103,6 +106,8 @@ function Toggles({
   pick: (group: Group, value: string) => void;
   // Has an icon, so the button takes the value as its name.
   face?: (value: string) => ReactNode;
+  // Writes the name under the icon of the one in use.
+  named?: boolean;
 }) {
   return (
     <div className="toggles" role="group" aria-label={label} data-group={group}>
@@ -115,6 +120,7 @@ function Toggles({
           onClick={() => pick(group, value)}
         >
           {face ? face(value) : value}
+          {named && filters[group] === value && <small>{value}</small>}
         </button>
       ))}
     </div>
@@ -346,6 +352,74 @@ function StageFacts({ row, detail }: { row: Row; detail?: Detail }) {
     </>
   );
 }
+// The perks in use by name, and what they do to the stats. The preview counts
+// from the bare weapon, and the page from the catalog version, as its table does.
+function RollLine({
+  item,
+  mods = [],
+  bare,
+}: {
+  item: Item;
+  mods?: Mod[];
+  bare?: boolean;
+}) {
+  const columns = perkColumns(item, mods).map((c) => c.slot);
+  const perks = columns.map((s) => choice(s, mods)).filter((p) => p.plugHash);
+  const others = item.sockets
+    .filter((s) => !columns.includes(s) && choice(s, mods) !== s)
+    .map((s) => choice(s, mods));
+  const open = columns.length - perks.length;
+  const changes = statRows(item, mods)
+    .map((s, i) => ({
+      ...s,
+      by: s.value - (bare ? item.stats[i].value : s.was),
+    }))
+    .filter((s) => s.unsupported || s.by);
+  if (!columns.length) return null;
+  return (
+    <div className="roll-now" role="group" aria-label="Active roll">
+      <p>
+        {[
+          ...[...perks, ...others].map(title),
+          open && open + (open > 1 ? " perks" : " perk") + " not picked",
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </p>
+      <p>
+        <small>{bare ? "From base stats" : "From catalog version"}</small>
+        {changes.map((s) => (
+          <span key={s.hash}>
+            {s.name.replace(/ (Direction|Effectiveness)$/, "")}{" "}
+            <b
+              className={
+                s.unsupported ? undefined : s.by > 0 ? "positive" : "negative"
+              }
+            >
+              {s.unsupported ? "unknown" : formatDelta(s.by)}
+            </b>
+          </span>
+        ))}
+        {!changes.length && <span>No stat changes</span>}
+      </p>
+    </div>
+  );
+}
+// The shared page has no place for this line, so it goes in above the stats.
+function PageRoll({ item, mods }: { item: Item; mods: Mod[] }) {
+  const [side, place] = useState<Element | null>(null);
+  const find = useCallback(
+    (el: HTMLElement | null) =>
+      place(el?.closest("dialog")?.querySelector(".inspect-side") ?? null),
+    [],
+  );
+  return (
+    <>
+      <span hidden ref={find} />
+      {side && createPortal(<RollLine item={item} mods={mods} />, side)}
+    </>
+  );
+}
 function StageRoll({ item }: { item: Item }) {
   if (item.kind === "armor") {
     const perk = item.sockets.find((s) => s.role === "Intrinsic");
@@ -386,6 +460,7 @@ function StageRoll({ item }: { item: Item }) {
         ))}
       </div>
       <div className="show-stats">
+        <RollLine item={item} bare />
         {bars.slice(0, 8).map((s) => (
           <div key={s.hash}>
             <StatIcon hash={s.hash} icon={s.icon} />
@@ -1053,7 +1128,6 @@ export function Database({
   const asked = split(filters.perks);
   const chips = groups.filter(([group]) => filters[group]);
   const filtering = chips.length + asked.length;
-  const hidden = filtering - (filters.element ? 1 : 0) - (filters.ammo ? 1 : 0);
   const gone = (e: MouseEvent<HTMLElement>) => {
     removed.current = {
       at: Array.from(
@@ -1062,9 +1136,10 @@ export function Database({
       byKey: !e.detail,
     };
   };
+  // What was typed in the search box stays.
   const clear = (e: MouseEvent<HTMLElement>) => {
     gone(e);
-    show({ ...noFilters });
+    show({ ...noFilters, text: filters.text });
   };
   const armor = filters.kind === "armor";
   const icon = (paths: Record<string, string>) =>
@@ -1083,8 +1158,6 @@ export function Database({
     result && !result.done && !short
       ? Math.min(size, result.count - page * size)
       : rows.length;
-  // A narrow screen folds all filters away at once, so the button counts them all.
-  const count = roomy ? hidden : filtering + (filters.kind ? 1 : 0);
   function shut() {
     more(false);
     opener.current?.focus({ preventScroll: true });
@@ -1098,18 +1171,14 @@ export function Database({
       onClick={() => more(!showMore)}
     >
       <SlidersHorizontal size={15} aria-hidden="true" /> Filters
-      {count > 0 && <span className="count">{count}</span>}
+      {filtering > 0 && <span className="count">{filtering}</span>}
     </button>
   );
   const quick = (
     <>
       <div className="browser-row">
         <div className="segments" role="group" aria-label="Item kind">
-          {[
-            ["", "All"],
-            ["weapon", "Weapons"],
-            ["armor", "Armor"],
-          ].map(([value, label]) => (
+          {[["", "All"], ...Object.entries(kinds)].map(([value, label]) => (
             <button
               key={value}
               aria-pressed={filters.kind === value}
@@ -1138,6 +1207,7 @@ export function Database({
             filters={filters}
             pick={toggle}
             face={(v) => <GameImage path={game.damage[v]?.icon} />}
+            named
           />
           <Toggles
             group="ammo"
@@ -1146,6 +1216,7 @@ export function Database({
             filters={filters}
             pick={toggle}
             face={icon(ammoIcons)}
+            named
           />
         </div>
       )}
@@ -1322,20 +1393,30 @@ export function Database({
           </div>
           {roomy && showMore && <div id="more-filters">{moreFilters}</div>}
           {filtering > 0 && (
-            <div className="active-filters">
-              {chips.map(([group, label]) => (
-                <button
-                  className="filter-chip"
-                  key={group}
-                  aria-label={"Remove " + label + ": " + filters[group]}
-                  onClick={(e) => {
-                    gone(e);
-                    toggle(group, filters[group]);
-                  }}
-                >
-                  {filters[group]} <X size={12} aria-hidden="true" />
-                </button>
-              ))}
+            <div
+              className="active-filters"
+              role="group"
+              aria-label="Active filters"
+            >
+              <span>
+                {filtering + (filtering > 1 ? " filters" : " filter")}
+              </span>
+              {chips.map(([group, label]) => {
+                const value = kinds[filters[group]] ?? filters[group];
+                return (
+                  <button
+                    className="filter-chip"
+                    key={group}
+                    aria-label={"Remove " + label + ": " + value}
+                    onClick={(e) => {
+                      gone(e);
+                      toggle(group, filters[group]);
+                    }}
+                  >
+                    {value} <X size={12} aria-hidden="true" />
+                  </button>
+                );
+              })}
               {asked.slice(0, 4).map((perk, i) => (
                 <button
                   className="filter-chip"
@@ -1370,7 +1451,13 @@ export function Database({
           <div className="blank">
             <h3>No matches</h3>
             <p>Check the spelling, or use fewer filters.</p>
-            <button className="ghost" onClick={clear}>
+            <button
+              className="ghost"
+              onClick={(e) => {
+                gone(e);
+                show({ ...noFilters });
+              }}
+            >
               Clear search and filters
             </button>
           </div>
@@ -1580,6 +1667,9 @@ export function Database({
                   complete={complete}
                   open={open}
                 />
+                {data.item.kind === "weapon" && (
+                  <PageRoll item={data.item} mods={picks} />
+                )}
               </>
             ),
             open,
