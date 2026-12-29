@@ -940,6 +940,18 @@ it("folds a vault group and remembers it", async () => {
   tile(weapon().id);
 });
 
+it("starts each row with its name, and armor also with the game’s glyph", async () => {
+  await open();
+  const start = (name: string) => row(name).querySelector("h3")!;
+  for (const name of ["Helmet", "Gauntlets", "Chest", "Legs", "Class Item"]) {
+    expect(start(name).textContent).toBe(name);
+    expect(start(name).querySelector(".slot-glyph img")).not.toBeNull();
+  }
+  // Bungie has no icon for a weapon slot.
+  expect(start("Kinetic").textContent).toBe("Kinetic");
+  expect(start("Kinetic").querySelector("img")).toBeNull();
+});
+
 it("names frames, which share icons, and leaves types to theirs", async () => {
   await open();
   expect(row("Energy").querySelector(".tile-family .group-name")).toBeNull();
@@ -1315,6 +1327,11 @@ it("explains a character stat, a subclass, active set and a currency, and shows 
     );
   });
   expect(document.querySelector('[role="tooltip"]')).toBeNull();
+  // Its name is on the page too, and a missing reading says so.
+  expect(melee.textContent).toBe("75Melee");
+  await act(async () => button("Health unavailable").focus());
+  expect(text('[role="tooltip"]')).toContain("Health · Unavailable");
+  expect(text('[role="tooltip"]')).not.toContain("/ 200");
   await click(button("Luminopotent · 2 equipped"));
   expect(text('[role="tooltip"]')).toContain(
     "2 Piece · Ionic Overclock · Active",

@@ -19,8 +19,8 @@
     position: sticky;
     top: 0;
   }
-  .planner .arsenal:not([data-tray]) .open-gear {
-    scroll-margin-top: 170px;
+  .planner .arsenal:not([data-tray], [data-filtering]) .open-gear {
+    scroll-margin-top: calc(var(--tools, 162px) + 8px);
   }
 }
 .planner .search-row {
@@ -319,7 +319,7 @@
   color: var(--paper);
 }
 
-/* Vault Clean. Shields mark hard protection; plain text is only advice. */
+/* Vault Clean. A shield marks protection, and advice has a mark of its own. */
 .planner .review > p {
   color: var(--soft);
 }
@@ -337,7 +337,6 @@
   gap: 2px 12px;
   padding: 12px 16px;
   border: 1px solid var(--line);
-  border-left: 3px solid var(--tone);
   background: var(--surface);
   text-align: left;
 }
@@ -377,24 +376,50 @@
   display: flex;
   flex: 1 1 56%;
   flex-wrap: wrap;
+  align-items: center;
   gap: 5px 7px;
   font-size: 13px;
 }
-.planner .reasons span {
+.planner .reasons b {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  margin-right: 3px;
+  color: var(--tone);
+  font-weight: 580;
+}
+.planner .reasons span {
   padding: 2px 9px;
-  border-left: 2px solid var(--tone);
   background: #ffffff0f;
 }
-.planner .reasons svg {
-  flex: none;
-  color: var(--tone);
+/* Advice for a whole list stays in view beside each of its items. */
+.planner .gear-matrix > .reasons {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  padding: 9px 8px;
+  background: var(--bg);
+}
+.planner .gear-matrix[data-said] .open-gear {
+  scroll-margin-top: 90px;
+}
+/* Below the search, which stays in view here and grows with its filters. */
+@media (min-width: 1001px) and (min-height: 700px) {
+  .planner .arsenal:not([data-filtering]) .gear-matrix > .reasons {
+    top: var(--tools, 104px);
+  }
+  .planner
+    .arsenal:not([data-tray], [data-filtering])
+    .gear-matrix[data-said]
+    .open-gear {
+    scroll-margin-top: calc(var(--tools, 166px) + 49px);
+  }
+}
+.planner .gear-matrix[data-said] + .gear-matrix {
+  margin-top: 18px;
 }
 .planner .copy-group {
   margin: 10px 0;
-  border-left: 2px solid var(--gold);
   background: #ffffff08;
 }
 .planner .copy-group > div:first-child {
@@ -536,7 +561,7 @@
     padding-inline: 4px;
   }
   .planner .arsenal[data-list] .cell-info {
-    flex: 1 1 calc(100% - 70px);
+    flex: 1 1 calc(100% - 84px);
   }
   .planner :is(.cell-more, .reasons) {
     flex: 1 1 100%;

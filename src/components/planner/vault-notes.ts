@@ -144,6 +144,32 @@ export function copyNotes(copies: Item[], tags: ItemTagMap = {}): CopyNotes {
   };
 }
 
+// Items with the same advice, so it can be said once above them. Copies of one
+// item stay together. The rest come first and speak for themselves.
+export function sharedAdvice(
+  items: Item[],
+  reasons: (i: Item) => string[],
+): { items: Item[]; reasons: string[] }[] {
+  const said = new Map<number, Set<string>>();
+  const keyOf = (i: Item) => reasons(i).join("\n");
+  for (const i of items)
+    said.set(i.itemHash, (said.get(i.itemHash) ?? new Set()).add(keyOf(i)));
+  const parts = new Map<string, Item[]>();
+  for (const i of items) {
+    const key = said.get(i.itemHash)!.size > 1 ? "" : keyOf(i);
+    const list = parts.get(key);
+    if (list) list.push(i);
+    else parts.set(key, [i]);
+  }
+  const shared = Array.from(parts).filter(([key, l]) => key && l.length > 1);
+  const covered = new Set(shared.flatMap(([, list]) => list));
+  const alone = items.filter((i) => !covered.has(i));
+  return [
+    ...(alone.length ? [{ items: alone, reasons: [] }] : []),
+    ...shared.map(([, list]) => ({ items: list, reasons: reasons(list[0]) })),
+  ];
+}
+
 // Only once everything could be judged and nothing asks for a look.
 export function allClear(groups: string[], incomplete: boolean) {
   if (

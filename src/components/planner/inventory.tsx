@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useState,
   useMemo,
   useRef,
@@ -9,11 +10,13 @@ import {
 import {
   ArrowLeftRight,
   ChevronsUp,
+  CircleCheck,
   Copy,
   LayoutGrid,
   List,
   Pin,
   Search,
+  MessageSquareText,
   ShieldCheck,
   SlidersHorizontal,
   X,
@@ -34,7 +37,12 @@ import { game, selectedRoll } from "@/lib/planner/gear";
 import { champion, champions, Face, tagOrder, type Champion } from "./marks";
 import { pieceTotal } from "./stat-check";
 import { GameImage, Select, statesBeyond } from "./parts";
-import { allClear, copyNotes, type CopyNotes } from "./vault-notes";
+import {
+  allClear,
+  copyNotes,
+  sharedAdvice,
+  type CopyNotes,
+} from "./vault-notes";
 import { ammoTypes, elements } from "./vault-view";
 
 export const slots = [...WEAPONS, ...SLOTS];
@@ -438,6 +446,34 @@ function Notes({
   );
 }
 
+// A shield only ever means protection. Everything else is advice.
+function Reasons({
+  group,
+  reasons,
+  count,
+}: {
+  group: string;
+  reasons: string[];
+  // How many items below share this advice.
+  count?: number;
+}) {
+  const safe = group === "Protected";
+  const Mark = safe ? ShieldCheck : MessageSquareText;
+  return (
+    <span className="reasons" data-group={group}>
+      <b>
+        <Mark size={15} aria-hidden="true" />
+        {safe
+          ? "Protected"
+          : "Advice" + (count ? " for these " + count + " items" : "")}
+      </b>
+      {reasons.map((r) => (
+        <span key={r}>{r}</span>
+      ))}
+    </span>
+  );
+}
+
 export function Inventory({
   items,
   selected,
@@ -486,6 +522,17 @@ export function Inventory({
   const [filtering, showFilters] = useState(false);
   const [cursor, moveCursor] = useState("");
   const root = useRef<HTMLElement>(null);
+  const tools = useRef<HTMLDivElement>(null);
+  // Keeps shared advice and focused items clear of the search, whatever it holds.
+  useLayoutEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const search = tools.current!;
+    const watch = new ResizeObserver(() =>
+      root.current?.style.setProperty("--tools", search.offsetHeight + "px"),
+    );
+    watch.observe(search);
+    return () => watch.disconnect();
+  }, []);
   const reports = useMemo(
     () =>
       vault
@@ -561,11 +608,22 @@ export function Inventory({
       showTip("");
     } else moveFocus(e, root.current, ".open-gear");
   }
+  // Protections belong to each item. Advice that repeats is said once.
+  const layout = headings.map((name) => {
+    const list = shown.filter((i) => section(i) === name);
+    return {
+      name,
+      parts:
+        name === "Keep" || name === "Verify"
+          ? sharedAdvice(list, (i) => reports.get(i.id)?.reasons ?? [])
+          : [{ items: list, reasons: [] }],
+    };
+  });
   const stop = shown.some((i) => i.id === cursor)
     ? cursor
-    : shown.find((i) => section(i) === headings[0])?.id;
+    : layout[0]?.parts[0].items[0].id;
   const picking = pairing || chosen.length > 0;
-  function tile(i: Item, notes?: ReactNode) {
+  function tile(i: Item, notes?: ReactNode, said?: boolean) {
     const report = reports.get(i.id);
     const pos = pair.indexOf(i.id);
     const pinned = draft.pins.includes(i.id);
@@ -676,18 +734,7 @@ export function Inventory({
               </span>
             </span>
           )}
-          {report && (
-            <span className="reasons" data-group={report.group}>
-              {report.reasons.map((r) => (
-                <span key={r}>
-                  {report.group === "Protected" && (
-                    <ShieldCheck size={13} aria-hidden="true" />
-                  )}
-                  {r}
-                </span>
-              ))}
-            </span>
-          )}
+          {report && !said && <Reasons {...report} />}
         </button>
         {tip === i.id && !list && (
           <span className="tile-tip" role="tooltip">
@@ -723,13 +770,13 @@ export function Inventory({
     );
   }
   // Vault Clean keeps copies of one item together, with a single way to compare them.
-  function clusters(list: Item[]): ReactNode[] {
+  function clusters(list: Item[], said: boolean): ReactNode[] {
     const groups = new Map<number, Item[]>();
     for (const i of list)
       groups.set(i.itemHash, [...(groups.get(i.itemHash) ?? []), i]);
     return Array.from(groups, ([hash, group]) => {
       const all = copies.get(hash) ?? group;
-      if (all.length < 2) return group.map((i) => tile(i));
+      if (all.length < 2) return group.map((i) => tile(i, undefined, said));
       const notes = copyNotes(all, tags);
       const { rows, unknown } = notes;
       const rest = all.filter((i) => !group.includes(i));
@@ -769,6 +816,7 @@ export function Inventory({
               rows.length > 0 && (
                 <Notes notes={notes} at={all.indexOf(i)} id={"notes-" + i.id} />
               ),
+              said,
             ),
           )}
           {rows.length > 0 &&
@@ -800,13 +848,13 @@ export function Inventory({
         <div className="review">
           <p>
             Vault Clean only recommends what to review. It never changes your
-            items.
+            items. It doesn’t judge perk rolls, so check those yourself.
             {incomplete &&
               " Some gear or protections couldn’t be checked, so suggestions are paused."}
           </p>
           {verdict && (
             <p className="all-clear" role="status">
-              <ShieldCheck size={17} aria-hidden="true" />
+              <CircleCheck size={17} aria-hidden="true" />
               {verdict}
             </p>
           )}
@@ -831,7 +879,7 @@ export function Inventory({
           </div>
         </div>
       )}
-      <div className="browser-tools">
+      <div className="browser-tools" ref={tools}>
         <div className="search-row">
           <SearchBox value={query} change={(query) => update({ query })} />
           <FilterToggle
@@ -970,22 +1018,36 @@ export function Inventory({
         </div>
       )}
       <div className="slot-sections" onKeyDown={move}>
-        {headings.map((h) => {
-          const list = shown.filter((i) => section(i) === h);
-          return (
-            <section key={h} className="slot-section">
-              {h && (
-                <div className="rule">
-                  <h2>{h}</h2>
-                  <span>{filtered.filter((i) => section(i) === h).length}</span>
-                </div>
-              )}
-              <div className="gear-matrix">
-                {vault ? clusters(list) : list.map((i) => tile(i))}
+        {layout.map(({ name, parts }) => (
+          <section key={name} className="slot-section">
+            {name && (
+              <div className="rule">
+                <h2>{name}</h2>
+                <span>
+                  {filtered.filter((i) => section(i) === name).length}
+                </span>
               </div>
-            </section>
-          );
-        })}
+            )}
+            {parts.map(({ items, reasons }) => (
+              <div
+                key={reasons.join("|")}
+                className="gear-matrix"
+                data-said={reasons.length > 0 || undefined}
+              >
+                {reasons.length > 0 && (
+                  <Reasons
+                    group={name}
+                    reasons={reasons}
+                    count={items.length}
+                  />
+                )}
+                {vault
+                  ? clusters(items, reasons.length > 0)
+                  : items.map((i) => tile(i))}
+              </div>
+            ))}
+          </section>
+        ))}
       </div>
       {shown.length < filtered.length && (
         <button
