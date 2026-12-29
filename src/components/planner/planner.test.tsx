@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Item } from "@/lib/planner/model";
 import { baseDraft, options, SLOTS, STATS } from "@/lib/planner/model";
+import { createPlan } from "@/lib/planner/abilities";
 import { snapshot } from "@/lib/planner/library";
 import { MAX_FILE } from "./library-file";
 import { SAMPLE } from "@/lib/planner/sample";
@@ -2383,5 +2384,372 @@ describe("marks on the planner's gear", () => {
     power(360);
     await refresh(items);
     expect(text(".total-power")).toBe("395Total Power−5 from 400 equipped");
+  });
+});
+
+describe("an unsaved build after a reload", () => {
+  const copyKey = "d2bp:draft:v1:3:1000:" + hunter.id;
+  const legacyKey = "d2bp:abilities:v1:3:1000:" + hunter.id;
+  const titan = SAMPLE.characters[1];
+  const plan = createPlan(2240888816);
+  const mods = options(nighthawk, true).find((o) => o.mods.length)!.mods;
+  const cowl = SAMPLE.items.find(
+    (i) =>
+      i.slotName === "Helmet" &&
+      i.classType === hunter.classType &&
+      i.rarity !== "Exotic" &&
+      !i.isEquipped,
+  )!;
+  const full = {
+    name: "Planned",
+    selected: { ...draft.selected, Helmet: cowl.id },
+    pins: [cowl.id],
+    excluded: [nighthawk.id],
+    targets: [10, 20, 30, 40, 50, 60],
+    priorities: [2, 1, 0, 0, 0, 0],
+    ranking: "edits" as const,
+    exoticHash: nighthawk.itemHash,
+    sets: { "Some set": 2 },
+    allowMods: true,
+  };
+  const stored = () => JSON.parse(localStorage.getItem(copyKey) ?? "null");
+  const kept = () => stored()?.[0].draft;
+  // Every write except the ones a test makes itself.
+  const writes = () => vi.spyOn(Storage.prototype, "setItem");
+  const show = async (view?: string, props = { membership: "1000" }) => {
+    await act(async () =>
+      root.render(<Planner signedIn accounts={[]} view={view} {...props} />),
+    );
+    for (let i = 0; i < 50 && !find("Refresh inventory"); i++) await wait();
+    await wait();
+  };
+  const reload = async (view?: string, props?: { membership: string }) => {
+    await act(async () => root.unmount());
+    window.history.replaceState(null, "", "/");
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await show(view, props);
+  };
+  const keep = (change: Partial<typeof draft> = full, build?: unknown) =>
+    localStorage.setItem(
+      copyKey,
+      JSON.stringify([
+        { ...entry("draft", change), hashes: hashes(), names: names() },
+        ...(build ? [build] : []),
+      ]),
+    );
+  const known = SAMPLE.items.filter(
+    (i) => i.id === cowl.id || Object.values(draft.selected).includes(i.id),
+  );
+  const hashes = () => Object.fromEntries(known.map((i) => [i.id, i.itemHash]));
+  const names = () => Object.fromEntries(known.map((i) => [i.id, i.name]));
+  const swap = async (item: Item) => {
+    const tile = Array.from(
+      document.querySelectorAll<HTMLElement>(".open-gear"),
+    ).find((b) => b.ariaLabel!.startsWith(item.name))!;
+    await act(async () => tile.click());
+    await press("Full details");
+    await press("Use in draft");
+  };
+  const tell = (name: string) =>
+    act(async () => {
+      window.dispatchEvent(new StorageEvent("storage", { key: name }));
+    });
+  const helmet = (item: Item) => button(new RegExp("^Helmet · " + item.name));
+  const back = "Your unsaved build is back.";
+
+  it("brings back swapped gear, targets and the open saved build", async () => {
+    await open(entry("a", { mods: { [nighthawk.id]: mods } }));
+    expect(stored()).toBeNull();
+    await swap(cowl);
+    expect(kept().selected.Helmet).toBe(cowl.id);
+    await press("Edit targets");
+    const input = document.querySelector<HTMLInputElement>(
+      "dialog input[type=number]",
+    )!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, "30");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await press("Set targets");
+    const before = kept();
+    expect(before.targets).toContain(30);
+    await reload();
+    expect(text(".planner-body .notice")).toContain(back);
+    expect(text(".draft-state")).toBe("Unsaved draft");
+    helmet(cowl);
+    expect(kept()).toEqual(before);
+    await press(/^Save build/);
+    await press("Update build");
+    expect(library()).toHaveLength(1);
+    expect(library()[0].draft).toEqual(before);
+    expect(stored()).toBeNull();
+    await reload();
+    expect(text(".notice")).toBeUndefined();
+    expect(text(".draft-state")).toBe("Equipped gear");
+  });
+
+  it("brings back every part of the draft", async () => {
+    keep({ ...full, abilities: { plan } });
+    await show();
+    expect(text("h1")).toBe("Planned");
+    // Only an edit writes, and it writes the whole draft again.
+    await press("Planned");
+    await press("Rename");
+    expect(kept()).toEqual({ ...draft, ...full, abilities: { plan } });
+    expect(find("Undo")!.ariaDisabled).toBe("false");
+  });
+
+  it("stores no account data next to the draft", async () => {
+    guardians = SAMPLE.characters.map((c) => ({
+      ...c,
+      artifactProgress: { artifactPoints: 4 } as never,
+    }));
+    await show();
+    await swap(cowl);
+    expect(Object.keys(stored()[0]).sort()).toEqual(
+      "character draft hashes id names rules saved version".split(" "),
+    );
+    expect(localStorage.getItem(copyKey)).not.toMatch(
+      /artifactP|sockets|token|membership/i,
+    );
+    expect(location.href).not.toContain(hunter.id);
+  });
+
+  it("is never written by a visit, a sync or a restore", async () => {
+    keep();
+    const raw = localStorage.getItem(copyKey);
+    const spy = writes();
+    await show();
+    await refresh(SAMPLE.items.filter((i) => i.id !== cowl.id));
+    await refresh(SAMPLE.items);
+    await press(/^Titan/);
+    await press(/^Hunter/);
+    await press(/^Saved builds/);
+    await reload();
+    expect(spy).not.toHaveBeenCalled();
+    expect(localStorage.getItem(copyKey)).toBe(raw);
+  });
+
+  it("goes when the draft is back to where it started", async () => {
+    await show();
+    await swap(cowl);
+    expect(stored()).not.toBeNull();
+    await press("Undo");
+    expect(stored()).toBeNull();
+    await swap(cowl);
+    await swap(nighthawk);
+    expect(stored()).toBeNull();
+    await swap(cowl);
+    await press("Reset build");
+    await press("Reset draft");
+    expect(stored()).toBeNull();
+    await press("Undo");
+    expect(kept().selected.Helmet).toBe(cowl.id);
+  });
+
+  it("offers Reset next to the note", async () => {
+    keep();
+    await show();
+    await press("Reset");
+    await press("Reset draft");
+    expect(text(".notice")).toBeUndefined();
+    expect(stored()).toBeNull();
+    expect(text(".draft-state")).toBe("Equipped gear");
+  });
+
+  it.each([
+    ["deleted", () => []],
+    // Without a new time, as a file edited by hand could have it.
+    [
+      "changed",
+      () => {
+        const [old] = library();
+        return [{ ...old, draft: { ...old.draft, name: "Newer" } }];
+      },
+    ],
+  ])("never overwrites a saved build that was %s since", async (_, next) => {
+    await open(entry("a"));
+    await swap(cowl);
+    const after = next();
+    localStorage.setItem(key, JSON.stringify(after));
+    await reload();
+    helmet(cowl);
+    await press(/^Save build/);
+    expect(find("Update build")).toBeUndefined();
+    await act(async () =>
+      document.querySelector<HTMLElement>("dialog .primary")!.click(),
+    );
+    expect(library()).toHaveLength(after.length + 1);
+    expect(library().slice(1)).toEqual(after);
+  });
+
+  it("explains gear that is gone, and waits for gear that is late", async () => {
+    keep();
+    const raw = localStorage.getItem(copyKey);
+    [items, partial] = [SAMPLE.items.filter((i) => i.id !== cowl.id), true];
+    await show();
+    expect(text(".draft-state")).toBe("Waiting for sync");
+    button("Helmet · " + cowl.name + " · Waiting for sync");
+    await refresh(items);
+    expect(text(".draft-state")).toBe("Gear missing");
+    expect(text(".notice")).toContain(cowl.name);
+    expect(localStorage.getItem(copyKey)).toBe(raw);
+    await refresh(
+      SAMPLE.items.map((i) => (i.id === cowl.id ? { ...i, itemHash: 1 } : i)),
+    );
+    expect(text(".notice")).toContain("No longer the copy");
+    await refresh(SAMPLE.items);
+    helmet(cowl);
+  });
+
+  it("returns with its Guardian, and asks before a build replaces it", async () => {
+    keep();
+    const raw = localStorage.getItem(copyKey);
+    localStorage.setItem(key, JSON.stringify([entry("a")]));
+    guardians = [titan, hunter];
+    await show();
+    expect(text(".notice")).toBeUndefined();
+    await press(/^Saved builds/);
+    await press("Open Mine");
+    expect(text("dialog")).toContain("replaces the draft you haven’t saved");
+    await press("Keep my draft");
+    expect(localStorage.getItem(copyKey)).toBe(raw);
+    await press(/^Planner/);
+    await press(/^Hunter/);
+    helmet(cowl);
+    await press(/^Saved builds/);
+    await press("Open Mine");
+    // A newer draft from another tab was not what the question was about.
+    keep({ ...full, name: "Newer" });
+    await press("Open saved build");
+    expect(text("h1")).toBe("Mine");
+    expect(kept().name).toBe("Newer");
+  });
+
+  it("shows the note when switching to its Guardian", async () => {
+    keep();
+    guardians = [titan, hunter];
+    await show();
+    await press(/^Hunter/);
+    expect(text(".planner-body .notice")).toContain(back);
+    helmet(cowl);
+    await press(/^Titan/);
+    expect(text(".notice")).toBeUndefined();
+  });
+
+  it("goes when a saved build is opened over it", async () => {
+    keep();
+    localStorage.setItem(key, JSON.stringify([entry("a")]));
+    await show("library");
+    await press("Open Mine");
+    expect(stored()).not.toBeNull();
+    await press("Open saved build");
+    expect(stored()).toBeNull();
+  });
+
+  it("is protected in Vault Clean before its Guardian is opened", async () => {
+    keep();
+    guardians = [titan, hunter];
+    await show("vault-clean");
+    expect(document.body.textContent).toContain("Other draft");
+  });
+
+  it("is in the targets of a page that opens with them", async () => {
+    keep();
+    await show("optimizer");
+    expect(
+      Array.from(
+        document.querySelectorAll<HTMLInputElement>(
+          "dialog input[type=number]",
+        ),
+        (i) => Number(i.value),
+      ).sort(),
+    ).toEqual(full.targets);
+  });
+
+  it("stays apart from the sample and other accounts", async () => {
+    keep();
+    await show(undefined, { membership: "" });
+    expect(text("h1")).toBe(base.name);
+    await swap(cowl);
+    expect(localStorage.length).toBe(2);
+    expect(kept().name).toBe("Planned");
+  });
+
+  it("carries over abilities kept by an earlier version", async () => {
+    const raw = JSON.stringify({ plan });
+    localStorage.setItem(legacyKey, raw);
+    await show();
+    expect(text(".planner-body .notice")).toContain(back);
+    expect(localStorage.getItem(legacyKey)).toBe(raw);
+    // The old copy stays until the new one is written.
+    const refused = writes().mockImplementation(() => {
+      throw new DOMException("No", "QuotaExceededError");
+    });
+    await swap(cowl);
+    expect(localStorage.getItem(legacyKey)).toBe(raw);
+    refused.mockRestore();
+    await press("Try again");
+    expect(kept()).toMatchObject({
+      abilities: { plan },
+      selected: { Helmet: cowl.id },
+    });
+    expect(localStorage.getItem(legacyKey)).toBeNull();
+  });
+
+  it("wins over older abilities, which go for good", async () => {
+    keep();
+    localStorage.setItem(legacyKey, JSON.stringify({ plan }));
+    await show();
+    await press("Reset");
+    await press("Reset draft");
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("never warns or clobbers from a tab that made no edit", async () => {
+    keep({ ...full, pins: [], excluded: [] });
+    await show();
+    await press("Dismiss");
+    keep({ ...full, pins: [], name: "Theirs" });
+    const raw = localStorage.getItem(copyKey);
+    await tell(copyKey);
+    expect(text(".notice")).toBeUndefined();
+    expect(localStorage.getItem(copyKey)).toBe(raw);
+    // Its first edit starts from an older draft, so the player decides.
+    await swap(nighthawk);
+    expect(text(".notice")).toContain("Another tab changed the unsaved build");
+    expect(localStorage.getItem(copyKey)).toBe(raw);
+    await press("Use the other tab’s build");
+    expect(text("h1")).toBe("Theirs");
+    expect(kept().name).toBe("Theirs");
+    await press("Undo");
+    helmet(nighthawk);
+    expect(kept().name).toBe("Planned");
+  });
+
+  it("leaves another tab's draft alone when this one has nothing unsaved", async () => {
+    await show();
+    keep();
+    const raw = localStorage.getItem(copyKey);
+    await tell(copyKey);
+    await press("Reset build");
+    await press("Reset draft");
+    expect(text(".notice")).toBeUndefined();
+    expect(localStorage.getItem(copyKey)).toBe(raw);
+  });
+
+  it("keeps planning possible while storage is blocked", async () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("No", "SecurityError");
+    });
+    await show();
+    await swap(cowl);
+    helmet(cowl);
+    expect(document.querySelector(".planner-body")!.textContent).toContain(
+      "unsaved build isn’t kept",
+    );
   });
 });

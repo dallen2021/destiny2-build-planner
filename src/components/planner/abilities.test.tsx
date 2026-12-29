@@ -706,9 +706,13 @@ const reportedArtifact = (points: number, ...perks: number[]) => ({
   artifactPoints: points,
   visible: definition.tiers.flatMap((t) => t.perks.map((p) => p.hash)),
 });
-const copyKey = "d2bp:abilities:v1:3:1000:" + hunter.id;
+const copyKey = "d2bp:draft:v1:3:1000:" + hunter.id;
+// Where earlier versions kept the abilities on their own.
+const legacyKey = "d2bp:abilities:v1:3:1000:" + hunter.id;
 const libraryKey = "d2bp:builds:v2:3:1000";
-const kept = () => JSON.parse(localStorage.getItem(copyKey) ?? "null");
+const kept = () =>
+  JSON.parse(localStorage.getItem(copyKey) ?? "null")?.[0].draft.abilities ??
+  null;
 const submit = () =>
   act(async () => {
     document
@@ -754,16 +758,19 @@ describe("the artifact of the account", () => {
       ...createPlan(gunslinger),
       artifact: { artifactHash: 123, perkHashes: [456] },
     };
-    localStorage.setItem(copyKey, JSON.stringify({ plan }));
+    localStorage.setItem(legacyKey, JSON.stringify({ plan }));
     progress = reportedArtifact(1, firstPerk.hash);
     await start(worn(), false);
     await until(() => find(/^Subclass · .* · Planned/));
     await press(/^Subclass · /);
     await tab("Artifact");
-    expect(kept().plan.artifact.artifactHash).toBe(123);
+    // Looking at it is no edit, so it stays where it was.
+    expect(localStorage.getItem(legacyKey)).toContain("123");
+    expect(kept()).toBeNull();
     await press("Use my current artifact");
     expect(status()).toContain("Artifact 1 of 1");
     expect(kept().plan.artifact).toEqual(progress.active);
+    expect(localStorage.getItem(legacyKey)).toBeNull();
   });
 });
 
@@ -791,6 +798,10 @@ describe("keeping a plan", () => {
       hunter.id,
       SAMPLE.manifestVersion,
     );
+
+  // The same draft with these abilities, as another tab would store it.
+  const copy = (space?: number) =>
+    JSON.stringify([{ ...saved(), id: "draft" }], null, space);
 
   it("shows the artifact budget a saved build was stored with", async () => {
     items = worn();
@@ -863,7 +874,7 @@ describe("keeping a plan", () => {
     items = worn();
     localStorage.setItem(libraryKey, JSON.stringify([saved()]));
     const left = { plan: createPlan(gunslinger) };
-    localStorage.setItem(copyKey, JSON.stringify(left));
+    localStorage.setItem(legacyKey, JSON.stringify(left));
     await start(items, false);
     await press(/^Titan/);
     // Only the start of a Guardian brings a plan back, never another one's.
@@ -872,10 +883,11 @@ describe("keeping a plan", () => {
     await until(() => find("Open Mine"));
     await press("Open Mine");
     expect(text("dialog")).toContain("replaces the draft you haven’t saved");
-    expect(kept()).toEqual(left);
+    expect(localStorage.getItem(legacyKey)).toBe(JSON.stringify(left));
     await press("Open saved build");
     expect(find(/^Subclass · Prismatic Hunter · Planned/)).toBeDefined();
     expect(kept()).toBeNull();
+    expect(localStorage.getItem(legacyKey)).toBeNull();
   });
   it("keeps both plans apart when another tab changes them", async () => {
     await start(worn());
@@ -883,7 +895,7 @@ describe("keeping a plan", () => {
     await back();
     const mine = kept();
     const elsewhere = async () => {
-      localStorage.setItem(copyKey, JSON.stringify(plan()));
+      localStorage.setItem(copyKey, copy());
       await act(async () =>
         window.dispatchEvent(new StorageEvent("storage", { key: copyKey })),
       );
@@ -895,7 +907,7 @@ describe("keeping a plan", () => {
     expect(kept()).toEqual(mine);
     expect(find("Keep mine")).toBeUndefined();
     await elsewhere();
-    await press("Use the other tab’s plan");
+    await press("Use the other tab’s build");
     expect(find(/^Subclass · Prismatic Hunter · Planned/)).toBeDefined();
     expect(kept()).toEqual(plan());
     await press("Undo");
@@ -941,17 +953,17 @@ describe("keeping a plan", () => {
       await choose(/^Grenade/, "Healing Grenade");
       await back();
       const mine = kept();
-      const raw = JSON.stringify(plan(), null, 1);
+      const raw = copy(1);
       await elsewhere(raw);
       const refused = refuse(name);
       await press("Keep mine");
       expect(localStorage.getItem(copyKey)).toBe(raw);
       expect(text(".notice")).toContain(why);
-      expect(text(".notice")).toContain("other tab’s plan is still stored");
+      expect(text(".notice")).toContain("other tab’s build is still stored");
       expect(find(/^Subclass · Gunslinger · Planned/)).toBeDefined();
       // Something newer that nobody was told about is not written over.
       refused.mockRestore();
-      const newer = JSON.stringify(plan(), null, 2);
+      const newer = copy(2);
       await elsewhere(newer, false);
       await press("Keep mine");
       expect(localStorage.getItem(copyKey)).toBe(newer);
@@ -965,11 +977,11 @@ describe("keeping a plan", () => {
     await start(worn());
     await choose(/^Grenade/, "Healing Grenade");
     await back();
-    await elsewhere(JSON.stringify(plan()));
+    await elsewhere(copy());
     const refused = refuse("QuotaExceededError");
     await press("Keep mine");
     refused.mockRestore();
-    await press("Use the other tab’s plan");
+    await press("Use the other tab’s build");
     expect(find(/^Subclass · Prismatic Hunter · Planned/)).toBeDefined();
     expect(kept()).toEqual(plan());
   });
@@ -982,7 +994,7 @@ describe("keeping a plan", () => {
     await press("Replace it");
     expect(localStorage.getItem(copyKey)).toBe("{broken");
     expect(text(".notice")).toContain("storage is full");
-    expect(text(".notice")).toContain("older plan is still stored");
+    expect(text(".notice")).toContain("older build is still stored");
     refused.mockRestore();
     await press("Replace it");
     expect(kept().plan.subclassHash).toBe(gunslinger);

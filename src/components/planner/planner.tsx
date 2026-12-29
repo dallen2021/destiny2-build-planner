@@ -9,6 +9,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -106,7 +107,8 @@ import {
 import { SavedBuilds } from "./saved-builds";
 import { libraryFile } from "./library-file";
 import { useAbilityChunk } from "./use-abilities";
-import { useAbilityCopies, type Trouble } from "./ability-copies";
+import { useDraftCopies, type Trouble } from "./draft-copies";
+import { workingId, type Working } from "./draft-record";
 import {
   attach,
   attached,
@@ -120,10 +122,7 @@ import {
   abilitySearchStatus,
   type AbilitySource,
 } from "@/lib/planner/abilities/search-status";
-import {
-  readAbilityDraft,
-  withAbilityDraft,
-} from "@/lib/planner/abilities/records";
+import { readAbilityDraft } from "@/lib/planner/abilities/records";
 import { CollectionsPart, useCollections } from "./collections";
 import { goalSentence, hasRanks } from "./stat-ranks";
 import { Database } from "./database";
@@ -195,25 +194,33 @@ const authErrors: Record<string, string> = {
   membership: "No Destiny profile was found for this Bungie account.",
 };
 
-// Why planned abilities won't be there on the next visit.
-function abilityTrouble({ kind, other }: Trouble) {
+// Why the unsaved build won’t be there on the next visit.
+function copyTrouble({ kind, other }: Trouble) {
   if (kind === "changed")
-    return "Another tab changed the planned abilities for this Guardian. Yours are still here, but not kept for your next visit.";
+    return "Another tab changed the unsaved build for this Guardian. Yours is still here, but not kept for your next visit.";
   if (kind === "unreadable")
-    return "An older ability plan on this device can’t be read, so this one isn’t kept for your next visit.";
+    return "An older unsaved build on this device can’t be read, so this one isn’t kept for your next visit.";
   return [
     kind === "full"
-      ? "This browser’s storage is full, so your planned abilities aren’t kept for your next visit."
+      ? "This browser’s storage is full, so your unsaved build isn’t kept for your next visit."
       : kind === "invalid"
-        ? "This ability plan can’t be stored, so it isn’t kept for your next visit."
-        : "This browser’s storage isn’t available, so your planned abilities aren’t kept for your next visit.",
-    other === "changed" && "The other tab’s plan is still stored.",
-    other === "unreadable" && "The older plan is still stored.",
+        ? "This build can’t be stored, so it isn’t kept for your next visit."
+        : "This browser’s storage isn’t available, so your unsaved build isn’t kept for your next visit.",
+    other === "changed" && "The other tab’s build is still stored.",
+    other === "unreadable" && "The older build is still stored.",
     kind === "full" && "Delete a saved build to make room.",
   ]
     .filter(Boolean)
     .join(" ");
 }
+
+// A Guardian’s draft, and the saved build it edits.
+type Work = {
+  draft: Draft;
+  id: string;
+  history: Step[];
+  source: LibraryEntry;
+};
 
 export function Planner(account: Account) {
   const [live, setLive] = useState<Data>();
@@ -512,35 +519,15 @@ function Workbench({
   const [removeId, remove] = useState("");
   const [incoming, queue] = useState<LibraryEntry>();
 
-  const abilityCopies = useAbilityCopies(data, hero, plan);
-  // A new draft with the abilities that were planned here last time.
-  function freshDraft(id: string) {
-    const draft = baseDraft(
-      items,
-      characters.find((c) => c.id === id)!,
-      sample,
-    );
-    const left = abilityCopies.recall(id);
-    return left ? withAbilityDraft(draft, left) : draft;
+  // Counts the player's edits. A sync or opening a page is none, and only an
+  // edit changes the copy that is kept for the next visit.
+  const [edits, count] = useState(0);
+  const [returned, welcome] = useState(false);
+  function touch() {
+    count((n) => n + 1);
+    welcome(false);
   }
-  const resumeAbilities = useEffectEvent(() => {
-    const left = abilityCopies.recall(hero);
-    // A saved build or an edit has its own plan.
-    if (!left || openId || history.length || stored.abilities != null) return;
-    replace(withAbilityDraft(stored, left));
-    notify("Your planned abilities are back");
-  });
-  useEffect(() => {
-    const timer = setTimeout(() => resumeAbilities(), 0);
-    return () => clearTimeout(timer);
-  }, []);
-
-  const stash = useRef(
-    new Map<
-      string,
-      { draft: Draft; id: string; history: Step[]; source: LibraryEntry }
-    >(),
-  );
+  const stash = useRef(new Map<string, Work>());
   const storage =
     "d2bp:builds:v1:" + data.membershipType + ":" + data.membershipId;
   const {
@@ -583,13 +570,32 @@ function Workbench({
       setLibrary(latest);
       disableSave(false);
       libraryReady(true);
+      return latest;
     } catch {
       disableSave(true);
       warn("Local saves are unavailable. Existing data has been left intact.");
     }
   });
+  const bringBack = useEffectEvent((saved?: LibraryEntry[]) => {
+    // What other Guardians still need is protected before they are opened.
+    cacheDrafts((map) => ({
+      ...Object.fromEntries(
+        characters.flatMap((c) => {
+          const left = c.id !== hero && kept.left(c.id);
+          return left ? [[c.id, left]] : [];
+        }),
+      ),
+      ...map,
+    }));
+    if (openId || history.length) return;
+    const work = startWork(hero, saved);
+    replace(work.draft);
+    follow(work.source);
+    open(work.id);
+    welcome(isUnsaved(work, saved));
+  });
   useEffect(() => {
-    const timer = setTimeout(() => refreshLibrary(false), 0);
+    const timer = setTimeout(() => bringBack(refreshLibrary(false)), 0);
     function changed(e: StorageEvent) {
       if (
         !e.key ||
@@ -756,9 +762,49 @@ function Workbench({
   const openDraft = savedPlan(openId);
   const dirty = unsaved(result, openDraft, baseline, items);
   // Old sample builds name mods by numbers that opening translates.
-  function savedPlan(id: string) {
-    const entry = library.find((e) => e.id === id);
+  function savedPlan(id: string, saved = library) {
+    const entry = saved.find((e) => e.id === id);
     return entry && reconcileBuild(entry, data).plan;
+  }
+  const working: Working | null = dirty
+    ? {
+        entry: { ...source, id: workingId, character: hero, draft: plan },
+        build: library.find((e) => e.id === openId),
+      }
+    : null;
+  const kept = useDraftCopies(data, hero, working);
+  const keepCopy = useEffectEvent(() => kept.keep(hero, working));
+  // Before the page is painted, so closing it right after loses nothing.
+  useLayoutEffect(() => {
+    if (edits) keepCopy();
+  }, [edits]);
+  // The saved build stays open only while it is what the draft was made from.
+  // Otherwise the next save could overwrite a change nobody has seen.
+  function reopen({ entry, build }: Working, saved = library): Work {
+    const known =
+      build && saved.some((e) => JSON.stringify(e) === JSON.stringify(build));
+    return {
+      draft: entry.draft,
+      id: known ? build.id : "",
+      history: [],
+      source: entry,
+    };
+  }
+  // Where a Guardian starts: with the draft left here, or the equipped gear.
+  function startWork(id: string, saved?: LibraryEntry[]): Work {
+    const c = characters.find((c) => c.id === id)!;
+    const gear = baseDraft(items, c, sample);
+    const entry = remember(newSource(id, gear), gear, items);
+    return reopen(kept.recall(id, entry) ?? { entry }, saved);
+  }
+  function isUnsaved(work: Work, saved?: LibraryEntry[]) {
+    const c = characters.find((c) => c.id === work.source.character)!;
+    return unsaved(
+      reconcileBuild(work.source, data, work.draft),
+      savedPlan(work.id, saved),
+      baseDraft(items, c, sample),
+      items,
+    );
   }
   const storageFull =
     "This browser’s storage is full, so nothing was saved. Delete a build to make room.";
@@ -802,7 +848,7 @@ function Workbench({
     ]);
     follow(from);
     replace(next);
-    if (!sameAbilities(plan, next)) abilityCopies.keep(character.id, next);
+    touch();
     if (id != null) open(id);
     peek(undefined);
   }
@@ -821,10 +867,10 @@ function Workbench({
     ) {
       setHistory(history.slice(0, -1));
       replace(to);
-      abilityCopies.keep(hero, to);
+      touch();
     } else if (next.typing && next.past === abilityPlan.past) {
       replace(to);
-      abilityCopies.keep(hero, to);
+      touch();
     } else update(to);
   }
   // Another build's plans must not come back through the editor's Undo.
@@ -842,8 +888,8 @@ function Workbench({
         const memory = all[abilityKey];
         return memory ? { ...all, [abilityKey]: undoAbilities(memory) } : all;
       });
-      abilityCopies.keep(hero, last);
     }
+    touch();
     const step = undoStep(history[history.length - 1], openId, library);
     replace(step.draft);
     follow((from) => history[history.length - 1].source ?? from);
@@ -998,12 +1044,13 @@ function Workbench({
     stash.current.set(hero, { draft: plan, id: openId, history, source });
     cacheDrafts((map) => ({ ...map, [hero]: plan }));
     selectHero(id);
-    const cached = stash.current.get(id);
-    const start = cached?.draft ?? freshDraft(id);
-    replace(start);
-    follow(cached?.source ?? remember(newSource(id, start), start, items));
-    open(cached?.id ?? "");
-    setHistory(cached?.history ?? []);
+    const left = stash.current.get(id);
+    const work = left ?? startWork(id);
+    replace(work.draft);
+    follow(work.source);
+    open(work.id);
+    setHistory(work.history);
+    welcome(!left && isUnsaved(work));
     warn("");
     peek(undefined);
     spend();
@@ -1165,8 +1212,8 @@ function Workbench({
       replace(next);
       follow(entry);
       open(id);
-      // The build holds the plan now.
-      abilityCopies.drop(hero);
+      // The build holds the draft now, so the copy goes.
+      touch();
       notify("Build saved on this device");
       setPanel(null);
     } else setPanel(null);
@@ -1187,23 +1234,11 @@ function Workbench({
       warn("This Guardian isn’t available.");
       return;
     }
-    const cached = stash.current.get(c.id);
-    const fresh = c.id === hero || cached ? undefined : freshDraft(c.id);
-    const previous =
-      c.id === hero
-        ? result
-        : cached
-          ? reconcileBuild(cached.source, data, cached.draft)
-          : reconcileBuild(
-              remember(newSource(c.id, fresh!), fresh!, items),
-              data,
-              fresh!,
-            );
-    const saved = savedPlan((c.id === hero ? openId : cached?.id) ?? "");
-    if (
-      !replaceDraft &&
-      unsaved(previous, saved, baseDraft(items, c, sample), items)
-    ) {
+    // Kept from here on, so the copy that is replaced is the one asked about.
+    if (c.id !== hero && !stash.current.has(c.id))
+      stash.current.set(c.id, startWork(c.id));
+    const work = stash.current.get(c.id);
+    if (!replaceDraft && (c.id === hero ? dirty : work && isUnsaved(work))) {
       queue(entry);
       setPanel("replace");
       return;
@@ -1231,8 +1266,8 @@ function Workbench({
     follow(entry);
     replace(reconcileBuild(entry, data).plan);
     forgetAbilities(c.id);
-    abilityCopies.drop(c.id);
     open(entry.id);
+    touch();
     nav("planner");
   }
   function renderSlot(s: string) {
@@ -1901,31 +1936,41 @@ function Workbench({
               {warning && <button onClick={() => warn("")}>Dismiss</button>}
             </div>
           )}
-          {view === "planner" && abilityCopies.trouble && (
+          {view === "planner" && returned && (
+            <div className="notice" data-tone="good" role="status">
+              <RotateCcw size={17} aria-hidden="true" />
+              <span>Your unsaved build is back.</span>
+              <button onClick={() => setPanel("reset")}>Reset</button>
+              <button onClick={() => welcome(false)}>Dismiss</button>
+            </div>
+          )}
+          {view === "planner" && kept.trouble && (
             <div className="notice" role="status">
               <CircleAlert size={17} aria-hidden="true" />
-              <span>{abilityTrouble(abilityCopies.trouble)}</span>
-              {abilityCopies.trouble.other === "changed" && (
+              <span>{copyTrouble(kept.trouble)}</span>
+              {kept.trouble.other === "changed" && (
                 <button
                   onClick={() => {
-                    const other = abilityCopies.take();
-                    if (other) update(withAbilityDraft(plan, other));
+                    const other = kept.take();
+                    if (!other) return;
+                    const { draft, id, source } = reopen(other);
+                    update(draft, { id, from: source });
                   }}
                 >
-                  Use the other tab’s plan
+                  Use the other tab’s build
                 </button>
               )}
-              {abilityCopies.trouble.kind !== "invalid" && (
-                <button onClick={abilityCopies.replace}>
-                  {abilityCopies.trouble.other === "unreadable"
+              {kept.trouble.kind !== "invalid" && (
+                <button onClick={kept.replace}>
+                  {kept.trouble.other === "unreadable"
                     ? "Replace it"
-                    : abilityCopies.trouble.other === "changed" ||
-                        abilityCopies.trouble.kind === "changed"
+                    : kept.trouble.other === "changed" ||
+                        kept.trouble.kind === "changed"
                       ? "Keep mine"
                       : "Try again"}
                 </button>
               )}
-              <button onClick={abilityCopies.dismiss}>Dismiss</button>
+              <button onClick={kept.dismiss}>Dismiss</button>
             </div>
           )}
           {view === "planner" && (
@@ -2386,6 +2431,8 @@ function Workbench({
             )}
             {panel === "goals" && (
               <Goals
+                // The form copies its draft, and one can return behind it.
+                key={source.id}
                 draft={draft}
                 start={openGoals?.draft}
                 view={openGoals?.view}
