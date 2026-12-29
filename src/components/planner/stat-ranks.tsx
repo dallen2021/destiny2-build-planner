@@ -106,6 +106,18 @@ export function goalMeaning(
     : "Only decides between results that tie.";
 }
 
+// What each stat adds from 101 to 200. The manifest only describes the first 100.
+// https://www.bungie.net/7/en/News/Article/destiny_update_9_0_0_1
+// https://www.bungie.net/7/en/News/Article/destiny_update_9_7_0 (class abilities)
+export const above100 = [
+  "better ammo bricks, and more damage to bosses and Guardians",
+  "shields recharge faster and hold more against combatants",
+  "an overshield when you use your class ability, and more damage from some of them",
+  "more grenade damage",
+  "more Super damage",
+  "more melee damage",
+];
+
 export function RankBadge({ rank }: { rank: number }) {
   return rank > 0 ? (
     <span

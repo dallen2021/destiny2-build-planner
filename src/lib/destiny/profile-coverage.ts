@@ -1,4 +1,5 @@
 import type {
+  DestinyDefinitionBundle,
   DestinyProfileResponse,
   NormalizedDestinyItem,
 } from "./inventory";
@@ -42,6 +43,7 @@ export function hasInventoryCoverage(
     profile?: Component<{ characterIds?: string[] }>;
   },
   items: readonly NormalizedDestinyItem[],
+  definitions: DestinyDefinitionBundle,
 ) {
   const ids = characterIds(profile);
   if (!ids) return false;
@@ -72,10 +74,19 @@ export function hasInventoryCoverage(
   // Gear tier and power feed the duplicate score. An absent component must
   // not silently give one weapon or armor copy a lower score than its peers.
   const instances = enabledData(profile.itemComponents?.instances);
-  if (!instances || !enabledData(profile.itemComponents?.stats)) return false;
-  for (const { kind, location, itemInstanceId } of items) {
+  const sockets = enabledData(profile.itemComponents?.sockets);
+  const stats = enabledData(profile.itemComponents?.stats);
+  if (!instances || !stats || !sockets) return false;
+  for (const { kind, location, itemInstanceId, itemHash } of items) {
     if (kind !== "weapon" && kind !== "armor") continue;
     if (location === "postmaster" || !itemInstanceId) continue;
+    // A map may be present while an individual copy has no socket data.
+    // Some older items have no sockets in the manifest at all.
+    const entries =
+      definitions.inventoryItems[itemHash]?.sockets?.socketEntries;
+    const reported = sockets[itemInstanceId]?.sockets;
+    if (entries?.length && (!Array.isArray(reported) || !reported.length))
+      return false;
     const instance = instances[itemInstanceId];
     if (!instance || typeof instance !== "object" || Array.isArray(instance))
       return false;

@@ -205,7 +205,7 @@ afterEach(() => {
 describe("Database list", () => {
   it("is called Database everywhere", async () => {
     await open();
-    expect(text("nav[aria-label=Main] [aria-current]")).toBe("DatabaseData");
+    expect(text("nav[aria-label=Main] [aria-current]")).toBe("Database");
     expect(text(".database h1")).toBe("Database");
     expect(document.body.textContent).not.toMatch(/armory/i);
   });
@@ -382,6 +382,49 @@ describe("Database list", () => {
     expect(button(/^Void$/).getAttribute("aria-pressed")).toBe("true");
     await press(/^Clear filters/);
     expect(text(".browser-title")).toContain("8,237 items");
+  });
+
+  it("names the element and ammo in use, counts them and keeps the search", async () => {
+    await open();
+    await fill("Search Database", "hand");
+    await press(/^Kinetic$/);
+    await press(/^Primary$/);
+    expect(button(/^Kinetic$/).textContent).toBe("Kinetic");
+    expect(button(/^Primary$/).textContent).toBe("Primary");
+    expect(button(/^Solar$/).textContent).toBe("");
+    expect(text(".active-filters")).toMatch(/^2 filters/);
+    expect(text(".browser .count")).toBe("2");
+    const query = () =>
+      document.querySelector<HTMLInputElement>(
+        '[aria-label="Search Database"]',
+      )!.value;
+    await press(/^Remove Ammo: Primary/);
+    expect(query()).toBe("hand");
+    expect(text(".active-filters")).toMatch(/^1 filterKinetic/);
+    expect(button(/^Kinetic$/).getAttribute("aria-pressed")).toBe("true");
+    await press(/^Clear filters/);
+    expect(query()).toBe("hand");
+    expect(document.querySelector(".active-filters")).toBeNull();
+    await until(() => searchCalls().at(-1)!.get("q") === "hand");
+  });
+
+  it("counts only the four perks that are used", async () => {
+    await open();
+    await press(/^Filters/);
+    await fill("Find roll", "a, b, c, d, e, f");
+    expect(text(".active-filters")).toMatch(/^4 filters/);
+    expect(text(".browser .count")).toBe("4");
+    expect(document.querySelectorAll(".filter-chip")).toHaveLength(4);
+  });
+
+  it("lists the item kind with the other filters", async () => {
+    await open();
+    await press(/^Weapons$/);
+    await press(/^Void$/);
+    expect(text(".active-filters")).toMatch(/^2 filters/);
+    await press(/^Remove Item kind: Weapons/);
+    expect(button(/^All$/).getAttribute("aria-pressed")).toBe("true");
+    expect(button(/^Void$/).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("moves with the keys and has one Tab stop", async () => {
@@ -1473,6 +1516,54 @@ describe("Database copies and rolls", () => {
     await page([copy("sample-1")]);
     expect(entry()).toContain("1 sample");
     expect(entry()).not.toContain("owned");
+  });
+
+  it("shows the active roll and its stat changes with the art", async () => {
+    await page([], true, "&item=174192097");
+    await until(() => document.querySelector(".item-stage .roll-now"));
+    // The game sets no barrel, magazine or traits for Trust.
+    expect(text(".item-stage .roll-now")).toContain("4 perks not picked");
+    expect(text(".item-stage .roll-now")).toContain("From base stats");
+    const line = () => text(".inspect-side > .roll-now");
+    expect(line()).toContain("Fluted Barrel · Light Mag · Eye of the Storm");
+    expect(line()).toContain("No stat changes");
+    await press(/^Corkscrew Rifling/);
+    expect(line()).toMatch(/^Corkscrew Rifling · Light Mag/);
+    // The same numbers as the table under it.
+    const shown = Array.from(
+      document.querySelectorAll(".inspect-side > .roll-now b"),
+      (b) => b.textContent,
+    );
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown).toEqual(
+      Array.from(
+        document.querySelectorAll(".measures .measure > small"),
+        (d) => d.textContent,
+      ).filter(Boolean),
+    );
+    await press(/^Reset roll/);
+    expect(line()).toContain("No stat changes");
+  });
+
+  it("counts only what the named perks change in the preview", async () => {
+    await page([]);
+    await until(() => document.querySelector(".item-stage .roll-now"));
+    // Precision Frame adds 25 to Airborne Effectiveness, and no perk does.
+    expect(text(".item-stage .roll-now")).toBe(
+      "Gun and Run · 4 perks not pickedFrom base statsNo stat changes",
+    );
+    // Liquid Coils changes Impact by an amount the game data doesn't settle.
+    await fill("Search Database", "One Thousand Voices");
+    await until(() => text(".item-stage .roll-now").includes("Liquid Coils"));
+    const line = text(".item-stage .roll-now");
+    expect(line).toContain("Impact unknown");
+    expect(line).toContain("Stability +10");
+    const stats = Array.from(
+      document.querySelectorAll(".show-stats > div:not(.roll-now)"),
+      (d) => d.textContent,
+    );
+    expect(stats).toContain("Impact—");
+    expect(stats).toContain("Stability50");
   });
 
   it("names the catalog version, and a roll once a perk differs", async () => {
