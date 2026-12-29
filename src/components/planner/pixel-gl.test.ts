@@ -256,13 +256,32 @@ it.each([
   expect(borrow()!.quality.level).toBe(level);
 });
 
+// The first two arguments of every smoothstep in some shader code.
+function edges(code: string) {
+  return [...code.matchAll(/smoothstep\(/g)].map(({ index }) => {
+    const parts = [""];
+    let depth = 0;
+    for (const c of code.slice(index + "smoothstep(".length)) {
+      if (!depth && (c === ")" || parts.length > 2)) break;
+      if (c === "(") depth++;
+      if (c === ")") depth--;
+      if (c === "," && !depth) parts.push("");
+      else parts[parts.length - 1] += c;
+    }
+    return parts.slice(0, 2);
+  });
+}
 it.each(ids)("orders the edges of every blend in %s", (id) => {
-  const edges = [
-    ...looks[id].paint.matchAll(/smoothstep\((-?[\d.]+), (-?[\d.]+),/g),
-  ];
+  // Every size counts as 1, so "h * .6" is above 0.
+  const size = (edge: string) =>
+    Number(new Function("return " + edge.replace(/[a-z_][\w.]*/gi, "1"))());
   // The result is undefined when the first edge is not the smaller one.
-  for (const [call, low, high] of edges)
-    expect(Number(low), call).toBeLessThan(Number(high));
+  for (const [low, high] of edges(looks[id].paint)) {
+    const call = `smoothstep(${low},${high})`;
+    if (/[a-z]/i.test(low + high))
+      expect(size(low), call).toBeLessThanOrEqual(size(high));
+    else expect(size(low), call).toBeLessThan(size(high));
+  }
 });
 
 it("reports a scene that will not compile", () => {

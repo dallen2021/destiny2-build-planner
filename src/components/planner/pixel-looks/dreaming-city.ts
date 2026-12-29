@@ -67,7 +67,7 @@ vec3 crystal(vec3 c, vec2 d, float w, float h, float lean, float seed) {
   // The cut faces near the point catch more sky.
   if (up > h - w * (1.5 + abs(x - split) * 1.6)) light += x < split ? .24 : .2;
   float vein = tex(d * vec2(1.3, .55) + seed * 11., 46.).g, cloud = tex(d * vec2(1., .6) + seed * 5., 60.).r;
-  light += (cloud - .5) * .75 + smoothstep(.62, .8, vein) * .3 - smoothstep(h * .6, 0., up) * .24;
+  light += (cloud - .5) * .75 + smoothstep(.62, .8, vein) * .3 - (1. - smoothstep(0., h * .6, up)) * .24;
   light += (1. - smoothstep(0., .9, min(abs(x - split), abs(x - split2)) * w)) * .2;
   vec3 gem = ramp(hex(0x0b1d5c), hex(0x1a3fa8), hex(0x3f7fe0), hex(0x9cc8ff), light);
   gem = mix(gem, hex(0x453f8c), smoothstep(.5, .75, tex(d + seed * 3., 50.).a) * .5);

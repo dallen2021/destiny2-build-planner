@@ -44,7 +44,7 @@ vec3 pierced(vec3 shell, vec2 d, vec2 span) {
   float inside = wedge(d, span), out_ = max(0., -inside);
   float grey = dot(shell, vec3(.3, .6, .1));
   shell = mix(shell, ramp(hex(0x2c2438), hex(0x5a4a6c), hex(0x94829f), hex(0xcdbfd2), grey), glow(out_, span.x * .4) * .8);
-  shell = mix(shell, hex(0x1c0f24), glow(out_, span.x * .06) * .85 * smoothstep(span.y * .04, -span.y * .12, d.y));
+  shell = mix(shell, hex(0x1c0f24), glow(out_, span.x * .06) * .85 * (1. - smoothstep(-span.y * .12, span.y * .04, d.y)));
   shell = mix(shell, hex(0xcf6fa8), glow(out_, span.x * .13) * .22);
   return mix(shell, portal(d, span, inside), edge(inside));
 }
