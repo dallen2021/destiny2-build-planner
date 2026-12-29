@@ -15,10 +15,10 @@ export const DESTINY_PROFILE_COMPONENTS = [
   "CharacterLoadouts",
   "CharacterRenderData",
   "ItemInstances",
-  "ItemPerks",
+  // The planner derives perks from socket definitions. Per-instance
+  // availability comes from the reusable plug entries themselves.
   "ItemReusablePlugs",
   "ItemSockets",
-  "ItemPlugStates",
   "ItemStats",
 ] as const;
 

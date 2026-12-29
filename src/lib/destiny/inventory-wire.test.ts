@@ -1,0 +1,131 @@
+import { expect, it } from "vitest";
+import {
+  normalizeDestinyInventory,
+  type DestinyProfileResponse,
+} from "./inventory";
+import { decodeInventory, encodeInventory } from "./inventory-wire";
+
+const a = "9007199254740992",
+  b = "9007199254740993";
+function fixture(name = "Enhanced trait") {
+  const items = [a, b].map((itemInstanceId) => ({
+    itemHash: 100,
+    itemInstanceId,
+    state: 0,
+  }));
+  const piece = (active: boolean) => ({
+    sockets: [
+      {}, // Skipped by normalization. The first socket is at index 1.
+      { plugHash: 12, isEnabled: active, isVisible: true },
+      { plugHash: 13, isEnabled: true, isVisible: true },
+      { plugHash: 14, isEnabled: true, isVisible: true },
+      { plugHash: 12, isEnabled: true, isVisible: false },
+      { isVisible: true },
+    ],
+  });
+  const alternatives = (insert: boolean) => ({
+    plugs: {
+      1: [
+        { plugItemHash: 12, enabled: true, canInsert: insert },
+        { plugItemHash: 12, enabled: false, canInsert: true },
+        { plugItemHash: 0xffffffff, enabled: true, canInsert: true },
+      ],
+    },
+  });
+  const profile: DestinyProfileResponse = {
+    characters: { data: { x: { characterId: "x" } } },
+    profileInventory: { data: { items } },
+    itemComponents: {
+      sockets: { data: { [a]: piece(true), [b]: piece(false) } },
+      reusablePlugs: {
+        data: { [a]: alternatives(true), [b]: alternatives(false) },
+      },
+    },
+  };
+  const data = normalizeDestinyInventory(
+    profile,
+    {
+      100: { itemType: 3, inventory: { bucketTypeHash: 1498876634 } },
+      12: {
+        displayProperties: {
+          name,
+          description: "This changes the equipped roll.",
+        },
+        itemTypeDisplayName: "Enhanced Trait",
+        investmentStats: [{ statTypeHash: 392767087, value: 10 }],
+        plug: { energyCost: { energyCost: 0 } },
+      },
+      13: { plug: { plugCategoryIdentifier: "masterwork" } },
+      14: { plug: { plugCategoryIdentifier: "ornament" } },
+    },
+    "planner",
+  );
+  return {
+    ...data,
+    armor: undefined,
+    weapons: undefined,
+    postmasterItems: undefined,
+    definitionSource: "manifest" as const,
+    fetchedAt: "now",
+    manifestDefinitionCount: 4,
+    manifestMissingDefinitionCount: 1,
+    manifestVersion: "one",
+    manifestLanguage: "en",
+    membershipId: "1",
+    membershipType: 3,
+    itemActions: "off" as const,
+    mintedAt: null,
+    loadoutItems: [b],
+    partial: true,
+  };
+}
+
+it("round trips sparse sockets, flags, missing definitions and instance IDs", () => {
+  const data = fixture(),
+    raw = JSON.stringify(data);
+  const packed = JSON.stringify(encodeInventory(data));
+  const restored = decodeInventory(JSON.parse(packed));
+  expect(packed.length).toBeLessThan(raw.length);
+  expect(restored).toEqual(JSON.parse(raw));
+  expect(restored.items.map((i) => i.id)).toEqual([a, b]);
+  expect(
+    restored.items.map((i) =>
+      i.sockets[0].reusablePlugs.map((p) => p.canInsert),
+    ),
+  ).toEqual([
+    [true, false, true],
+    [false, false, true],
+  ]);
+  expect(restored.items.map((i) => i.perks.length)).toEqual([2, 1]);
+  expect(restored.items[0].masterwork?.index).toBe(2);
+  expect(restored.items[0].ornament?.index).toBe(3);
+  expect(restored.items[0].sockets[4].name).toBe("Empty socket");
+  expect(JSON.stringify(data)).toBe(raw);
+});
+
+it("keeps every response self-contained across concurrent memberships and versions", () => {
+  const original = encodeInventory(fixture());
+  const updated = encodeInventory({
+    ...fixture("New label"),
+    manifestVersion: "two",
+    membershipId: "2",
+  });
+  expect(decodeInventory(updated).items[0].sockets[0].name).toBe("New label");
+  expect(decodeInventory(original).items[0].sockets[0].name).toBe(
+    "Enhanced trait",
+  );
+  const legacy = fixture();
+  expect(decodeInventory(legacy)).toBe(legacy);
+});
+
+it.each([-1, 1.5, 10000])(
+  "rejects invalid plug and socket references (%s) before accepting a partial result",
+  (bad) => {
+    const packed = encodeInventory(fixture());
+    packed.items[1].sockets[0][1] = bad;
+    expect(() => decodeInventory(packed)).toThrow("Incomplete inventory");
+    const next = encodeInventory(fixture());
+    next.items[0].perks[0] = bad;
+    expect(() => decodeInventory(next)).toThrow("Incomplete inventory");
+  },
+);

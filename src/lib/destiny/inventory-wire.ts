@@ -1,0 +1,118 @@
+import type {
+  DestinyInventoryApiPayload,
+  NormalizedDestinyItem,
+  NormalizedPlug,
+  NormalizedSocket,
+} from "./inventory";
+
+// A new client may hit an older deployment, or the reverse. Request the
+// compact representation explicitly and keep accepting ordinary JSON.
+export const inventoryAccept = "application/vnd.d2bp.inventory.v1+json";
+
+type Inventory = Omit<
+  DestinyInventoryApiPayload,
+  "armor" | "weapons" | "postmasterItems"
+>;
+type EncodedItem = Omit<
+  NormalizedDestinyItem,
+  "sockets" | "perks" | "ornament" | "masterwork"
+> & {
+  sockets: number[][];
+  perks: number[];
+  ornament: number | null;
+  masterwork: number | null;
+};
+
+type EncodedInventory = Omit<Inventory, "items"> & {
+  items: EncodedItem[];
+  plugTable: NormalizedPlug[];
+};
+
+// Only use on a fresh normalization against ONE manifest. Name, icon, cost,
+// stat investments and descriptions come from that manifest. Socket index,
+// visibility, enablement and insertion rights belong to each instance.
+export function encodeInventory(data: Inventory): EncodedInventory {
+  const plugTable: NormalizedPlug[] = [];
+  const byHash = new Map<number, number[]>();
+  function intern(plug: NormalizedPlug) {
+    const variants = byHash.get(plug.plugHash);
+    if (variants) {
+      for (const id of variants) {
+        const prior = plugTable[id];
+        if (
+          prior.index === plug.index &&
+          prior.isVisible === plug.isVisible &&
+          prior.isEnabled === plug.isEnabled &&
+          prior.canInsert === plug.canInsert &&
+          prior.name === plug.name
+        )
+          return id;
+      }
+    }
+    const id = plugTable.push(plug) - 1;
+    if (variants) variants.push(id);
+    else byHash.set(plug.plugHash, [id]);
+    return id;
+  }
+  const items = data.items.map((item) => {
+    // These three views are computed by filtering the installed sockets.
+    // Use positions in this specific array, not sparse in-game indices.
+    function position(plug: NormalizedPlug) {
+      const pos = item.sockets.indexOf(plug as NormalizedSocket);
+      if (pos < 0) throw new Error("Unrecognized socket reference");
+      return pos;
+    }
+    return {
+      ...item,
+      sockets: item.sockets.map((socket) => {
+        const { reusablePlugs, reusablePlugHashes, ...installed } = socket;
+        const refs = new Array<number>(reusablePlugHashes.length + 1);
+        refs[0] = intern(installed);
+        for (let i = 0; i < reusablePlugs.length; i++)
+          refs[i + 1] = intern(reusablePlugs[i]);
+        return refs;
+      }),
+      perks: item.perks.map(position),
+      masterwork: item.masterwork && position(item.masterwork),
+      ornament: item.ornament && position(item.ornament),
+    };
+  });
+  return { ...data, items, plugTable };
+}
+
+function read<T>(table: T[], index: number): T {
+  if (!Number.isSafeInteger(index) || index < 0 || !table[index])
+    throw new Error("Incomplete inventory. Refresh to try again.");
+  return table[index];
+}
+
+export function decodeInventory(
+  input: Inventory | EncodedInventory,
+): Inventory {
+  if (!("plugTable" in input)) return input;
+  const { plugTable, items, ...rest } = input;
+  return {
+    ...rest,
+    items: items.map((item) => {
+      const sockets = item.sockets.map((refs) => {
+        const installed = read(plugTable, refs[0]);
+        const reusablePlugs: NormalizedPlug[] = [];
+        const reusablePlugHashes: number[] = [];
+        for (let i = 1; i < refs.length; i++) {
+          const plug = read(plugTable, refs[i]);
+          reusablePlugs.push({ ...plug });
+          reusablePlugHashes.push(plug.plugHash);
+        }
+        return { ...installed, reusablePlugHashes, reusablePlugs };
+      });
+      return {
+        ...item,
+        sockets,
+        perks: item.perks.map((pos) => read(sockets, pos)),
+        ornament: item.ornament === null ? null : read(sockets, item.ornament),
+        masterwork:
+          item.masterwork === null ? null : read(sockets, item.masterwork),
+      };
+    }),
+  };
+}
