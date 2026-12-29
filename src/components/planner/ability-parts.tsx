@@ -42,6 +42,9 @@ export type Board = {
   start: AbilityPlan | null;
   points?: number;
   syncNote?: string;
+  // Display only. Never passed to evaluatePlan or the optimizer.
+  lastKnown?: AbilityContext["artifactProgress"];
+  lastKnownOnly?: boolean;
   useCurrent?: () => void;
   context: AbilityContext;
   evaluation: Evaluation;

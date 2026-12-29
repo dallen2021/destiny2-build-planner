@@ -1003,6 +1003,12 @@
   bottom: 0;
   background: #d8b05f;
 }
+.planner .gauge .bonus[data-source="mod"] {
+  background: #69bdf7;
+}
+.planner .gauge .bonus[data-source="tuning"] {
+  background: #79e1bc;
+}
 .planner .energy > [aria-hidden] {
   display: flex;
   gap: 4px;

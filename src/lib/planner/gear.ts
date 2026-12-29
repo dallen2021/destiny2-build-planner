@@ -204,9 +204,35 @@ export function itemStates(i: Item) {
     i.isEquipped ? "Equipped" : i.location,
     i.state.masterworked && "Masterwork",
     i.state.locked && "Locked",
-    i.state.crafted && "Crafted",
+    i.state.crafted && !i.state.enhanced && "Crafted",
     i.state.enhanced && "Enhanced",
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+// Normal and reduced-cost Font mods in armorHashes order. This is an
+// Armor Charge preview only. Never add it to reported stats or search goals.
+const fonts = [
+  [4046357305, 1901221009],
+  [686455429, 3075302157],
+  [1193713026, 1672155562],
+  [1781551382, 1255614814],
+  [1130820873, 3461249873],
+  [633101315, 2771425787],
+];
+export function equippedFonts(items: readonly Item[]) {
+  const stacks = fonts.map(() => 0);
+  for (const item of items) {
+    if (item.kind !== "armor" || !item.isEquipped) continue;
+    for (const s of item.sockets) {
+      if (!s.isEnabled) continue;
+      const index = fonts.findIndex((pair) => pair.includes(s.plugHash));
+      if (index >= 0) stacks[index]++;
+    }
+  }
+  return stacks.map((count) => ({
+    count,
+    bonus: [0, 20, 40, 50][Math.min(3, count)],
+  }));
 }

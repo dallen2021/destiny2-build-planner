@@ -19,7 +19,7 @@ import type {
 } from "@/lib/destiny/inventory";
 import type { ItemTagMap } from "@/lib/destiny/tags";
 import type { ItemDropTarget } from "@/lib/destiny/item-actions";
-import { order } from "@/lib/planner/gear";
+import { equippedFonts, order } from "@/lib/planner/gear";
 import {
   setName,
   SLOTS,
@@ -89,6 +89,12 @@ const kindRow = (name: string, kind: Item["kind"]): Row => ({
   holds: (i) => i.kind === kind,
 });
 type Section = { name: string; rows: Row[]; closed?: boolean };
+const material = (i: Item) => i.kind === "consumable" || i.kind === "currency";
+const resource: Row = {
+  name: "",
+  holds: (i) =>
+    material(i) && i.location === "account" && i.bucket.disabled === true,
+};
 const sections: Section[] = [
   { name: "Weapons", rows: WEAPONS.map(slotRow) },
   { name: "Armor", rows: SLOTS.map(slotRow) },
@@ -106,11 +112,12 @@ const sections: Section[] = [
     rows: [
       {
         name: "",
-        holds: (i) => i.kind === "consumable" || i.kind === "currency",
+        holds: (i) => material(i) && !resource.holds(i),
       },
     ],
     closed: true,
   },
+  { name: "Other resources", rows: [resource], closed: true },
   { name: "Modifications", rows: [kindRow("", "mod")], closed: true },
 ];
 // A live account also returns subclasses, emblems, quests and materials.
@@ -175,6 +182,11 @@ const Rows = memo(function Rows({
 }: RowsProps) {
   const { hits, comparing, draft } = look;
   const places = [...characters.map((c) => c.id), vaultId];
+  const visibleSections = sections.filter(
+    ({ rows }) =>
+      rows[0] !== resource ||
+      places.some((id) => stores.get(id)!.rows.get(resource)!.length),
+  );
   const shut = (name: string) => closed.includes(name);
   const shown = (list: Item[]) =>
     hidden ? list.filter((i) => hits!.has(i)) : list;
@@ -320,7 +332,7 @@ const Rows = memo(function Rows({
           </div>
         )}
       </section>
-      {sections.map(({ name, rows }) => (
+      {visibleSections.map(({ name, rows }) => (
         <section key={name} aria-label={name}>
           {heading(name)}
           {!shut(name) &&
@@ -344,7 +356,9 @@ const Rows = memo(function Rows({
                   <div className="stack-stores" key={name}>
                     {[
                       { title: "Account", list: account },
-                      { title: "Vault", list: vault },
+                      ...(row === resource
+                        ? []
+                        : [{ title: "Vault", list: vault }]),
                       ...(carried.length
                         ? [{ title: "Carried", list: carried }]
                         : []),
@@ -679,8 +693,8 @@ export function Board({
           for (const row of s.rows)
             if (!row.name) {
               if (id === (narrow ? current : vaultId)) {
-                const batch = Array.from(stores.values()).flatMap((store) =>
-                  store.rows.get(row)!,
+                const batch = Array.from(stores.values()).flatMap(
+                  (store) => store.rows.get(row)!,
                 );
                 add(batch.filter(inAccount));
                 add(batch.filter((i) => !inAccount(i)));
@@ -969,6 +983,9 @@ export function Board({
       ) : null}
       <div className="board-row standings">
         {characters.map((c) => {
+          const fonts = incomplete
+            ? undefined
+            : equippedFonts(stores.get(c.id)!.all);
           const subclass = stores
             .get(c.id)!
             .all.find((i) => i.isEquipped && i.slotName === "Subclass");
@@ -978,6 +995,7 @@ export function Board({
               <dl>
                 {order.map((n) => {
                   const stat = c.stats.find((s) => s.name === STATS[n]);
+                  const font = fonts?.[n];
                   return (
                     <div key={n}>
                       <dt className="sr-only">{STATS[n]}</dt>
@@ -996,6 +1014,14 @@ export function Board({
                                 (stat
                                   ? "Equipped Guardian stat from the latest sync."
                                   : "No stat reading this sync.")}
+                              {stat && font && font.bonus > 0 && (
+                                <strong>
+                                  With Armor Charge ·{" "}
+                                  {Math.min(200, stat.value + font.bonus)} (+
+                                  {font.bonus} from {font.count} {STATS[n]} Font
+                                  {font.count === 1 ? "" : "s"}, capped at 200)
+                                </strong>
+                              )}
                             </>
                           }
                         >
@@ -1040,7 +1066,7 @@ export function Board({
                       <strong>
                         {c.name} · {c.quantity.toLocaleString("en")}
                       </strong>
-                      Account currency · Bungie profile
+                      {c.description || "Account currency · Bungie profile"}
                     </>
                   }
                 >

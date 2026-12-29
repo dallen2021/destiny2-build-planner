@@ -171,6 +171,13 @@ export function PoolView({
     return list.length ? [{ reason, name, note, list }] : [];
   });
   const open = why.find((w) => w.reason === shown);
+  const restrictions = new Map<string, number>();
+  if (open?.reason === "unavailable") {
+    for (const { restriction } of open.list) {
+      if (restriction)
+        restrictions.set(restriction, (restrictions.get(restriction) ?? 0) + 1);
+    }
+  }
   const [inside, enter] = useState(false);
   const chips = useRef<HTMLDivElement>(null);
   useEscape(inside && !!open, () => {
@@ -282,6 +289,14 @@ export function PoolView({
       {open && (
         <section aria-label={open.name}>
           <p className="quiet">{open.note}</p>
+          {restrictions.size > 0 && (
+            <p>
+              {Array.from(
+                restrictions,
+                ([label, n]) => label + " (" + n + ")",
+              ).join(" · ")}
+            </p>
+          )}
           <ul className="piece-list pool-list" role="list" tabIndex={0}>
             {open.list.map((r, i) => (
               <li key={r.id + i}>

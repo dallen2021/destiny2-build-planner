@@ -172,7 +172,20 @@ function Traits({
   const replacement = replaced(current, item);
   const count = (items: Item[]) =>
     bonuses(items).find((b) => b.name === set?.name)?.count ?? 0;
-  const cosmetic = [data?.ornament ?? item.ornament, data?.shader];
+  const named = (plug?: { name: string; icon?: string | null } | null) =>
+    plug && !/^Plug \d+$/.test(plug.name) ? plug : null;
+  const cosmetic = [
+    named(data?.ornament ?? item.ornament),
+    named(data?.shader),
+  ];
+  const masterwork = named(item.masterwork);
+  const frame =
+    item.kind === "weapon" &&
+    item.stats.some((s) => s.intrinsicBonus !== undefined)
+      ? item.sockets.find((s) => s.isEnabled && s.category === "intrinsics")
+      : undefined;
+  const primary =
+    frame && item.stats.find((s) => frame.investments?.[s.hash] === 10);
   return (
     <div className="item-traits rise">
       {set && (
@@ -225,10 +238,19 @@ function Traits({
                 {i ? "Shader" : "Ornament"} · {c?.name ?? "Unavailable"}
               </li>
             ))}
-            {item.masterwork && (
+            {masterwork && (
               <li>
-                <GameImage path={item.masterwork.icon} />
-                {item.masterwork.name}
+                <GameImage path={masterwork.icon} />
+                {masterwork.name}
+              </li>
+            )}
+            {frame && (
+              <li>
+                <GameImage path={frame.icon} />
+                Intrinsic masterwork{primary ? " · " + primary.name : ""}
+                {item.state.adept
+                  ? " · Adept enhancement " + item.state.enhancementTier
+                  : " · Tier " + item.gearTier + " frame"}
               </li>
             )}
           </ul>

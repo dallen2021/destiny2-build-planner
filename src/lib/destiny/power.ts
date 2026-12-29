@@ -12,8 +12,10 @@ function wearable(i: Item, c: CharacterSummary) {
   if (i.classType !== 3 && i.classType !== c.classType) return false;
   if (i.kind === "armor" && (i.classType == null || c.classType == null))
     return false;
-  if (s.notEquippable || s.missingEquipUnlock) return false;
+  // An already-worn copy proves it fits this Guardian. Restrictions on
+  // re-equipping or moving it still apply to every other Guardian.
   if (i.isEquipped && i.characterId === c.id) return true;
+  if (s.notEquippable || s.missingEquipUnlock) return false;
   // A move could require making room or taking the currently worn piece off.
   // Allow only replaceable restrictions. Nothing is transferred or equipped.
   if (
@@ -30,6 +32,7 @@ function wearable(i: Item, c: CharacterSummary) {
       flags >= 0 &&
       flags <= 255 &&
       !(flags & ~(2 | 128)) &&
+      (!(flags & 2) || i.rarity === "Exotic") &&
       (flags !== 0 || i.location === "vault" || i.location === "postmaster"))
   );
 }

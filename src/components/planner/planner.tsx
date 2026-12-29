@@ -1500,6 +1500,8 @@ function Workbench({
     subclass,
     manifestVersion: data.manifestVersion,
     progress: unverified ? undefined : character.artifactProgress,
+    lastKnown:
+      unverified && !data.partial ? character.artifactProgress : undefined,
     syncNote: sample
       ? "Sample session · no synced artifact."
       : stale

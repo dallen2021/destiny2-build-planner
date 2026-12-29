@@ -576,10 +576,11 @@ it("tells two stacks of one material apart", async () => {
   await click(button("Consumables"));
   await type("strange coin");
   const stacks = () => all(".tile").filter((t) => t.title === "Strange Coin");
-  const [large, small] = [99, 3].map((n) =>
-    stacks().find((t) =>
-      t.getAttribute("aria-label")!.includes("· " + n + " held"),
-    )!,
+  const [large, small] = [99, 3].map(
+    (n) =>
+      stacks().find((t) =>
+        t.getAttribute("aria-label")!.includes("· " + n + " held"),
+      )!,
   );
   const stops = () => all(".tile").filter((t) => t.tabIndex === 0);
   const opened = () =>
@@ -1243,6 +1244,15 @@ it("separates account material searches and vault-only results, independently of
     add(2, "Spoils of Conquest", 240, true),
     add(3, "Ascendant Alloy", 17, true),
     add(4, "Scout Report: EDZ", 1, false),
+    {
+      ...add(5, "Salvage", 12, true),
+      bucket: {
+        hash: 3703306570,
+        name: "Resources",
+        scope: "account",
+        disabled: true,
+      },
+    },
   ];
   sync = { vaultSummary: { itemCount: 1004, capacity: 1300 } };
   await open();
@@ -1256,6 +1266,10 @@ it("separates account material searches and vault-only results, independently of
   }
   await type("");
   expect(text(".stack-stores h3")).toContain("Account · 3");
+  await click(button("Other resources"));
+  expect(
+    all('[aria-label="Account Other resources"] .tile').map((i) => i.title),
+  ).toEqual(["Salvage"]);
   expect(
     all(".stack-stores [aria-label='Vault Consumables'] .tile").map(
       (t) => t.title,
@@ -1284,7 +1298,21 @@ it("explains a character stat, a subclass, active set and a currency, and shows 
   };
   items = [
     ...items.map((i) =>
-      i === worn ? { ...i, inspector: { ...i.inspector, setBonus: bonus } } : i,
+      i === worn
+        ? {
+            ...i,
+            sockets: [
+              ...i.sockets,
+              {
+                ...i.sockets[0],
+                index: 50,
+                plugHash: 633101315,
+                isEnabled: true,
+              },
+            ],
+            inspector: { ...i.inspector, setBonus: bonus },
+          }
+        : i,
     ),
     {
       ...worn,
@@ -1313,7 +1341,13 @@ it("explains a character stat, a subclass, active set and a currency, and shows 
       ...SAMPLE.characters.slice(1),
     ],
     currencies: [
-      { itemHash: 321, name: "Fixture currency", icon: null, quantity: 9 },
+      {
+        itemHash: 321,
+        name: "Fixture currency",
+        icon: null,
+        quantity: 9,
+        description: "Used at vendors.",
+      },
     ],
   };
   await open();
@@ -1321,6 +1355,7 @@ it("explains a character stat, a subclass, active set and a currency, and shows 
   await act(async () => melee.focus());
   expect(text('[role="tooltip"]')).toContain("75 / 200");
   expect(text('[role="tooltip"]')).toContain("melee cooldown");
+  expect(text('[role="tooltip"]')).toContain("With Armor Charge · 95");
   await act(async () => {
     melee.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
@@ -1338,6 +1373,7 @@ it("explains a character stat, a subclass, active set and a currency, and shows 
   );
   await click(button("Fixture currency 9"));
   expect(text('[role="tooltip"]')).toContain("Fixture currency · 9");
+  expect(text('[role="tooltip"]')).toContain("Used at vendors.");
   await click(all("button.banner")[0]);
   expect(text(".power-report")).toContain("Kinetic Weapons");
   expect(all(".power-slots .report-name")).toHaveLength(8);
@@ -1386,7 +1422,10 @@ it("explains verified tuning and masterwork contributions in the popup and full 
   await click(tile(armor.id));
   for (const selector of [".pop-stats", ".measures"]) {
     const row = button("Health 6", document.querySelector(selector)!);
-    expect(row.querySelector(".bonus")).not.toBeNull();
+    expect(row.querySelector('.bonus[data-source="tuning"]')).not.toBeNull();
+    expect(
+      row.querySelector('.bonus[data-source="masterwork"]'),
+    ).not.toBeNull();
     await click(row);
     const detail = text('[role="tooltip"]');
     expect(detail).toContain("0 base");
