@@ -58,7 +58,14 @@ let server: {
   next?: object;
 };
 const sleep = (ms = 5) =>
-  act(async () => new Promise((done) => setTimeout(done, ms)));
+  act(async () =>
+    vi.isFakeTimers()
+      ? void (await vi.advanceTimersByTimeAsync(ms))
+      : new Promise<void>((done) => setTimeout(done, ms)),
+  );
+// Only the test moves the clock on, so a slow machine can't use up a wait.
+const holdClock = () =>
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
 async function until(check: () => unknown, ms = 2500) {
   for (let i = 0; i < ms / 5 && !check(); i++) await sleep();
   if (!check()) throw Error("Never happened. Status: " + status());
@@ -237,6 +244,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   document.body.replaceChildren();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -603,6 +611,7 @@ it("waits between steps and before reading when a success asks for it", async ()
 
 it("sends nothing while Bungie asked the inventory to wait", async () => {
   await show();
+  holdClock();
   server.limit = 1;
   await press(button("Refresh inventory"));
   await open();
@@ -611,13 +620,17 @@ it("sends nothing while Bungie asked the inventory to wait", async () => {
   expect(status()).toContain("Bungie asked for a short wait.");
   expect(server.steps).toEqual([]);
   server.limit = undefined;
-  await until(() => !blocked("Lock"));
+  await sleep(900);
+  expect(blocked("Lock")).toBe(true);
+  await sleep(100);
+  expect(blocked("Lock")).toBe(false);
   // The reason is gone with the wait.
   expect(status()).toBe("");
 });
 
 it("lets the wait pass before checking again", async () => {
   await show();
+  holdClock();
   server.limit = 1;
   await press(button("Pull to " + first.className));
   await until(() => status().includes("Check again"));
