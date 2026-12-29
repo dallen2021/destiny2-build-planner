@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { ITEM_TAGS, type ItemTagMap } from "@/lib/destiny/tags";
+import { inAccount } from "./marks";
 import { reviewVault } from "@/lib/destiny/vault-clean";
 import {
   reportedStat,
@@ -69,7 +70,7 @@ const facetGroups: [string, string[]][] = [
       "Locked",
     ],
   ],
-  ["Location", ["equipped", "carried", "vault"]],
+  ["Location", ["equipped", "carried", "vault", "account", "postmaster"]],
   ["Rarity", ["Exotic", "Legendary"]],
   ["Element", elements],
   ["Ammo", ammoTypes],
@@ -162,7 +163,7 @@ export function gearFilter({
     const stuns = champion(i);
     const facets = [
       i.rarity,
-      i.location,
+      inAccount(i) ? "account" : i.location,
       review?.(i),
       setName(i) && setPrefix + setName(i),
       ...(tags[i.id] ?? []),
@@ -181,7 +182,7 @@ export function gearFilter({
     if (!meets(filters, new Set(facets))) return false;
     if (!needle) return true;
     const text =
-      plain([identify(i), ...facets].join(" ")) +
+      plain([inAccount(i) ? "Account" : identify(i), ...facets].join(" ")) +
       " " +
       searchText(i)[active ? 0 : 1];
     return needle.split(/\s+/).every((q) => text.includes(q));

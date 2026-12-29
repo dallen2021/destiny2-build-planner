@@ -19,6 +19,7 @@ import {
   enabledData,
   hasInventoryCoverage,
 } from "@/lib/destiny/profile-coverage";
+import { equippedArtifact } from "@/lib/planner/abilities/socket-artifacts";
 import { readArtifactProgress } from "@/lib/planner/abilities/artifact";
 import { abilityCatalog } from "@/lib/planner/abilities/catalog";
 import { readSessionCookie, setSessionCookie } from "@/lib/session/cookies";
@@ -104,10 +105,13 @@ export async function GET(request: NextRequest) {
         for (const character of data.characters) {
           const { id } = character;
           if (!id || roster[id]?.characterId !== id) continue;
-          const progress = readArtifactProgress(
-            account,
-            byId?.[id]?.seasonalArtifact,
-          );
+          const equipped = equippedArtifact(profile, id);
+          // A socketed artifact takes precedence even when the legacy API
+          // also supplies unrelated unlocks or a different point balance.
+          const progress =
+            equipped !== undefined
+              ? equipped
+              : readArtifactProgress(account, byId?.[id]?.seasonalArtifact);
           if (progress) character.artifactProgress = progress;
         }
       }

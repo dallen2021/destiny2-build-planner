@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { artifactByHash, socketLayout, fitsSockets } from "./socket-artifacts";
 import { abilityCatalog as catalog } from "./catalog";
 import type {
   AbilityContext,
@@ -24,6 +25,7 @@ type TierPreview = {
       | "planned"
       | "available"
       | "unverified"
+      | "no-slot"
       | "full";
   })[];
 };
@@ -37,33 +39,56 @@ export type ArtifactPreview = {
 
 export function checkArtifact(
   plan: ArtifactPlan | undefined,
-  { artifactPoints, artifactProgress: progress }: AbilityContext,
+  {
+    artifactPoints,
+    artifactProgress: progress,
+    simulateArtifact,
+  }: AbilityContext,
 ): { issues: Issue[]; artifact: ArtifactPreview | null } {
   const issues: Issue[] = [];
   if (plan === undefined) return { issues, artifact: null };
   const def =
     plan && Number.isSafeInteger(plan.artifactHash)
-      ? catalog.artifacts[plan.artifactHash]
+      ? artifactByHash(plan.artifactHash)
       : null;
   if (!def) return { issues: [{ code: "unknown-artifact" }], artifact: null };
-  if (progress && progress.active.artifactHash !== def.hash)
+  if (
+    !simulateArtifact &&
+    progress &&
+    progress.active.artifactHash !== def.hash
+  )
     return { issues: [{ code: "artifact-mismatch" }], artifact: null };
-  const points = progress?.artifactPoints ?? artifactPoints;
+  // A stored pre-sync budget must never override a later account reading
+  // unless the player explicitly opted into a what-if simulation.
+  const points = simulateArtifact
+    ? artifactPoints
+    : (progress?.artifactPoints ?? artifactPoints);
   if (!Array.isArray(plan.perkHashes))
     return { issues: [{ code: "invalid-plan" }], artifact: null };
   if (points !== undefined && (!Number.isSafeInteger(points) || points < 0))
     issues.push({ code: "invalid-budget" });
-  const budget = issues.length ? null : (points ?? null);
+  const layout = socketLayout(def.hash);
+  const enabled = !simulateArtifact ? progress?.enabled : undefined;
+  const room = enabled?.length ?? layout?.slots.length;
+  const budget =
+    issues.length || points == null ? null : Math.min(points, room ?? points);
   const known = new Set(def.tiers.flatMap((t) => t.perks.map((p) => p.hash)));
   const selected = new Set<number>();
   for (const hash of plan.perkHashes) {
     if (!known.has(hash)) issues.push({ code: "unknown-perk", hash });
-    else if (progress && !progress.visible.includes(hash))
+    else if (!simulateArtifact && progress && !progress.visible.includes(hash))
       issues.push({ code: "hidden-perk", hash });
     else if (selected.has(hash)) issues.push({ code: "duplicate-perk", hash });
     else selected.add(hash);
   }
-  // One point per pick is a preview assumption. Do not guess a season cap.
+  // A manual total cannot create an extra socket on a real template.
+  // The legacy progression uses one point per pick only after cross-checking.
+  if (
+    layout &&
+    selected.size <= (room ?? 0) &&
+    !fitsSockets(layout, selected, enabled)
+  )
+    issues.push({ code: "artifact-slots" });
   if (budget !== null && selected.size > budget)
     issues.push({ code: "over-budget" });
   let spent = 0;
@@ -83,9 +108,14 @@ export function checkArtifact(
       perks: t.perks.map((p) => ({
         ...p,
         selected: plan.perkHashes.includes(p.hash),
-        active: progress?.active.perkHashes.includes(p.hash) ?? null,
+        active:
+          progress?.active.artifactHash === def.hash
+            ? progress.active.perkHashes.includes(p.hash)
+            : null,
         state:
-          progress && !progress.visible.includes(p.hash) ? "hidden" : "locked",
+          !simulateArtifact && progress && !progress.visible.includes(p.hash)
+            ? "hidden"
+            : "locked",
       })),
     };
   });
@@ -101,7 +131,14 @@ export function checkArtifact(
             ? "planned"
             : selected.size === budget
               ? "full"
-              : "available";
+              : layout &&
+                  !fitsSockets(
+                    layout,
+                    new Set([...selected, perk.hash]),
+                    enabled,
+                  )
+                ? "no-slot"
+                : "available";
     }
   return {
     issues,
