@@ -1,7 +1,13 @@
-import { readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { gunzipSync } from "node:zlib";
 import path from "node:path";
-import { ammo, game, scaledStats, socket, type Scale } from "./gear";
+import { ammo, game, scaledStats, socket } from "./gear";
 import type { Item } from "./model";
 import {
   createCatalogSearch,
@@ -13,61 +19,13 @@ import {
   ARMOR_SLOT_BY_BUCKET_HASH,
   WEAPON_SLOT_BY_BUCKET_HASH,
 } from "../destiny/inventory";
+import {
+  readStore,
+  populateStore,
+  type Entry,
+  type Snapshot,
+} from "./catalog-store";
 
-type Entry = {
-  hash: number;
-  name: string;
-  type: string;
-  kind: "weapon" | "armor";
-  icon: string;
-  bucket: number;
-  rarity: string;
-  classType: Item["classType"];
-  source?: string;
-  flavor?: string;
-  art?: string;
-  watermark?: string;
-  group: number;
-  damage?: string;
-  ammo?: number;
-  values?: (number | null)[];
-  sockets: { index: number; role: string; active?: number; pool: number[] }[];
-};
-type Index = {
-  items: Entry[];
-  plugs: typeof game.plugs;
-  groups: Record<number, Scale[]>;
-  version: string;
-};
-type Catalog = Index & {
-  byHash: Map<number, Entry>;
-  byName: Map<string, Entry[]>;
-  browser?: CatalogIndex;
-  search?: ReturnType<typeof createCatalogSearch>;
-};
-let cache: Catalog | undefined;
-function index() {
-  if (!cache) {
-    const json = gunzipSync(
-      readFileSync(path.join(process.cwd(), "src/lib/planner/catalog.json.gz")),
-    ).toString("utf8");
-    const data: Index = JSON.parse(json);
-    if (data.version !== game.version) throw Error("Catalog version mismatch");
-    const byHash = new Map<number, Entry>();
-    const byName = new Map<string, Entry[]>();
-    for (const entry of data.items) {
-      byHash.set(entry.hash, entry);
-      const variants = byName.get(entry.name) ?? [];
-      variants.push(entry);
-      byName.set(entry.name, variants);
-    }
-    data.items.sort(
-      (a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name),
-    );
-    cache = { ...data, byHash, byName };
-  }
-  return cache;
-}
 const slot = (i: Entry) =>
   ARMOR_SLOT_BY_BUCKET_HASH[i.bucket] ?? WEAPON_SLOT_BY_BUCKET_HASH[i.bucket];
 function summary(i: Entry): Summary {
@@ -93,18 +51,83 @@ const featured = [
 const rank = (i: Entry) => featured.indexOf(i.hash) + 1 || 100;
 
 export const catalogVersion = game.version;
+const catalogFile = path.join(process.cwd(), "build", "catalog.sqlite");
 
-// Build only when searching. A detail request never needs the search data.
-// Names are already normalized here, once per plug, before crossing the wire.
+// The Next config imports this module in every phase. Load native SQLite
+// only for the build or on the server's first Database lookup.
+function openDatabase(file?: string) {
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+  return file
+    ? new DatabaseSync(file, { readOnly: true })
+    : new DatabaseSync(":memory:");
+}
+
+function bundledCatalog() {
+  const json = gunzipSync(
+    readFileSync(path.join(process.cwd(), "src/lib/planner/catalog.json.gz")),
+  ).toString("utf8");
+  const data: Snapshot = JSON.parse(json);
+  if (data.version !== catalogVersion) throw Error("Catalog version mismatch");
+  const db = openDatabase();
+  try {
+    populateStore(db, data, buildIndex(data));
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+// Publish a complete file even if another build is reading the previous one.
+export function buildCatalog() {
+  mkdirSync(path.dirname(catalogFile), { recursive: true });
+  const temp = catalogFile + "." + process.pid + "." + crypto.randomUUID();
+  const db = bundledCatalog();
+  try {
+    db.prepare("VACUUM INTO ?").run(temp);
+    renameSync(temp, catalogFile);
+  } finally {
+    db.close();
+    rmSync(temp, { force: true });
+  }
+}
+
+let cache: ReturnType<typeof readStore> | undefined;
+function catalog() {
+  if (!cache) {
+    const db =
+      process.env.NODE_ENV === "production" && existsSync(catalogFile)
+        ? openDatabase(catalogFile)
+        : bundledCatalog();
+    try {
+      cache = readStore(db, catalogVersion);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  }
+  return cache;
+}
+
+export function catalogIndexBody() {
+  return catalog().indexJSON();
+}
+
 export function catalogIndex(): CatalogIndex {
-  const db = index();
-  if (db.browser) return db.browser;
+  return JSON.parse(catalogIndexBody());
+}
+
+// Only the public search index is ranked. Alternate editions keep manifest order.
+function buildIndex(db: Snapshot): CatalogIndex {
   const plugs = new Map<number, string>();
   for (const plug of Object.values(db.plugs))
     plugs.set(plug.plugHash, fold(plug.name));
   const pools: string[] = [];
   const ids = new Map<string, number>();
-  const items = db.items.map((item) => {
+  const ranked = db.items
+    .slice()
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  const items = ranked.map((item) => {
     const sockets: number[] = [];
     for (const socket of item.sockets) {
       const names = new Set<string>();
@@ -127,9 +150,10 @@ export function catalogIndex(): CatalogIndex {
     }
     return { ...summary(item), pools: sockets };
   });
-  return (db.browser = { version: db.version, items, pools });
+  return { version: db.version, items, pools };
 }
 
+let search: ReturnType<typeof createCatalogSearch> | undefined;
 export function catalogSearch(
   query: string,
   filters: string[],
@@ -137,15 +161,15 @@ export function catalogSearch(
   offset: number,
   limit = 40,
 ) {
-  const db = index();
-  const search = (db.search ??= createCatalogSearch(catalogIndex()));
+  search ??= createCatalogSearch(catalogIndex());
   return search(query, filters, kind, offset, limit);
 }
 
 export function catalogDetail(hash: number) {
-  const db = index();
-  const r = db.byHash.get(hash);
+  const store = catalog();
+  const r = store.entry(hash);
   if (!r) return null;
+  const db = store.definitions();
   const statRows = scaledStats(db.groups[r.group] ?? [], r.values ?? []);
   const name = slot(r);
   const item: Item = {
@@ -216,10 +240,8 @@ export function catalogDetail(hash: number) {
   };
   return {
     item,
-    version: db.version,
+    version: catalogVersion,
     source: r.source,
-    versions: (db.byName.get(r.name) ?? [])
-      .filter((i) => i.kind === r.kind && i.hash !== hash)
-      .map(summary),
+    versions: store.editions(r).map(summary),
   };
 }

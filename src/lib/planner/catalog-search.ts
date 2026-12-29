@@ -68,25 +68,31 @@ function terms(query: string) {
     });
 }
 
-// Compile once per fetched index. Results never expose the internal pool IDs.
-export function createCatalogSearch(index: CatalogIndex) {
-  const rows = index.items.map(({ pools, ...item }) => {
+// Build text keys once when the browser or server receives the index.
+export function createCatalogSearch({ items, pools, version }: CatalogIndex) {
+  // Thousands of items share only a handful of labels per facet.
+  const labels = new Map<string, string>();
+  function label(value?: string) {
+    if (!value) return "";
+    let text = labels.get(value);
+    if (text === undefined) {
+      text = fold(value);
+      labels.set(value, text);
+    }
+    return text;
+  }
+  const rows = items.map(({ pools: sockets, ...item }) => {
     const keys: Record<Field, string> = {
       name: fold(item.name),
-      type: fold(item.type ?? ""),
-      slot: fold(item.slot ?? ""),
-      element: fold(item.damage ?? ""),
-      ammo: fold(item.ammo ?? ""),
+      type: label(item.type),
+      slot: label(item.slot),
+      element: label(item.damage),
+      ammo: label(item.ammo),
       class: ["titan", "hunter", "warlock"][item.classType ?? 3] ?? "",
-      rarity: fold(item.rarity ?? ""),
+      rarity: label(item.rarity),
       hash: String(item.hash),
     };
-    return {
-      item,
-      keys,
-      text: Object.values(keys).join(" "),
-      sockets: pools.map((id) => index.pools[id]),
-    };
+    return { item, sockets, keys, text: Object.values(keys).join(" ") };
   });
   const all = rows.map((row) => row.item);
   return function search(
@@ -97,7 +103,7 @@ export function createCatalogSearch(index: CatalogIndex) {
     limit?: number,
   ) {
     const page = (items: Summary[]) => ({
-      version: index.version,
+      version,
       count: items.length,
       results: items.slice(
         offset,
@@ -109,6 +115,8 @@ export function createCatalogSearch(index: CatalogIndex) {
     const words = terms(query);
     const exact = fold(query);
     const perks = filters.map(fold);
+    if (perks.includes("")) return page([]);
+    const tests = perks.map((term) => poolMatcher(pools, term));
     const priority: Summary[] = [];
     const rest: Summary[] = [];
     for (const { item, keys, text, sockets } of rows) {
@@ -120,7 +128,7 @@ export function createCatalogSearch(index: CatalogIndex) {
         )
       )
         continue;
-      if (perks.length && !matches(sockets, perks)) continue;
+      if (tests.length && !matches(sockets, tests)) continue;
       if (exact && (keys.name === exact || keys.hash === exact))
         priority.push(item);
       else rest.push(item);
@@ -128,17 +136,26 @@ export function createCatalogSearch(index: CatalogIndex) {
     return page(priority.concat(rest));
   };
 }
+
+// Check a shared pool only on its first visit for this term and query.
+// 0 is untested, 1 is absent and 2 is present. Socket positions stay distinct.
+function poolMatcher(pools: string[], term: string) {
+  const memo = new Uint8Array(pools.length);
+  return (id: number) => {
+    if (!memo[id]) memo[id] = pools[id].includes(term) ? 2 : 1;
+    return memo[id] === 2;
+  };
+}
+
 // Different requested traits must be able to occupy different sockets.
-function matches(sockets: string[], filters: string[]) {
+function matches(sockets: number[], filters: ((id: number) => boolean)[]) {
   if (sockets.length < filters.length) return false;
-  if (filters.length === 1)
-    return !!filters[0] && sockets.some((s) => s.includes(filters[0]));
+  if (filters.length === 1) return sockets.some(filters[0]);
   const choices: number[][] = [];
   for (const filter of filters) {
-    if (!filter) return false;
     const positions: number[] = [];
     for (let i = 0; i < sockets.length; i++)
-      if (sockets[i].includes(filter)) positions.push(i);
+      if (filter(sockets[i])) positions.push(i);
     if (!positions.length) return false;
     choices.push(positions);
   }
