@@ -121,7 +121,7 @@ export function createField({
   const table = shadeTable([
     ...ramp(scene.sky, SKY),
     ...ramp(world.colors, WORLD),
-    ...ramp(world.ring ?? world.colors, RING),
+    ...ramp(world.ring ?? world.portal?.colors ?? world.colors, RING),
     ...ramp(motes.colors, MOTES),
     ...(land ? ramp(land.colors, LAND) : []),
   ]);
@@ -263,6 +263,24 @@ export function createField({
           color =
             SKY +
             Math.floor(clamp(lit * WORLD + 0.5 + dots * 0.7, 0, WORLD - 1));
+          if (world.portal) {
+            const { x: px, y: py, w, h } = world.portal;
+            const up = (py - dy) / h;
+            const side = Math.abs(dx - px - up * w * 0.1);
+            if (up > 0 && side < ((1 - up) * w) / 2) {
+              // Mirrored down the middle, and slowly rising.
+              const veins =
+                pattern[
+                  ((up * 300 + t * 2) & M) * N + (((side / w) * 380 + 40) & M)
+                ];
+              color =
+                SKY +
+                WORLD +
+                Math.floor(
+                  clamp((veins * 2 - 0.45) * RING + dots, 0, RING - 1),
+                );
+            }
+          }
         } else {
           const near = Math.max(
             0,

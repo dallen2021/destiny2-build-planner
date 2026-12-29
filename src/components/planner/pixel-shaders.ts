@@ -1,4 +1,4 @@
-import { looks, type Theme } from "./pixel-scenes";
+import { looks, type Painted } from "./pixel-scenes";
 
 // What the painted scenes share. Lengths are in scene units, about five screen pixels on
 // a laptop. x counts from the Guardian and y from the top. Each scene mixes
@@ -175,7 +175,7 @@ void main() {
     result = texelFetch(before, ivec2(gl_FragCoord.xy), 0);
 }`;
 
-export const sceneShader = (theme: Theme) =>
+export const sceneShader = (theme: Painted) =>
   shared + looks[theme].paint + finish;
 
 // Motes float in front. Each is a small sprite of whole blocks. Nothing about them is kept between frames.

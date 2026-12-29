@@ -31,6 +31,10 @@
   height: 176px;
   background: linear-gradient(#090d14eb 60%, #090d1499 84%, transparent);
 }
+/* One color needs no backing. */
+.planner:has(.horizon[data-flat]) .observatory::before {
+  content: none;
+}
 /* A long build name can push these below the backing. */
 .planner .observatory .title-actions .subtle,
 .planner .observatory .draft-state {

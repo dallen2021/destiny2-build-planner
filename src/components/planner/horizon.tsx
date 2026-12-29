@@ -9,7 +9,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { looks, themes, type Theme } from "./pixel-scenes";
+import { flat, looks, themes, type Painted, type Theme } from "./pixel-scenes";
 import { createField, type PixelField } from "./pixel-field";
 import {
   borrowEngine,
@@ -25,10 +25,12 @@ import "./horizon.css";
 
 export type { Theme };
 const [starfall] = themes;
-const groups = (["Destiny 2", "Deep space"] as const).map((title) => ({
-  title,
-  scenes: themes.filter((t) => "group" in t && t.group === title),
-}));
+const groups = (["Destiny 2", "Deep space", "Simple"] as const).map(
+  (title) => ({
+    title,
+    scenes: themes.filter((t) => "group" in t && t.group === title),
+  }),
+);
 
 const themeKey = "d2bp:theme";
 const motionKey = "d2bp:motion";
@@ -90,7 +92,7 @@ export function useSkyMotion(theme: Theme) {
   }>();
   if (override && override.reduced !== reduced) setOverride(undefined);
   const chosen = override?.reduced === reduced ? override.moving : undefined;
-  const moving = chosen ?? preference ?? theme in looks;
+  const moving = chosen ?? preference ?? (theme in looks || theme in flat);
   function toggleMotion() {
     save(motionKey, moving ? "off" : "on");
     setOverride({ moving: !moving, reduced });
@@ -189,7 +191,7 @@ export function Themes({
           close();
         }}
       >
-        <Thumb theme={id} />
+        <Picture theme={id} />
         <span>
           {label}
           {id === selected && <Check size={14} aria-hidden="true" />}
@@ -219,7 +221,7 @@ export function Themes({
         aria-controls={open ? panel : undefined}
         onClick={() => setOpen(!open)}
       >
-        <Thumb theme={selected} /> Themes <ChevronDown size={13} />
+        <Picture theme={selected} /> Themes <ChevronDown size={13} />
       </button>
       {open && (
         <div
@@ -283,8 +285,8 @@ function prepare(canvas: HTMLCanvasElement, field: PixelField) {
 
 // Pictures for the picker. Each is drawn once and kept.
 const thumb = { cols: 188, rows: 84 };
-const thumbPlace = (theme: Theme) => looks[theme].thumb ?? [0.86, -14];
-const stills = new Map<Theme, Uint8ClampedArray<ArrayBuffer>>();
+const thumbPlace = (theme: Painted) => looks[theme].thumb ?? [0.86, -14];
+const stills = new Map<Painted, Uint8ClampedArray<ArrayBuffer>>();
 // At most one is drawn per frame, so opening the picker stays quick.
 const line = new Set<() => boolean>();
 let pumping = 0;
@@ -298,7 +300,19 @@ function pump() {
   if (line.size) pumping = requestAnimationFrame(pump);
 }
 
-function Thumb({ theme }: { theme: Theme }) {
+const isPainted = (theme: Theme): theme is Painted => theme in looks;
+function Picture({ theme }: { theme: Theme }) {
+  return isPainted(theme) ? (
+    <Thumb theme={theme} />
+  ) : (
+    <canvas
+      className="pixel-thumb"
+      style={{ background: flat[theme] }}
+      aria-hidden="true"
+    />
+  );
+}
+function Thumb({ theme }: { theme: Painted }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
     const element = canvas.current!;
@@ -390,7 +404,7 @@ type Stage = {
 
 function paintedStage(
   element: HTMLCanvasElement,
-  theme: Theme,
+  theme: Painted,
   width: number,
   height: number,
 ): Stage {
@@ -437,7 +451,7 @@ function paintedStage(
 
 function shaderStage(
   engine: Engine,
-  theme: Theme,
+  theme: Painted,
   width: number,
   height: number,
   moving: boolean,
@@ -503,7 +517,21 @@ function shaderStage(
 const gaze: [number, number] = [0, 0];
 let kept: Shatter | undefined;
 
-export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
+type HorizonProps<T> = { theme: T; moving: boolean };
+export function Horizon({ theme, moving }: HorizonProps<Theme>) {
+  return isPainted(theme) ? (
+    <Scenery theme={theme} moving={moving} />
+  ) : (
+    <div
+      className="horizon"
+      aria-hidden="true"
+      data-theme={theme}
+      data-flat
+      style={{ background: flat[theme] }}
+    />
+  );
+}
+function Scenery({ theme, moving }: HorizonProps<Painted>) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef<Stage>(null);

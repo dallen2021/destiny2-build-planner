@@ -8,9 +8,10 @@ import {
   type Engine,
   type View,
 } from "./pixel-gl";
-import { looks, themes, type Theme } from "./pixel-scenes";
+import { looks, type Painted } from "./pixel-scenes";
 import { createShatter } from "./pixel-shatter";
 
+const ids = Object.keys(looks) as Painted[];
 const view: View = {
   cols: 64,
   rows: 40,
@@ -85,12 +86,22 @@ it("snaps every mixed color to one from the palette", () => {
   expect(at(16, 0, 0)).toEqual([127, 0, 0, 255]);
 });
 
-it.each(themes.map((t) => t.id))("has a scene and a palette for %s", (id) => {
+it.each(ids)("has a scene and a palette for %s", (id) => {
   const { palette, paint, scene } = looks[id];
   for (const ramp of palette)
     expect(ramp).toMatch(/^#[0-9a-f]{6}( #[0-9a-f]{6})*$/);
   expect(paint).toContain("vec3 scene(vec2 p)");
   expect(scene.motes.colors.split(" ")).toHaveLength(3);
+});
+
+it.each(ids)("compiles the shader that belongs to %s", (id) => {
+  const { gl, calls } = fakeGl();
+  offer(gl);
+  borrow()!.status(id);
+  const sources = calls.filter(([n]) => n === "shaderSource");
+  expect(sources.some((c) => String(c[2]).includes(looks[id].paint))).toBe(
+    true,
+  );
 });
 
 it("offers no engine without WebGL or with a context that does not work", () => {
@@ -136,7 +147,7 @@ it("draws flying chunks over a picture that it does not redraw each time", () =>
       .filter(([n]) => n === "drawArrays")
       .map(([, kind]) => (kind === "TRIANGLES" ? "full" : "points"))
       .join(" ");
-  const next = (theme: Theme, t: number) => {
+  const next = (theme: Painted, t: number) => {
     calls.length = 0;
     engine.draw(theme, view, t, [0, 0], pieces);
     return drawn();
@@ -245,17 +256,14 @@ it.each([
   expect(borrow()!.quality.level).toBe(level);
 });
 
-it.each(themes.map((t) => t.id))(
-  "orders the edges of every blend in %s",
-  (id) => {
-    const edges = [
-      ...looks[id].paint.matchAll(/smoothstep\((-?[\d.]+), (-?[\d.]+),/g),
-    ];
-    // The result is undefined when the first edge is not the smaller one.
-    for (const [call, low, high] of edges)
-      expect(Number(low), call).toBeLessThan(Number(high));
-  },
-);
+it.each(ids)("orders the edges of every blend in %s", (id) => {
+  const edges = [
+    ...looks[id].paint.matchAll(/smoothstep\((-?[\d.]+), (-?[\d.]+),/g),
+  ];
+  // The result is undefined when the first edge is not the smaller one.
+  for (const [call, low, high] of edges)
+    expect(Number(low), call).toBeLessThan(Number(high));
+});
 
 it("reports a scene that will not compile", () => {
   vi.spyOn(console, "warn").mockImplementation(() => {});

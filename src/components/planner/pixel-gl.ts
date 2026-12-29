@@ -9,7 +9,7 @@ import {
   sceneShader,
 } from "./pixel-shaders";
 import { createQuality, levels } from "./pixel-quality";
-import { looks, type Theme } from "./pixel-scenes";
+import { looks, type Painted } from "./pixel-scenes";
 import { clamp, type Shatter } from "./pixel-shatter";
 
 // Draws the pixel scenes on the graphics card. One context serves the whole
@@ -141,7 +141,7 @@ function createEngine() {
   const quality = createQuality(software);
   const changed = new Set<() => void>();
   // The last picture shown, kept to fade from.
-  let shown: Theme | undefined;
+  let shown: Painted | undefined;
   let since = -Infinity;
   // What the intact picture behind flying chunks shows, to draw it no more often
   // than the scene itself needs.
@@ -225,7 +225,7 @@ function createEngine() {
       plain,
       tiled: false,
       programs: new Map<string, Program>(),
-      tables: new Map<Theme, WebGLTexture | null>(),
+      tables: new Map<Painted, WebGLTexture | null>(),
     };
   }
 
@@ -261,15 +261,15 @@ function createEngine() {
     }
     return made;
   }
-  const parts = (theme: Theme) => [
-    program("noise", quad, noise),
+  const parts = (theme: Painted) => [
+    program("tile", quad, noise),
     program("motes", moteVertex, moteFragment),
-    program(theme, quad, sceneShader(theme)),
+    program("scene " + theme, quad, sceneShader(theme)),
     program("chunks", chunkVertex, chunkFragment),
     program("copy", quad, copy),
   ];
   // Programs compile in the background where the browser allows it.
-  function status(theme: Theme) {
+  function status(theme: Painted) {
     const states = parts(theme).map((p) => p.state);
     return states.includes("failed")
       ? "failed"
@@ -278,7 +278,7 @@ function createEngine() {
         : "ready";
   }
 
-  function table(theme: Theme) {
+  function table(theme: Painted) {
     let made = resources.tables.get(theme);
     if (made) return made;
     made = gl!.createTexture();
@@ -345,7 +345,7 @@ function createEngine() {
   }
 
   function render(
-    theme: Theme,
+    theme: Painted,
     view: View,
     t: number,
     look: readonly [number, number],
@@ -425,7 +425,7 @@ function createEngine() {
   }
 
   // Shows the picture with some of its chunks out of place.
-  function scatter(theme: Theme, view: View, pieces: Shatter) {
+  function scatter(theme: Painted, view: View, pieces: Shatter) {
     const g = gl!;
     const { chunks, listed, plain, whole } = resources;
     const { cols, rows } = view;
@@ -455,7 +455,7 @@ function createEngine() {
 
   // Shows the scene. Says whether it could, and whether it is still fading in.
   function draw(
-    theme: Theme,
+    theme: Painted,
     view: View,
     t: number,
     look: readonly [number, number] = [0, 0],
@@ -534,7 +534,7 @@ function createEngine() {
   }
 
   // Draws one still scene off screen and hands back its pixels, top row first.
-  function still(theme: Theme, view: View, t: number) {
+  function still(theme: Painted, view: View, t: number) {
     if (lost || status(theme) !== "ready") return;
     const { cols, rows } = view;
     target(resources.small, cols, rows);

@@ -5,6 +5,7 @@ import europa from "./pixel-looks/europa";
 import lastCity from "./pixel-looks/last-city";
 import lowOrbit from "./pixel-looks/low-orbit";
 import nessus from "./pixel-looks/nessus";
+import noise from "./pixel-looks/noise";
 import redSands from "./pixel-looks/red-sands";
 import starfall from "./pixel-looks/starfall";
 import traveler from "./pixel-looks/traveler";
@@ -23,8 +24,17 @@ export const themes = [
   { id: "city-lights", label: "Neomuna", group: "Destiny 2" },
   { id: "blue-hour", label: "Blue Hour", group: "Deep space" },
   { id: "low-orbit", label: "Low Orbit", group: "Deep space" },
+  { id: "black", label: "Black", group: "Simple" },
+  { id: "dark-blue", label: "Dark blue", group: "Simple" },
+  { id: "noise", label: "Noise", group: "Simple" },
 ] as const;
 export type Theme = (typeof themes)[number]["id"];
+// One color and nothing to draw.
+export const flat: Partial<Record<Theme, string>> = {
+  black: "#000000",
+  "dark-blue": "#0e1828",
+};
+export type Painted = Exclude<Theme, "black" | "dark-blue">;
 
 export type Look = {
   // Color ramps from dark to bright. Each is spread over a few steps.
@@ -67,6 +77,8 @@ export type Scene = {
     ring?: string;
     // An open ring of light instead of a solid world.
     hollow?: boolean;
+    // A glowing wedge cut into it, from the middle of its foot.
+    portal?: { x: number; y: number; w: number; h: number; colors: string };
   };
   // Ground along the bottom, or a row of towers.
   land?: {
@@ -85,7 +97,7 @@ export type Scene = {
   };
 };
 
-export const looks: Record<Theme, Look> = {
+export const looks: Record<Painted, Look> = {
   starfall,
   traveler,
   "last-city": lastCity,
@@ -96,4 +108,5 @@ export const looks: Record<Theme, Look> = {
   "city-lights": cityLights,
   "blue-hour": blueHour,
   "low-orbit": lowOrbit,
+  noise,
 };
