@@ -71,6 +71,7 @@ body:has(.planner) main {
   padding: 0 14px;
   color: var(--soft);
   font-weight: 520;
+  white-space: nowrap;
 }
 .planner .planner-top nav button:hover {
   color: var(--paper);
@@ -84,9 +85,6 @@ body:has(.planner) main {
   inset: auto 14px -1px;
   height: 2px;
   background: var(--gold);
-}
-.planner .planner-top nav .short {
-  display: none;
 }
 .planner .account-tools {
   display: flex;
@@ -444,11 +442,21 @@ body:has(.planner) main {
   .planner .planner-top nav button[aria-current]::after {
     inset: -1px 22% auto;
   }
-  .planner .planner-top nav .long {
-    display: none;
+  /* The outer tabs touch the edges of the screen. */
+  .planner .planner-top nav button:focus-visible {
+    outline-offset: -4px;
   }
-  .planner .planner-top nav .short {
-    display: inline;
+}
+/* Long names take two lines there. Their icons stay level with the others. */
+@media (max-width: 374px) {
+  .planner .planner-top nav button {
+    justify-content: flex-start;
+    padding-top: 7px;
+    line-height: 1.15;
+    white-space: normal;
+  }
+  .planner .planner-top nav .long {
+    width: min-content;
   }
 }
 @media (max-width: 720px) {

@@ -196,6 +196,7 @@ type Data = Pick<
   // The sample has none.
   Partial<Pick<DestinyInventoryApiPayload, "currencies" | "vaultSummary">> & {
     snapshot?: "older" | "repeated";
+    checkedAt?: string;
   };
 const authErrors: Record<string, string> = {
   config:
@@ -290,7 +291,11 @@ export function Planner(account: Account) {
         last.data.membershipType === json.membershipType;
       const older = same && newer(last.data.mintedAt, json.mintedAt);
       const repeated =
-        same && json.mintedAt && last.data.mintedAt === json.mintedAt;
+        same &&
+        last.data.mintedAt &&
+        json.mintedAt &&
+        !older &&
+        !newer(json.mintedAt, last.data.mintedAt);
       const next = older
         ? { ...last, data: { ...last.data, itemActions: json.itemActions } }
         : received;
@@ -299,7 +304,11 @@ export function Planner(account: Account) {
       accepted.current = next;
       setLive(
         older || repeated
-          ? { ...next.data, snapshot: older ? "older" : "repeated" }
+          ? {
+              ...next.data,
+              snapshot: older ? "older" : "repeated",
+              checkedAt: json.fetchedAt,
+            }
           : next.data,
       );
       setStale(false);
@@ -381,13 +390,12 @@ export function Planner(account: Account) {
   );
 }
 
-// Short labels fit five tabs across a 320 px phone.
 const views = [
-  ["planner", "Planner", "Planner"],
-  ["inventory", "Inventory", "Gear"],
-  ["catalog", "Database", "Data"],
-  ["library", "Saved builds", "Builds"],
-  ["vault-clean", "Vault Clean", "Clean"],
+  ["planner", "Planner"],
+  ["inventory", "Inventory"],
+  ["catalog", "Database"],
+  ["library", "Saved builds"],
+  ["vault-clean", "Vault Clean"],
 ];
 const viewIcons = [Grid2X2, Layers, BookOpen, Bookmark, Archive];
 type Props = {
@@ -732,7 +740,7 @@ function Workbench({
   );
   // Keep the last equipment for review. The optimizer must not use a
   // rejected or failed sync to verify an artifact that the editor can't.
-  const unverified = stale || data.snapshot === "older" || data.partial;
+  const unverified = stale || data.snapshot === "older" || !!data.partial;
   const abilityData = useMemo(
     () =>
       unverified
@@ -1214,7 +1222,13 @@ function Workbench({
       // better than ignoring it.
       draft: {
         ...active,
-        pins: d.pins,
+        // A verified weapon stays pinned on the build but is outside the
+        // armor pool. Missing or changed copies still stop the search.
+        pins: d.pins.filter(
+          (id) =>
+            blocked.has(id) ||
+            !items.some((i) => i.id === id && i.kind === "weapon"),
+        ),
       },
       cls: character.classType,
       character: hero,
@@ -1761,7 +1775,7 @@ function Workbench({
       protectedBy={protectedBy}
       incomplete={
         (!sample && !data.loadoutItems) ||
-        !!data.partial ||
+        unverified ||
         data.manifestMissingDefinitionCount > 0 ||
         !ready ||
         savingDisabled ||
@@ -1791,7 +1805,7 @@ function Workbench({
           </span>
         </button>
         <nav aria-label="Main">
-          {views.map(([id, label, short], i) => {
+          {views.map(([id, label], i) => {
             const Glyph = viewIcons[i];
             return (
               <button
@@ -1805,7 +1819,6 @@ function Workbench({
               >
                 <Glyph size={17} aria-hidden="true" />
                 <span className="long">{label}</span>
-                <span className="short">{short}</span>
               </button>
             );
           })}
@@ -1850,25 +1863,64 @@ function Workbench({
   );
   // On a phone the title keeps two lines. The rest waits in one menu, and the
   // sync comes back out when something is wrong that no notice says.
-  const syncTone = sample ? "sample" : stale || data.partial ? "warn" : "good";
-  const syncOut = sample || stale || (data.partial && (problem || !!warning));
+  const syncTone = sample
+    ? "sample"
+    : unverified || data.snapshot
+      ? "warn"
+      : "good";
+  const syncOut =
+    sample ||
+    stale ||
+    !!data.snapshot ||
+    (data.partial && (problem || !!warning));
+  const snapshotTime = data.mintedAt ? new Date(data.mintedAt) : null;
+  const snapshotLabel =
+    data.snapshot === "older"
+      ? "Older snapshot"
+      : data.snapshot === "repeated"
+        ? "Repeated snapshot"
+        : undefined;
+  const syncLabel = sample
+    ? "Sample data"
+    : busy
+      ? "Refreshing…"
+      : stale
+        ? "Last sync"
+        : data.partial
+          ? "Partial sync" + (snapshotLabel ? " · " + data.snapshot : "")
+          : (snapshotLabel ?? "Synced");
   const sync = (
-    <span className="sync" data-tone={syncTone}>
-      {sample
-        ? "Sample data"
-        : busy
-          ? "Refreshing…"
-          : stale
-            ? "Last sync"
-            : data.partial
-              ? "Partial sync"
-              : "Synced"}
+    <span
+      className="sync"
+      data-tone={syncTone}
+      aria-live="polite"
+      title={
+        sample || busy
+          ? undefined
+          : [
+              data.snapshot === "older" &&
+                "Older response ignored. Showing the last accepted inventory.",
+              data.snapshot === "repeated" &&
+                "Bungie returned the same snapshot time.",
+              snapshotTime
+                ? "Bungie snapshot " + snapshotTime.toLocaleString()
+                : "Bungie snapshot time unavailable.",
+              "Inventory checked " +
+                new Date(data.checkedAt ?? data.fetchedAt).toLocaleString(),
+            ]
+              .filter(Boolean)
+              .join(" ")
+      }
+    >
+      {syncLabel}
       {!sample && !busy && (
         <span className={stale ? undefined : "long"}>
-          {new Date(data.fetchedAt).toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-          })}
+          {snapshotTime
+            ? snapshotTime.toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              })
+            : "Time unknown"}
         </span>
       )}
     </span>
@@ -2321,7 +2373,7 @@ function Workbench({
             items={items}
             complete={
               !sample &&
-              !data.partial &&
+              !unverified &&
               data.manifestMissingDefinitionCount === 0
             }
             identify={identify}
@@ -2639,6 +2691,7 @@ function Workbench({
                 key={source.id}
                 draft={draft}
                 start={openGoals?.draft}
+                syncedAt={data.mintedAt ?? undefined}
                 view={openGoals?.view}
                 plan={plan}
                 current={verified}
@@ -2648,9 +2701,7 @@ function Workbench({
                 recheck={recheck}
                 ask={ask}
                 identify={identify}
-                partial={
-                  data.partial || data.manifestMissingDefinitionCount > 0
-                }
+                partial={unverified || data.manifestMissingDefinitionCount > 0}
                 abilities={{ view: abilityView, problem: abilityProblem }}
                 editAbilities={(draft, view) =>
                   openAbilities("subclass", { draft, view })
@@ -2719,9 +2770,7 @@ function Workbench({
                 issues={issues}
                 close={closePanel}
                 identify={identify}
-                partial={
-                  data.partial || data.manifestMissingDefinitionCount > 0
-                }
+                partial={unverified || data.manifestMissingDefinitionCount > 0}
                 again={() => run(plan, request.tryId)}
                 edit={editGoals}
                 apply={apply}

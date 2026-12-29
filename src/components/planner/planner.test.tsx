@@ -639,6 +639,16 @@ it("lists draft mods an optimizer result drops, and Undo restores them", async (
   expect(text(".draft-state")).toBe("Saved");
 });
 
+it("keeps verified weapon pins on the draft and out of the armor search", async () => {
+  await open(entry("a", { pins: [kinetic, nighthawk.id] }));
+  await press("Optimize armor");
+  await wait();
+  expect(text("dialog")).not.toContain("A pinned item is missing");
+  await press("Use in draft");
+  await press(/^Kinetic Weapons · Ace of Spades/);
+  expect(find("Unpin")).toBeDefined();
+});
+
 it("keeps a planned armor mod in game through an optimizer result", async () => {
   const mods = options(nighthawk, true).find((o) => o.mods.length === 1)!.mods;
   items = items.map((i) =>
@@ -992,6 +1002,14 @@ describe("a saved build while Bungie is still syncing", () => {
     );
     expect(text("dialog")).toContain("Replaces Celestial Nighthawk ·");
     expect(text("dialog")).toContain("changes or removes 1 mod");
+  });
+
+  it("still stops the armor search when a pinned weapon cannot be verified", async () => {
+    await start({ pins: [gun.id] }, gun.id);
+    await press("Optimize armor");
+    await wait();
+    expect(text("dialog")).toContain("pinned item is missing");
+    expect(find("Use in draft")).toBeUndefined();
   });
 
   it("does not search around late armor that is pinned", async () => {

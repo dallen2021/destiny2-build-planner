@@ -10,29 +10,32 @@ export function inventoryPages(
   hint: string | null,
 ) {
   const { items, plugTable, ...metadata } = encodeInventory(snapshot);
-  const previous = pageKeys(hint);
   const count = Math.ceil(items.length / pageSize);
   const reusable = !metadata.partial && count <= maxPages;
   const table = JSON.stringify(plugTable);
-  const scope = createHash("sha256")
-    .update(
-      JSON.stringify([
-        "inventory.v2",
-        metadata.membershipType,
-        metadata.membershipId,
-        metadata.manifestVersion,
-        metadata.manifestLanguage,
-      ]),
-    )
-    .update(table);
+  const previous = reusable ? pageKeys(hint) : [];
+  const scope = reusable
+    ? createHash("sha256")
+        .update(
+          JSON.stringify([
+            "inventory.v2",
+            metadata.membershipType,
+            metadata.membershipId,
+            metadata.manifestVersion,
+            metadata.manifestLanguage,
+          ]),
+        )
+        .update(table)
+    : null;
   const pages: string[] = [];
   const keys: string[] = [];
   // One identical page proves the entire plug table is already on the client.
   let reuseTable = false;
   for (let page = 0; page < count; page++) {
     const from = page * pageSize;
+    if (page) pages.push(",");
     const json = JSON.stringify(items.slice(from, from + pageSize));
-    if (reusable) {
+    if (scope) {
       // A reference into a different plug table is never interchangeable.
       const key = scope
         .copy()
@@ -57,7 +60,7 @@ export function inventoryPages(
     ',"count":',
     String(items.length),
     ',"pages":[',
-    pages.join(","),
+    ...pages,
     '],"plugTable":',
     reuseTable ? "null" : table,
     "}",

@@ -10,6 +10,9 @@ const MOTES = 3;
 const LAND = 6;
 const SHADES = 20;
 const NEUTRAL = 12;
+// Steps from one shade to the next, or soft dimming would show as bands.
+const FINE = 4;
+const toned = (shade: number) => Math.floor(clamp(shade, 0, SHADES - 1) * FINE);
 const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(
   (n) => (n + 0.5) / 16 - 0.5,
 );
@@ -68,9 +71,11 @@ function ramp(stops: string, steps: number) {
 }
 // Every color at every light level, packed for direct pixel writes.
 function shadeTable(colors: number[][]) {
-  const table = new Uint32Array(colors.length * SHADES);
+  const steps = SHADES * FINE;
+  const table = new Uint32Array(colors.length * steps);
   colors.forEach((rgb, c) => {
-    for (let s = 0; s < SHADES; s++) {
+    for (let step = 0; step < steps; step++) {
+      const s = step / FINE;
       const [r, g, b] = rgb.map((v, i) => {
         const night = [5, 8, 16][i];
         return Math.round(
@@ -79,7 +84,7 @@ function shadeTable(colors: number[][]) {
             : Math.min(255, v * (1 + (s - NEUTRAL) * 0.11)),
         );
       });
-      table[c * SHADES + s] = (255 << 24) | (b << 16) | (g << 8) | r;
+      table[c * steps + step] = (255 << 24) | (b << 16) | (g << 8) | r;
     }
   });
   return table;
@@ -102,6 +107,7 @@ export function createField({
   unit = 1,
   place = [1, 0],
   light = () => 1,
+  calm = () => 0,
 }: {
   scene: Scene;
   cols: number;
@@ -114,20 +120,28 @@ export function createField({
   place?: [number, number];
   // Brightness from 0 to 1 at a block.
   light?: (x: number, y: number) => number;
+  // How much bright colors give way at a block, from 0.
+  calm?: (x: number, y: number) => number;
 }) {
   const size = cols * rows;
   const pattern = clouds();
   const { world, motes, land } = scene;
-  const table = shadeTable([
+  const colors = [
     ...ramp(scene.sky, SKY),
     ...ramp(world.colors, WORLD),
     ...ramp(world.ring ?? world.portal?.colors ?? world.colors, RING),
     ...ramp(motes.colors, MOTES),
     ...(land ? ramp(land.colors, LAND) : []),
-  ]);
+  ];
+  const table = shadeTable(colors);
+  const bright = colors.map(([r, g, b]) => (r * 0.3 + g * 0.6 + b * 0.1) / 255);
   const dim = new Float32Array(size);
+  const quiet = new Float32Array(size);
   for (let y = 0, i = 0; y < rows; y++)
-    for (let x = 0; x < cols; x++, i++) dim[i] = clamp(light(x, y), 0, 1);
+    for (let x = 0; x < cols; x++, i++) {
+      dim[i] = clamp(light(x, y), 0, 1);
+      quiet[i] = calm(x, y);
+    }
 
   // The picture before anything breaks off, kept while its clock stands still.
   const whole = new Uint32Array(size);
@@ -292,24 +306,17 @@ export function createField({
             clamp(value * SKY + 0.5 + dots * 0.62, 0, SKY - 1),
           );
         }
+        shade *= dim[i] / (1 + quiet[i] * bright[color] * dim[i]);
         pixels[i] =
-          table[
-            color * SHADES +
-              Math.floor(
-                clamp(shade * dim[i] + 0.5 + dots * 0.3, 0, SHADES - 1),
-              )
-          ];
+          table[color * SHADES * FINE + toned(shade + 0.5 / FINE + dots * 0.3)];
       }
 
     // Motes float in front and glow in their own time.
     const dot = (x: number, y: number, color: number, power: number) => {
       if (x < 0 || y < 0 || x >= cols || y >= rows) return;
       const i = y * cols + x;
-      pixels[i] =
-        table[
-          color * SHADES +
-            Math.floor(clamp(power * (0.35 + dim[i] * 0.65), 0, SHADES - 1))
-        ];
+      const by = (0.35 + dim[i] * 0.65) / (1 + quiet[i]);
+      pixels[i] = table[color * SHADES * FINE + toned(power * by)];
     };
     for (const b of bits) {
       const x = Math.floor(b.x);
