@@ -4,6 +4,15 @@ import { looks, type Painted } from "./pixel-scenes";
 // a laptop. x counts from the Guardian and y from the top. Each scene mixes
 // free colors. The last step snaps them to the theme's own small palette.
 
+// How strongly the brightest colors give way behind the Guardian's body. Dark
+// ones hardly change, so the contrast drops and no shadow shows.
+export const calm = 1.1;
+const calmAt = `
+float calmAt(vec2 px) {
+  vec2 d = (px - body.xy) / (body.z * vec2(.45, 1.2));
+  return ${calm} * dim * exp(-dot(d, d));
+}`;
+
 export const quad = `#version 300 es
 void main() {
   gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1., 0, 1);
@@ -74,6 +83,7 @@ precision highp float;
 precision highp int;
 precision highp sampler3D;
 uniform vec2 size, focus, look, place;
+uniform vec3 body;
 uniform float unit, pixel, t, fade, phone, dim, grain;
 uniform sampler2D noise, before;
 uniform sampler3D colors;
@@ -147,6 +157,7 @@ vec3 solid(vec2 d, vec3 r, float yaw, float tip) {
   vec3 q = abs(o + ray * near) / r * (1. - abs(side));
   return vec3(clamp(dot(m * side, vec3(-.5, -.68, -.53)) * .8 + .22, 0., 1.), 1, max(q.x, max(q.y, q.z)));
 }
+${calmAt}
 `;
 
 const finish = `
@@ -169,7 +180,9 @@ void main() {
   float gone = clamp(1. - light, 0., .5);
   color = max(vec3(0), mix(vec3(dot(color, vec3(.3, .6, .1))), color, 1. + gone * .4));
   color.g *= 1. - gone * .34 * clamp((color.r - color.b) * 1.6, 0., 1.);
-  result = vec4(light > 1. ? color * light : mix(hex(0x050810), color, light), 1);
+  color = light > 1. ? color * light : mix(hex(0x050810), color, light);
+  float keep = 1. / (1. + calmAt(px) * dot(color, vec3(.3, .6, .1)));
+  result = vec4(mix(hex(0x050810), color, keep), 1);
   // A new theme arrives block by block.
   if (fade < 1. && rnd(floor(block / 3.)) * .7 + dots * .3 > fade)
     result = texelFetch(before, ivec2(gl_FragCoord.xy), 0);
@@ -185,7 +198,7 @@ precision highp int;
 uniform vec2 size, focus, look, drift;
 uniform float unit, pixel, t, phone, dim;
 uniform int shape;
-uniform vec3 tints[3];
+uniform vec3 body, tints[3];
 flat out vec4 tint;
 flat out int kind;
 flat out float wide, beat;
@@ -194,6 +207,7 @@ float rnd(float n, float k) {
   a += dot(a, a.yzx + 33.33);
   return fract((a.x + a.y) * a.z);
 }
+${calmAt}
 void main() {
   float n = float(gl_VertexID) + 1.;
   // Few are near. Those are bigger, quicker and move more with the view.
@@ -209,6 +223,7 @@ void main() {
   float side = abs(px.x - focus.x * pixel) / (phone > .5 ? 190. : 300. * max(1., .2 * pixel / unit));
   float light = 1. - .42 * min(side * side, 1.) * dim;
   light *= mix(1., .55 + .45 * clamp((px.y - 110.) / 120., 0., 1.), dim);
+  light /= 1. + calmAt(px);
   kind = shape;
   wide = near > .5 ? 5. : near > .12 ? 3. : 1.;
   beat = pulse;

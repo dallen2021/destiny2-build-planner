@@ -15,6 +15,7 @@ import { clamp, type Shatter } from "./pixel-shatter";
 // Draws the pixel scenes on the graphics card. One context serves the whole
 // page: the background shows its canvas and the thumbnails copy from it.
 
+export type Body = [x: number, y: number, half: number];
 export type View = {
   cols: number;
   rows: number;
@@ -26,6 +27,8 @@ export type View = {
   // Pulls the main shapes together and moves them down on narrow screens.
   place: [number, number];
   phone: boolean;
+  // The middle of the Guardian and half its height, in screen pixels.
+  body: Body;
   // How far to dim behind titles and gear, from 0 to 1.
   dim: number;
 };
@@ -56,6 +59,7 @@ export function frameView(
     focus: (width * middleOf(width)) / pixel,
     place: placeOf(width),
     phone,
+    body: bodyOf(width, height),
     dim: 1,
   };
 }
@@ -63,6 +67,13 @@ export const placeOf = (width: number): [number, number] =>
   width <= 720 ? [0.3, 26] : [clamp(width / 1440, 0.72, 1), 0];
 export const middleOf = (width: number) =>
   width <= 720 ? 0.2 : width > 1100 ? 0.37 : 0.5;
+// Where the page puts the Guardian. The stats take a column on wide screens.
+export function bodyOf(width: number, height: number): Body {
+  const phone = width <= 720;
+  const half = phone ? 226 : clamp((height - 340) / 2, 260, 325);
+  const stats = width > 1100 ? clamp(width * 0.274, 330, 428) : 0;
+  return [phone ? width * 0.2 : (width - stats) / 2, 200 + half, half];
+}
 
 export type Engine = NonNullable<ReturnType<typeof createEngine>>;
 
@@ -392,6 +403,7 @@ function createEngine() {
       g.uniform2f(spot("focus"), view.focus, 0);
       g.uniform2f(spot("look"), look[0], look[1]);
       g.uniform2f(spot("place"), view.place[0], view.place[1]);
+      g.uniform3f(spot("body"), ...view.body);
       g.uniform1f(spot("unit"), view.unit);
       g.uniform1f(spot("pixel"), view.pixel);
       g.uniform1f(spot("t"), t);
