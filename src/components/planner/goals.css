@@ -414,18 +414,9 @@
   right: 0;
   left: auto;
 }
-.planner .slot-art .pips {
-  position: absolute;
-  top: 35%;
-  bottom: 11%;
-  left: 4px;
-  display: grid;
-  grid-template-rows: repeat(5, 1fr);
-  align-items: center;
-}
-.planner .slot-art .pips i {
-  width: 4.5px;
-  height: 4.5px;
+/* Clear the fixed masterwork strip even on narrow phones. */
+.planner .slot-art .tile-icon[data-masterwork] + .pips {
+  bottom: max(8%, 7px);
 }
 .planner .slot-kind {
   display: flex;

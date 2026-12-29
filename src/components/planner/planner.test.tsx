@@ -1868,6 +1868,12 @@ describe("power and marks in the build", () => {
       /\d+ Power · Hand Cannon · Tier \d/,
     );
     expect(slot.querySelector(".slot-power")!.textContent).toMatch(/^\d+$/);
+    for (const tile of document.querySelectorAll(".slot-open")) {
+      const tier = tile.getAttribute("aria-label")?.match(/Tier (\d)/);
+      expect(tile.querySelectorAll(".slot-art > .pips i")).toHaveLength(
+        Number(tier?.[1] ?? 0),
+      );
+    }
     const powers = Object.values(draft.selected).map(
       (id) => SAMPLE.items.find((i) => i.id === id)!.power!,
     );

@@ -48,7 +48,11 @@ export async function loadPalette(hash: string, signal: AbortSignal) {
     },
   };
 }
-export async function loadGear(url: string, signal: AbortSignal) {
+export async function loadGear(
+  url: string,
+  signal: AbortSignal,
+  phase?: THREE.IUniform<number>,
+) {
   const model = new THREE.Group();
   const resources = new Set<{ dispose: () => void }>();
   const rigs: ReturnType<typeof rigGeometry>[] = [];
@@ -306,7 +310,7 @@ export async function loadGear(url: string, signal: AbortSignal) {
       resources.add(material);
       const stack = stacks[k];
       if (stack && part.staticSurface) bindStaticSurface(material, stack);
-      else if (stack) bindings.push(bindDyes(material, stack, slots[k]));
+      else if (stack) bindings.push(bindDyes(material, stack, slots[k], phase));
       model.add(new THREE.Mesh(part.geometry, material));
     });
 
@@ -314,7 +318,11 @@ export async function loadGear(url: string, signal: AbortSignal) {
       const layers = layersFor(
         selectDyes(header.dyes, palette?.dyes ?? [], applied),
       );
-      for (const bind of bindings) bind(layers, palette?.pattern ?? null);
+      let animated = false;
+      for (const bind of bindings) {
+        if (bind(layers, palette?.pattern ?? null)) animated = true;
+      }
+      return animated;
     }
     shade(undefined, []);
     return { model, rigs, dispose, shade };

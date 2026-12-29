@@ -52,6 +52,7 @@ import { Bar, Recoil, weaponRows } from "./item-stats";
 import { champion, ChampionIcon, frameOf } from "./marks";
 import { ClassIcon, GameImage, Select, StatIcon } from "./parts";
 import { Face, perkColumns, tallest, title } from "./socket-board";
+import { EnhancedMark, PerkIcon } from "./perk-icon";
 import { AmmoIcon, GlyphFilter, TypeIcon } from "./type-icon";
 import { settleStage, still, type Origin } from "./zoom";
 import "./database.css";
@@ -266,10 +267,10 @@ function StageFacts({ row, detail }: { row: Row; detail?: Detail }) {
       </div>
       {(frame || stuns || row.kind === "armor") && (
         <div className="specs boxed">
-          {frame && (
+          {frame && "plugHash" in frame && (
             <span className="spec frame">
-              <GameImage path={frame.icon} />
-              {title(frame as Item["sockets"][number])}
+              <PerkIcon plug={frame} />
+              {title(frame)}
             </span>
           )}
           {stuns && (
@@ -320,8 +321,10 @@ function StageRoll({ item }: { item: Item }) {
                 <span
                   key={p.plugHash}
                   data-original={choice(slot) === p || undefined}
+                  data-enhanced={p.enhanced || undefined}
                 >
                   <GameImage path={p.icon} />
+                  {p.enhanced && <EnhancedMark />}
                 </span>
               ))}
             </div>
@@ -450,6 +453,7 @@ function onWide(listener: () => void) {
 }
 export function Database({
   initial,
+  topBar,
   draft,
   gear,
   items,
@@ -457,6 +461,7 @@ export function Database({
   owned,
 }: {
   initial: string;
+  topBar: (backToResults: () => void) => ReactNode;
   draft: Draft;
   gear: Item[];
   items: Item[];
@@ -486,6 +491,7 @@ export function Database({
   const restart = useRef(false);
   // The art of the page that just closed, for the stage to pick up.
   const landing = useRef<DOMRect | undefined>(undefined);
+  const returning = useRef(false);
   // Keys scroll rows under a pointer that is not moving.
   const byKey = useRef(false);
   // Enter was pressed before the answer came.
@@ -527,6 +533,9 @@ export function Database({
   const arrive = useCallback((next: URLSearchParams) => {
     leaving.current = false;
     const art = document.querySelector(".item-screen .art-frame");
+    returning.current =
+      !next.has("item") &&
+      !!document.querySelector(".item-screen[data-catalog]");
     landing.current =
       !next.get("item") && art && matchMedia(wide).matches
         ? art.getBoundingClientRect()
@@ -543,15 +552,16 @@ export function Database({
     };
   }, [arrive]);
   useLayoutEffect(() => {
-    if (hash || !landing.current) return;
+    if (hash || !returning.current) return;
+    returning.current = false;
     const stage = root.current?.querySelector<HTMLElement>(".item-stage");
-    if (stage) settleStage(stage, landing.current);
+    if (stage && landing.current) settleStage(stage, landing.current);
     landing.current = undefined;
     // A page opened from a link has no row to go back to.
-    if (document.activeElement === document.body)
-      list.current
-        ?.querySelector<HTMLElement>('[tabindex="0"]')
-        ?.focus({ preventScroll: true });
+    if (document.activeElement === document.body) {
+      const row = list.current?.querySelector<HTMLElement>('[tabindex="0"]');
+      (row ?? finder.current)?.focus({ preventScroll: true });
+    }
   }, [hash]);
   // The neighbours of the picked row are the likeliest next ones.
   const near = [rows[at - 1], rows[at + 1]].map((r) => r?.hash).join();
@@ -1300,6 +1310,7 @@ export function Database({
           identify={identify}
           close={close}
           catalog={{
+            topBar: topBar(close),
             open,
             from,
             versions: data.versions,
