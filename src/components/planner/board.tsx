@@ -9,7 +9,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { gearPower } from "@/lib/destiny/power";
+import { powerReports } from "@/lib/destiny/power";
 import { PowerLink, PowerDialog, SetMarks, MaterialDialog } from "./gear-power";
 import { Info } from "./info-popover";
 import { Archive, ArrowLeftRight, ChevronDown, Copy, X } from "lucide-react";
@@ -771,14 +771,9 @@ export function Board({
   const clear = () =>
     update({ query: "", filters: [], active: false, matches: false });
   const [report, setReport] = useState<string>();
-  const powers = useMemo(
-    () =>
-      new Map(characters.map((c) => [c.id, gearPower(items, c, incomplete)])),
+  const { powers, accountPower } = useMemo(
+    () => powerReports(items, characters, incomplete),
     [items, characters, incomplete],
-  );
-  const accountPower = useMemo(
-    () => gearPower(items, undefined, incomplete),
-    [items, incomplete],
   );
   const selectedCharacter = characters.find((c) => c.id === report);
   const vaulted = data.vaultSummary?.capacity

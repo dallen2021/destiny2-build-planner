@@ -238,7 +238,7 @@ function resolveGear(
       unavailable(slot, id, "pending");
       continue;
     }
-    if (!eligible(item, cls ?? item.classType)) {
+    if (!eligible(item, cls ?? item.classType, character)) {
       unavailable(slot, id, "unusable");
       continue;
     }

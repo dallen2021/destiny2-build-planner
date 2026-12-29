@@ -136,6 +136,53 @@ describe("UI restoration contract", () => {
     });
   });
 
+  it("restores a vaulted weapon without a wearer verdict and rejects blocked or bound copies", () => {
+    const gun = worn.find((i) => i.kind === "weapon")!;
+    const state = {
+      ...gun.state,
+      canEquip: false,
+      canTransfer: true,
+      transferStatus: 0,
+      cannotEquipReason: 0,
+    };
+    const vault = {
+      location: "vault" as const,
+      characterId: null,
+      isEquipped: false,
+      state,
+    };
+    const pinned = { ...draft, pins: [gun.id] };
+    const report = reconcileBuild(saved, withChange(gun, vault), pinned);
+    expect(report.issues).toEqual([]);
+    expect(report.active.pins).toContain(gun.id);
+    expect(report.gear.find((i) => i.id === gun.id)?.state.canEquip).toBe(
+      false,
+    );
+    expect(checkBuildSave(report.plan, report.gear, hero.id, saved).ok).toBe(
+      true,
+    );
+    for (const patch of [
+      { ...vault, state: { ...state, cannotEquipReason: 128 + 4 } },
+      { ...vault, state: { ...state, canTransfer: false, transferStatus: 2 } },
+      { ...vault, state: { ...state, notEquippable: true as const } },
+      {
+        ...vault,
+        location: "carried" as const,
+        characterId: "another",
+        state: {
+          ...state,
+          canEquip: true,
+          canTransfer: false,
+          transferStatus: 2,
+        },
+      },
+    ]) {
+      expect(
+        reconcileBuild(saved, withChange(gun, patch), pinned).issues,
+      ).toMatchObject([{ id: gun.id, reason: "unusable" }]);
+    }
+  });
+
   it("can restore, pin and resave a Vault helmet without a current equip verdict", () => {
     const vault = withChange(helmet, {
       location: "vault",
