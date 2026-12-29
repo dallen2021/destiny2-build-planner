@@ -50,6 +50,7 @@ import {
   reconcileInventory,
   type InventorySync,
 } from "@/lib/destiny/reconcile-inventory";
+import { powerReports } from "@/lib/destiny/power";
 import { sameSearch } from "@/lib/planner/solver-input";
 import type { DestinyMembership } from "@/lib/session/session";
 import { useItemTags } from "../destiny/use-item-tags";
@@ -118,7 +119,7 @@ import {
 import { SavedBuilds } from "./saved-builds";
 import { libraryFile } from "./library-file";
 import { useAbilityChunk } from "./use-abilities";
-import { useDraftCopies, type Trouble } from "./draft-copies";
+import { useDraftCopies, useVaultDrafts, type Trouble } from "./draft-copies";
 import { workingId, type Working } from "./draft-record";
 import {
   attach,
@@ -1650,19 +1651,63 @@ function Workbench({
     ([n, count]) => (sets.find((s) => s.name === n)?.count ?? 0) < count,
   );
   const focused = focus && selected.find((i) => i.slotName === focus.slotName);
-  const protectedBy = new Map<string, string[]>();
-  function protect(id: string, why: string) {
-    protectedBy.set(id, [...(protectedBy.get(id) ?? []), why]);
-  }
-  for (const id of data.loadoutItems ?? []) protect(id, "In-game loadout");
-  for (const e of library)
-    for (const id of Object.values(e.draft.selected))
-      protect(id, "Saved · " + e.draft.name);
-  for (const [owner, d] of Object.entries({ ...cachedDrafts, [hero]: plan })) {
-    for (const id of Object.values(d.selected))
-      protect(id, owner === hero ? "In draft" : "Other draft");
-    for (const id of d.pins) protect(id, "Pinned");
-  }
+  const storedDrafts = useVaultDrafts(data, isVault, edits);
+  const verifiedPower =
+    isVault && !unverified && !data.manifestMissingDefinitionCount;
+  const maxima = useMemo(
+    () => (verifiedPower ? powerReports(items, characters) : undefined),
+    [verifiedPower, items, characters],
+  );
+  const protectedBy = useMemo(() => {
+    const reasons = new Map<string, string[]>();
+    if (!isVault) return reasons;
+    function protect(id: string, why: string) {
+      const list = reasons.get(id);
+      if (list) list.push(why);
+      else reasons.set(id, [why]);
+    }
+    function protectDraft(d: Draft, why: string) {
+      for (const id of Object.values(d.selected)) protect(id, why);
+      for (const id of d.pins) protect(id, "Pinned");
+    }
+    for (const id of data.loadoutItems ?? []) protect(id, "In-game loadout");
+    for (const e of library) protectDraft(e.draft, "Saved · " + e.draft.name);
+    for (const [owner, d] of Object.entries({ ...cachedDrafts, [hero]: plan }))
+      protectDraft(d, owner === hero ? "In draft" : "Other draft");
+    for (const e of storedDrafts?.entries ?? []) {
+      if (e.character !== hero) protectDraft(e.draft, "Other draft");
+      else {
+        for (const [slot, id] of Object.entries(e.draft.selected))
+          if (plan.selected[slot] !== id) protect(id, "Stored draft");
+        for (const id of e.draft.pins) protect(id, "Pinned");
+      }
+    }
+    // Use one actual winning outfit per Guardian. The account calculation
+    // can use two Exotics or gear from another class, so keep it separate.
+    if (maxima) {
+      const { accountPower, powers } = maxima;
+      if (accountPower.power !== null)
+        for (const { item } of accountPower.slots)
+          if (item) protect(item.id, "Account Power");
+      for (const c of characters) {
+        const best = powers.get(c.id);
+        if (best?.power == null) continue;
+        for (const { item } of best.slots)
+          if (item) protect(item.id, "Max equippable · " + c.className);
+      }
+    }
+    return reasons;
+  }, [
+    isVault,
+    data.loadoutItems,
+    library,
+    cachedDrafts,
+    hero,
+    plan,
+    storedDrafts,
+    maxima,
+    characters,
+  ]);
   // A filter can ask about every copy on each keystroke. Number them in
   // inventory order once, independently of search, sorting or active Guardian.
   const identify = useMemo(() => {
@@ -1785,6 +1830,7 @@ function Workbench({
       protectedBy={protectedBy}
       incomplete={
         (!sample && !data.loadoutItems) ||
+        (isVault && (!storedDrafts || storedDrafts.incomplete)) ||
         unverified ||
         data.manifestMissingDefinitionCount > 0 ||
         !ready ||

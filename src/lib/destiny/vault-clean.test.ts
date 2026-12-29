@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { ARMOR_3_STAT_NAME_BY_HASH, type NormalizedDestinyItem } from "./inventory";
+import {
+  ARMOR_3_STAT_NAME_BY_HASH,
+  type NormalizedDestinyItem,
+} from "./inventory";
 import { evaluateVaultItems, reviewVault } from "./vault-clean";
 
 function makeItem(
@@ -43,7 +46,13 @@ function makeItem(
     sockets: [],
     statTotal: 55,
     stats: [
-      { display: "bar", hash: 2996146975, name: "Weapons", sortOrder: 1, value: 10 },
+      {
+        display: "bar",
+        hash: 2996146975,
+        name: "Weapons",
+        sortOrder: 1,
+        value: 10,
+      },
     ],
     state: {
       adept: false,
@@ -86,10 +95,9 @@ describe("evaluateVaultItems", () => {
       makeItem({ id: "equipped", isEquipped: true }),
     ]);
 
-    expect(recommendations.map((recommendation) => recommendation.action)).toEqual([
-      "save",
-      "save",
-    ]);
+    expect(
+      recommendations.map((recommendation) => recommendation.action),
+    ).toEqual(["save", "save"]);
   });
 
   it("flags lower-scoring duplicate low-tier armor conservatively", () => {
@@ -98,7 +106,9 @@ describe("evaluateVaultItems", () => {
       makeItem({ gearTier: 1, id: "dupe", statTotal: 54 }),
     ]);
 
-    expect(recommendations.find((item) => item.itemId === "dupe")).toMatchObject({
+    expect(
+      recommendations.find((item) => item.itemId === "dupe"),
+    ).toMatchObject({
       action: "delete-candidate",
       confidence: "low",
     });
@@ -129,11 +139,37 @@ describe("Vault Clean protection by instance", () => {
       "Verify",
     );
   });
+  it("protects the equipped copy without using its location to downgrade a better one", () => {
+    const worn = {
+      ...armor,
+      id: "worn",
+      itemInstanceId: "worn",
+      isEquipped: true,
+      location: "equipped" as const,
+    };
+    const better = { ...armor, power: 480 };
+    for (const items of [
+      [worn, better],
+      [better, worn],
+    ]) {
+      const report = reviewVault(items, {}, new Map(), false);
+      expect(report.get("worn")?.group).toBe("Protected");
+      expect(report.get(id)?.group).toBe("Keep");
+      expect(
+        evaluateVaultItems(items).find((r) => r.itemId === id)?.action,
+      ).toBe("save");
+    }
+  });
   it("withholds advice for unknown identities or unavailable stats", () => {
     const variants: Partial<NormalizedDestinyItem>[] = [
       { name: "Unknown item " + armor.itemHash },
       { tier: null, rarity: null },
       { itemInstanceId: "0" },
+      { power: null },
+      { power: 0 },
+      { power: Number.NaN },
+      { location: "catalog" },
+      { location: "account" },
       { itemInstanceId: "different-copy" },
       { kind: "weapon", stats: [] },
     ];

@@ -107,6 +107,10 @@ The profile request includes an independent Guardian roster. The API checks it a
 
 Pass coverage failures to `reviewVault`. It preserves known protections and withholds advice on incomplete or conflicting copies. Such copies also stay out of duplicate scoring. The report is advisory and performs no item actions.
 
+On a complete sync Vault Clean protects the actual copies in the Account Power calculation and in each Guardian’s complete max equippable outfit. A tie protects the chosen copy. Wearing a piece protects it but adds no score when comparing another roll. Copies without usable Power need verification.
+
+The active draft, stashed drafts, saved builds, pins, in-game loadouts and drafts on this device can all supply protections. Vault Clean rechecks stored drafts when another tab changes them, without replacing the open draft. If any stored draft cannot be read, pause advice and keep all known protections.
+
 ## Subclass and artifact planning
 
 The [ability planning library](ability-planning.md) can evaluate a separate draft and suggest fragments. It shares the planner's definition version, stat order and rules for already installed gear choices. Use verified totals and only the selected gear to evaluate a plan. Load the library on demand.
