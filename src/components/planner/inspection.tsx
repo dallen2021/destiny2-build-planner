@@ -33,7 +33,13 @@ import {
   type Mod,
 } from "@/lib/planner/model";
 import { GameImage, Icon, Select, statesBeyond, useDialog } from "./parts";
-import { Comparison, ItemStats } from "./item-stats";
+import {
+  Comparison,
+  energyOf,
+  ItemStats,
+  placeOf,
+  StatSummary,
+} from "./item-stats";
 import { addPicks, overlay, sameMods, touched } from "./draft-changes";
 import { StatReasons } from "./stat-check";
 import { convertRoll, hasEnhanced, useSocketBoard } from "./socket-board";
@@ -114,22 +120,22 @@ function Art({ item }: { item: Item }) {
   );
 }
 function Energy({ item, mods }: { item: Item; mods: Mod[] }) {
-  const energy = item.inspector?.energy;
-  const free = selectedOption(item, mods)?.free;
-  if (item.kind !== "armor" || !energy || free == null) return null;
+  const energy = energyOf(item, mods);
+  if (!energy) return null;
   return (
     <div className="energy rise">
       <div className="rule">
         <h3>Armor energy</h3>
         <span>
-          {energy.capacity - free} of {energy.capacity} used · {free} free
+          {energy.used} of {energy.capacity} used · {energy.free} free
         </span>
       </div>
       <div aria-hidden="true">
         {Array.from({ length: energy.capacity }, (_, i) => (
-          <i key={i} className={i < energy.capacity - free ? "paid" : ""} />
+          <i key={i} className={i < energy.used ? "paid" : ""} />
         ))}
       </div>
+      {energy.note && <p className="quiet">{energy.note}</p>}
     </div>
   );
 }
@@ -355,6 +361,7 @@ export function Inspector({
     mods,
     change,
     enhanced,
+    drafted: catalog ? undefined : roll,
     enhance:
       catalog && weapon
         ? (on) => change(convertRoll(item, mods, on), on)
@@ -455,7 +462,7 @@ export function Inspector({
               <option value="">Compare</option>
               {matches.map((i) => (
                 <option key={i.id} value={i.id}>
-                  {i.name} · {identify(i)}
+                  {i.name} · {placeOf(i, identify)}
                 </option>
               ))}
             </Select>
@@ -543,6 +550,7 @@ export function Inspector({
                       <span className="spec">{item.className}</span>
                     )}
                   </div>
+                  <StatSummary item={item} mods={mods} />
                   {item.flavor && <p className="flavor">{item.flavor}</p>}
                   {catalog?.source && (
                     <p className="source">{catalog.source}</p>
@@ -587,7 +595,7 @@ export function Inspector({
                 >
                   <b>{n ? "B" : "A"}</b>
                   <span>
-                    {i.name} <small>{identify(i)}</small>
+                    {i.name} <small>{placeOf(i, identify)}</small>
                   </span>
                 </button>
               ))}

@@ -9,6 +9,7 @@ import {
   type KeyboardEvent as KeyPress,
   type MouseEvent,
   type PointerEvent,
+  type ReactNode,
 } from "react";
 import {
   ArrowLeftRight,
@@ -34,7 +35,7 @@ import { ITEM_TAGS, type ItemTag } from "@/lib/destiny/tags";
 import { choice, replaceChoice } from "@/lib/planner/gear";
 import { selectedOption, type Item, type Mod } from "@/lib/planner/model";
 import { addPicks, overlay, sameMods, touched } from "./draft-changes";
-import { Delta, rows } from "./item-stats";
+import { energyOf, StatSummary, StatTable } from "./item-stats";
 import {
   champion,
   ChampionIcon,
@@ -53,9 +54,8 @@ import {
   type Moves,
   type Snapshot,
 } from "./moves";
-import { ClassIcon, GameImage, Icon, StatIcon } from "./parts";
+import { ClassIcon, GameImage, Icon } from "./parts";
 import { EnhancedMark, PerkIcon } from "./perk-icon";
-import { pieceTotal } from "./stat-check";
 import {
   options,
   reason,
@@ -85,94 +85,14 @@ const tileAt = (id: string) =>
   );
 // Beside the planner's gear, a popup may be this narrow to fit on the right.
 const slim = 400;
-const rate = /^(Rounds Per Minute|Charge Time|Draw Time|Swing Speed)$/;
-const units: Record<string, string> = {
-  "Rounds Per Minute": "rpm",
-  "Charge Time": "ms charge",
-  "Draw Time": "ms draw",
-  "Swing Speed": "swing speed",
+type Tip = {
+  plug: Plug;
+  role: string;
+  // Installed, planned or available.
+  state?: string;
+  why?: string;
+  at: DOMRect;
 };
-
-type Tip = { plug: Plug; role: string; why?: string; at: DOMRect };
-
-// How far and to which side a weapon kicks, drawn the way item managers do.
-function Recoil({ value }: { value: number }) {
-  const lean = Math.sin(((value + 5) * Math.PI) / 10) * (100 - value);
-  const angle = (lean * 0.8 * Math.PI) / 180;
-  const half = Math.max(0.05, ((100 - value) / 100) * (Math.PI / 2));
-  const point = (a: number) => Math.sin(a) + 1 + " " + (1 - Math.cos(a));
-  return (
-    <svg className="recoil" viewBox="0 0 2 1" aria-hidden="true">
-      <path d="M0 1a1 1 0 0 1 2 0z" />
-      <path
-        d={
-          "M1 1L" +
-          point(Math.max(-Math.PI / 2, angle - half)) +
-          "A1 1 0 0 1 " +
-          point(Math.min(Math.PI / 2, angle + half)) +
-          "z"
-        }
-      />
-    </svg>
-  );
-}
-
-function Stats({ item, mods }: { item: Item; mods: Mod[] }) {
-  const before = rows(item, []);
-  const after = rows(item, mods);
-  // "Masterworked: Range" says which bar the masterwork raises.
-  const raised = item.masterwork?.name.match(/^Masterworked: (.+)$/)?.[1];
-  const shown = after.flatMap((s, i) =>
-    rate.test(s.name) ? [] : [{ ...s, was: before[i].value }],
-  );
-  const armor = item.kind === "armor";
-  if (!shown.length) return null;
-  const total = pieceTotal(shown.map((s) => (s.unsupported ? null : s.value)));
-  return (
-    <div className="pop-stats">
-      {shown.map((s) => {
-        const max = s.maximum;
-        const width = (n: number) =>
-          Math.max(0, Math.min(100, (n * 100) / max!)) + "%";
-        // Armor says how much of a stat comes from mods and the masterwork.
-        const base = Math.min(s.base ?? s.was, s.was, s.value);
-        const bonus = Math.min(s.was, s.value) - base;
-        return (
-          <div
-            key={s.hash}
-            data-raised={(raised && s.name.startsWith(raised)) || undefined}
-          >
-            <span>{s.name}</span>
-            <StatIcon hash={s.hash} icon={s.icon} />
-            <b>{s.unsupported ? "—" : s.value}</b>
-            {s.name === "Recoil Direction" ? (
-              <Recoil value={s.value} />
-            ) : s.display === "number" || s.unsupported || !max ? (
-              <span />
-            ) : (
-              <span className="pop-bar">
-                <i style={{ width: width(base) }} />
-                <i className="bonus" style={{ width: width(bonus) }} />
-                <i
-                  className={s.value < s.was ? "loss" : "gain"}
-                  style={{ width: width(Math.abs(s.value - s.was)) }}
-                />
-              </span>
-            )}
-            <Delta amount={s.unsupported ? 0 : s.value - s.was} />
-          </div>
-        );
-      })}
-      {armor && (
-        <div className="pop-total">
-          <span>{total.label}</span>
-          <span />
-          <b>{total.value}</b>
-        </div>
-      )}
-    </div>
-  );
-}
 
 const covering =
   ".planner-modal[open], .item-screen[open], .item-popup[data-sheet]";
@@ -222,6 +142,23 @@ export function MoveNote({
           {unsure ? "Carry on" : "Dismiss"}
         </button>
       )}
+    </div>
+  );
+}
+// What changes the game stays apart from what only changes this app. While none
+// of it works, one line says why and the buttons are folded away.
+function MoveGroup({ off, children }: { off?: string; children: ReactNode }) {
+  return off ? (
+    <details className="pop-moves">
+      <summary>
+        In game <small>{off}</small>
+      </summary>
+      {children}
+    </details>
+  ) : (
+    <div className="pop-moves" data-on role="group" aria-label="In-game moves">
+      <small aria-hidden="true">In game</small>
+      {children}
     </div>
   );
 }
@@ -448,25 +385,16 @@ export function ItemPopup({
     (s) => !/^(Perks|Intrinsic)$/.test(socketGroup(s)),
   );
   const intrinsic = sockets.filter((s) => socketGroup(s) === "Intrinsic");
-  const before = rows(item, []);
-  // A second rate counts only where the game gives it a bar.
-  const speeds = rows(item, mods).filter(
-    (s) => rate.test(s.name) && (s.value || s.unsupported),
-  );
-  const speed = speeds.filter((s, i) => !i || s.maximum != null);
   const archetype =
     item.kind === "armor" ? item.inspector?.archetype : undefined;
-  const energy = item.inspector?.energy;
+  const energy = energyOf(item, mods);
   const set = item.inspector?.setBonus;
   const option = selectedOption(item, mods);
-  const spent =
-    energy &&
-    (option?.free != null ? energy.capacity - option.free : energy.used);
   // Tab past either end goes back to the tile, not to the end of the board.
   function leaveByTab(e: KeyPress) {
     if (e.key !== "Tab" || asSheet) return;
     const stops = box.current!.querySelectorAll<HTMLElement>(
-      "button:not(:disabled)",
+      "button:not(:disabled), a[href], summary",
     );
     const at = document.activeElement;
     if (
@@ -479,9 +407,9 @@ export function ItemPopup({
     }
   }
 
-  function hints(plug: Plug, role: string, why?: string) {
+  function hints(plug: Plug, role: string, state?: string, why?: string) {
     const at = (e: { currentTarget: HTMLElement }) =>
-      showTip({ plug, role, why, at: e.currentTarget.getBoundingClientRect() });
+      showTip({ plug, role, state, why, at: rect(e.currentTarget) });
     return {
       "aria-describedby": tip?.plug === plug ? tipId : undefined,
       onPointerEnter: (e: PointerEvent<HTMLElement>) => {
@@ -494,12 +422,22 @@ export function ItemPopup({
       onBlur: () => showTip(undefined),
     };
   }
+  // A plug on the copy, one only planned here, or one it could hold.
+  const stateOf = (s: Socket, p: Plug) =>
+    p.plugHash === s.plugHash
+      ? "Installed"
+      : choice(s, mods).plugHash !== p.plugHash
+        ? "Available"
+        : choice(s, roll).plugHash === p.plugHash
+          ? "Planned in draft"
+          : "Preview";
   function perk(s: Socket, p: Plug) {
     const on = choice(s, mods).plugHash === p.plugHash;
     const next = replaceChoice(mods, s, p);
     const why = on ? "" : reason(item, s, p, next);
     const planned = on && p !== s;
     const role = socketTitle(s);
+    const state = why ? undefined : stateOf(s, p);
     return (
       <button
         key={p.plugHash}
@@ -514,15 +452,15 @@ export function ItemPopup({
           p.enhanced && p.name.startsWith("Enhanced ")
             ? "Enhanced version"
             : "",
-          planned ? "Preview" : p === s ? "Selected in game" : "",
+          planned || p === s ? state : "",
           why,
         ]
           .filter(Boolean)
           .join(" · ")}
-        {...hints(p, role, why)}
+        {...hints(p, role, state, why)}
         onClick={(e) => {
           // A tap has no hover, so it also explains the perk.
-          showTip({ plug: p, role, why, at: rect(e.currentTarget) });
+          showTip({ plug: p, role, state, why, at: rect(e.currentTarget) });
           if (!why && !on)
             setPicks(addPicks(picks, touched(mods, next, item), roll, item));
         }}
@@ -556,6 +494,11 @@ export function ItemPopup({
         : again;
   // The last move is still told after the server switches moves off.
   const off = data.itemActions === "off" && !moves.move;
+  const offWhy = !off
+    ? undefined
+    : item.id.startsWith("sample-")
+      ? "Sample gear can’t be moved."
+      : "Not switched on yet.";
   const ownerId = item.location === "vault" ? undefined : item.characterId;
   // The Guardian an action goes through when it isn't about one.
   const via = ownerId ?? active;
@@ -564,11 +507,7 @@ export function ItemPopup({
     : item.state.locked
       ? "Unlock"
       : "Lock";
-  function move(
-    label: string,
-    target: GearActionTarget,
-    content: React.ReactNode,
-  ) {
+  function move(label: string, target: GearActionTarget, content: ReactNode) {
     const issue = off ? "" : obstacle(item, target, data, moves.busy);
     return (
       <button
@@ -631,26 +570,43 @@ export function ItemPopup({
             <X size={18} />
           </button>
         </header>
+        {asSheet && <StatSummary item={item} mods={mods} />}
         <div className="pop-columns">
           {gear && (
             <aside aria-label="Actions">
-              <div className="pop-acts">
+              <div className="pop-acts" role="group" aria-label="In this app">
+                <small aria-hidden="true">In this app</small>
+                {/* First, and on a phone the one that stands out. */}
                 <button
-                  className="pop-main"
-                  disabled={!!issue || !option || (inDraft && !changed)}
-                  onClick={() => swap(picks)}
+                  className={asSheet ? "pop-main" : "pop-details"}
+                  onClick={() => inspect(picks)}
                 >
-                  {inDraft && !changed ? (
-                    <Check size={16} aria-hidden="true" />
-                  ) : (
-                    <Plus size={16} aria-hidden="true" />
-                  )}
-                  {inDraft
-                    ? changed
-                      ? "Update build"
-                      : "In build"
-                    : "Add to build"}
+                  <Expand size={16} aria-hidden="true" />
+                  Full details
                 </button>
+                {asSheet && inDraft && !changed ? (
+                  <p className="pop-state">
+                    <Check size={16} aria-hidden="true" />
+                    In build
+                  </p>
+                ) : (
+                  <button
+                    className={asSheet ? "pop-add" : "pop-main"}
+                    disabled={!!issue || !option || (inDraft && !changed)}
+                    onClick={() => swap(picks)}
+                  >
+                    {inDraft && !changed ? (
+                      <Check size={16} aria-hidden="true" />
+                    ) : (
+                      <Plus size={16} aria-hidden="true" />
+                    )}
+                    {inDraft
+                      ? changed
+                        ? "Update build"
+                        : "In build"
+                      : "Add to build"}
+                  </button>
+                )}
                 {changed ? (
                   <small className="pop-preview" role="status">
                     Preview only.
@@ -659,45 +615,38 @@ export function ItemPopup({
                 ) : (
                   <small>{blocked ?? buildName}</small>
                 )}
-                {pin && (
+                <div className="pop-tools">
+                  {pin && (
+                    <button
+                      aria-pressed={pinned}
+                      disabled={!!issue && !pinned}
+                      onClick={pin}
+                    >
+                      <Pin size={16} aria-hidden="true" />
+                      {pinned ? "Unpin" : "Pin"}
+                    </button>
+                  )}
                   <button
-                    aria-pressed={pinned}
-                    disabled={!!issue && !pinned}
-                    onClick={pin}
+                    aria-expanded={pane === "tags"}
+                    onClick={() => open(pane === "tags" ? undefined : "tags")}
                   >
-                    <Pin size={16} aria-hidden="true" />
-                    {pinned ? "Unpin" : "Pin"}
+                    <Tags size={16} aria-hidden="true" />
+                    Tag
                   </button>
-                )}
-                <button
-                  aria-expanded={pane === "tags"}
-                  onClick={() => open(pane === "tags" ? undefined : "tags")}
-                >
-                  <Tags size={16} aria-hidden="true" />
-                  Tag
-                </button>
-                <button onClick={() => compare(picks)}>
-                  <ArrowLeftRight size={16} aria-hidden="true" />
-                  Compare
-                </button>
-                <button
-                  aria-expanded={pane === "fuel"}
-                  onClick={() => open(pane === "fuel" ? undefined : "fuel")}
-                >
-                  <ChevronsUp size={16} aria-hidden="true" />
-                  Infuse
-                </button>
-                <button onClick={() => inspect(picks)}>
-                  <Expand size={16} aria-hidden="true" />
-                  Full details
-                </button>
+                  <button onClick={() => compare(picks)}>
+                    <ArrowLeftRight size={16} aria-hidden="true" />
+                    Compare
+                  </button>
+                  <button
+                    aria-expanded={pane === "fuel"}
+                    onClick={() => open(pane === "fuel" ? undefined : "fuel")}
+                  >
+                    <ChevronsUp size={16} aria-hidden="true" />
+                    Infuse
+                  </button>
+                </div>
               </div>
-              <div
-                className="pop-moves"
-                data-on={!off || undefined}
-                role="group"
-                aria-label="In-game moves"
-              >
+              <MoveGroup off={offWhy}>
                 {move(
                   lock,
                   {
@@ -744,12 +693,7 @@ export function ItemPopup({
                     })}
                   </div>
                 ))}
-                {off ? (
-                  <small>
-                    Not switched on yet. This app can’t move, equip or lock your
-                    gear.
-                  </small>
-                ) : (
+                {!off && (
                   // Always here, so screen readers hear what changes in it.
                   <div role="status" className="move-status">
                     {refusal && <p>{refusal}</p>}
@@ -768,7 +712,7 @@ export function ItemPopup({
                     )}
                   </div>
                 )}
-              </div>
+              </MoveGroup>
             </aside>
           )}
           <div className="pop-main-column">
@@ -827,7 +771,7 @@ export function ItemPopup({
               </span>
             </p>
             {!gear && item.description && <p>{item.description}</p>}
-            {gear && <Stats item={item} mods={mods} />}
+            {gear && <StatTable item={item} mods={mods} compact />}
             {intrinsic.map((s) => (
               <button
                 key={s.index}
@@ -844,21 +788,6 @@ export function ItemPopup({
                 <PerkIcon plug={s} />
                 <span>
                   <strong>{title(s)}</strong>
-                  {s === intrinsic[0] &&
-                    speed.map((r) => (
-                      <small key={r.hash}>
-                        {r.unsupported ? "—" : r.value} {units[r.name]}{" "}
-                        <Delta
-                          amount={
-                            r.unsupported
-                              ? 0
-                              : r.value -
-                                (before.find((b) => b.hash === r.hash)?.value ??
-                                  r.value)
-                          }
-                        />
-                      </small>
-                    ))}
                 </span>
               </button>
             ))}
@@ -884,18 +813,23 @@ export function ItemPopup({
                 ))}
               </div>
             )}
-            {energy && item.kind === "armor" && (
-              <div
-                className="pop-energy"
-                role="img"
-                aria-label={spent + " of " + energy.capacity + " energy used"}
-              >
-                <b>
-                  {spent}/{energy.capacity}
-                </b>
-                {Array.from({ length: energy.capacity }, (_, i) => (
-                  <i key={i} data-on={i < spent! || undefined} />
-                ))}
+            {energy && (
+              <div>
+                <p className="energy-line">
+                  <b>Energy</b> {energy.used} used · {energy.free} free
+                </p>
+                <div
+                  className="pop-energy"
+                  role="img"
+                  aria-label={
+                    energy.used + " of " + energy.capacity + " energy used"
+                  }
+                >
+                  {Array.from({ length: energy.capacity }, (_, i) => (
+                    <i key={i} data-on={i < energy.used || undefined} />
+                  ))}
+                </div>
+                {energy.note && <p className="quiet">{energy.note}</p>}
               </div>
             )}
             {extras.length > 0 && (
@@ -912,13 +846,19 @@ export function ItemPopup({
                       socketTitle(s) +
                       " · " +
                       title(choice(s, mods)) +
-                      (choice(s, mods) !== s ? " · Planned" : "")
+                      " · " +
+                      stateOf(s, choice(s, mods))
                     }
-                    {...hints(choice(s, mods), socketTitle(s))}
+                    {...hints(
+                      choice(s, mods),
+                      socketTitle(s),
+                      stateOf(s, choice(s, mods)),
+                    )}
                     onClick={(e) =>
                       showTip({
                         plug: choice(s, mods),
                         role: socketTitle(s),
+                        state: stateOf(s, choice(s, mods)),
                         at: rect(e.currentTarget),
                       })
                     }
@@ -973,6 +913,7 @@ function PerkTip({ tip, id }: { tip: Tip; id: string }) {
       <strong>{title(tip.plug)}</strong>
       <small>
         {tip.role}
+        {tip.state && " · " + tip.state}
         {tip.plug.enhanced &&
           tip.plug.name.startsWith("Enhanced ") &&
           " · Enhanced version"}

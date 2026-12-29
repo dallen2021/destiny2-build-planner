@@ -285,7 +285,9 @@
   --gap: 5px;
   --circle: clamp(
     var(--least, 26px),
-    calc((100dvh - var(--used) - var(--nav-space, 0px)) / var(--tall) - var(--gap)),
+    calc(
+      (100dvh - var(--used) - var(--nav-space, 0px)) / var(--tall) - var(--gap)
+    ),
     var(--perk)
   );
   display: flex;
@@ -493,13 +495,23 @@
   width: 11px;
   height: 11px;
 }
+/* The name of every perk in use, after the name of its column. */
 .planner .roll-line {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 6px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 1px 12px;
   margin-top: 7px;
+  font-size: 13.5px;
+}
+.planner .roll-line li {
+  display: grid;
+  grid-column: 1/-1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+}
+.planner .roll-line small {
   color: var(--soft);
-  font-size: 13px;
+  font-size: 12.5px;
 }
 .planner .roll-line svg,
 .planner .roll-enhanced {
@@ -507,11 +519,34 @@
   margin: -2px 3px 0 0;
   color: var(--gold);
 }
-.planner .roll-line span + span::before {
-  content: "· ";
-  color: var(--soft);
+.planner .roll-line [data-preview] span {
+  color: var(--ice);
 }
-.planner .roll-line [data-preview] {
+.planner .socket-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  color: var(--soft);
+  font-size: 12.5px;
+}
+.planner .socket-key li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.planner .socket-key i {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border: 1px solid #76859a;
+}
+.planner .socket-key [data-state="installed"] {
+  border: 2px solid var(--gold);
+  color: var(--gold);
+}
+.planner .socket-key [data-state="draft"] {
+  border: 2px solid var(--ice);
   color: var(--ice);
 }
 .planner .mod-row {
@@ -821,10 +856,12 @@
 .planner .measure,
 .planner .measure-total {
   display: grid;
-  grid-template-columns: 18px minmax(148px, 25%) minmax(0, 1fr) 34px 34px;
+  grid-template-columns:
+    18px minmax(min(148px, 38vw), 25%) minmax(0, 1fr)
+    34px 34px;
   align-items: center;
   gap: 0 12px;
-  min-height: 24px;
+  min-height: 22px;
 }
 .planner .measure.armor-measure {
   grid-template-columns: 20px 72px minmax(0, 1fr) 34px 34px 44px;
@@ -834,8 +871,15 @@
   font-weight: 600;
   text-align: right;
 }
+/* The same size as in the other stat tables. */
+.planner .compare-stat .stat-glyph {
+  overflow: hidden;
+}
 .planner .compare-stat .stat-glyph img {
   filter: brightness(1.6);
+}
+.planner .compare-stat .stat-glyph img[src*="weapon"] {
+  transform: scale(1.75);
 }
 .planner .measure b {
   font-size: 15px;
@@ -849,6 +893,12 @@
   font-size: 12px;
   font-weight: 420;
   text-align: left;
+}
+.planner .measure .recoil {
+  height: 15px;
+}
+.planner .measure[data-raised] :is(span:nth-child(2), b) {
+  color: #f5c451;
 }
 .planner .measure-total {
   display: flex;
@@ -925,7 +975,7 @@
   bottom: 0;
   background: #d8b05f;
 }
-.planner .energy > div:last-child {
+.planner .energy > [aria-hidden] {
   display: flex;
   gap: 4px;
 }
@@ -992,6 +1042,84 @@
 }
 .planner .socket-area > .quiet {
   margin-top: 10px;
+}
+
+/* The popup shows the same table with less room. */
+.planner .item-popup .pop-stats > .measure {
+  grid-template-columns: 16px minmax(72px, 38%) minmax(0, 1fr) 26px 26px;
+  gap: 0 8px;
+  min-height: 20px;
+}
+.planner .item-popup .measure b {
+  font-size: 13px;
+}
+.planner .item-popup .pop-total {
+  margin-top: -8px;
+  padding-right: 34px;
+  font-size: 13px;
+}
+.planner .energy-line {
+  margin-bottom: 5px;
+  font-size: 13px;
+}
+.planner .energy-line b {
+  margin-right: 6px;
+}
+.planner :is(.pop-energy, .energy > [aria-hidden]) + .quiet {
+  margin-top: 5px;
+  font-size: 12.5px;
+}
+.planner .stat-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 8px;
+  color: var(--soft);
+}
+.planner .stat-summary li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.planner .stat-summary b {
+  color: var(--paper);
+  font-weight: 640;
+}
+/* A sheet this wide has the table beside its actions. */
+.planner .item-popup .stat-summary {
+  display: none;
+}
+
+/* Popup actions: what only changes this app, then what changes the game. */
+.planner .pop-body .pop-acts > .pop-details {
+  border: 1px solid var(--line-strong);
+}
+.planner .pop-acts > .pop-details + button {
+  margin-top: 5px;
+}
+.planner .pop-state {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 8px 2px;
+  font-weight: 560;
+}
+.planner .pop-state svg {
+  color: var(--gold);
+}
+.planner .pop-moves > summary {
+  color: var(--paper);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+.planner .pop-moves > summary small {
+  padding: 0;
+}
+
+@media (pointer: coarse) {
+  .planner .pop-moves > summary {
+    min-height: 44px;
+  }
 }
 
 /* Footer */
@@ -1152,6 +1280,9 @@
 .planner .compare-stat > .gauge:nth-child(2) > * {
   transform-origin: 100% 0;
 }
+.planner .compare-stat > .recoil:nth-child(2) {
+  justify-self: end;
+}
 .planner .compare-stat > span:nth-child(3) {
   display: flex;
   align-items: center;
@@ -1237,6 +1368,15 @@
     max-width: none;
   }
 }
+/* Two names on a line under the columns. */
+@media (min-width: 721px) and (max-width: 1279px) {
+  .planner .roll-line {
+    grid-template-columns: repeat(2, auto minmax(0, 1fr));
+  }
+  .planner .roll-line li {
+    grid-column: span 2;
+  }
+}
 /* Beside the columns: the roll by name, the masterwork and the mods. */
 @media (min-width: 1280px) and (pointer: fine) {
   .planner .sockets:has(> .perk-group) {
@@ -1257,18 +1397,13 @@
     margin-top: 0;
   }
   .planner .perk-group ~ .roll-line {
-    display: grid;
+    column-gap: 8px;
     align-content: end;
-    gap: 1px;
     margin: 0;
-    font-size: 14px;
-    color: var(--paper);
+    font-size: 13px;
     text-shadow:
       0 1px 4px #0b1019,
       0 0 10px #0b1019;
-  }
-  .planner .perk-group ~ .roll-line span + span::before {
-    content: none;
   }
 }
 @media (min-width: 1001px) and (min-height: 960px) {
@@ -1442,8 +1577,16 @@
   .planner .item-identity > div {
     display: contents;
   }
-  .planner .item-identity :is(.specs.boxed, .flavor, .source) {
+  .planner .item-identity :is(.specs.boxed, .flavor, .source, .stat-summary) {
     grid-column: 1/-1;
+  }
+  .planner .item-identity .stat-summary {
+    gap: 2px 9px;
+    font-size: 13px;
+  }
+  .planner .item-identity .stat-summary .stat-glyph {
+    width: 16px;
+    height: 16px;
   }
   .planner .item-identity .specs {
     gap: 2px 12px;
@@ -1549,6 +1692,9 @@
   .planner .compare-stat > .gauge:nth-child(2) > * {
     transform-origin: 0 0;
   }
+  .planner .compare-stat > .recoil:nth-child(2) {
+    justify-self: start;
+  }
   .planner .compare-stat > span:nth-child(3) {
     grid-area: name;
     justify-content: flex-start;
@@ -1586,6 +1732,58 @@
   }
   .planner .pair-plug {
     --emblem-size: 28px;
+  }
+}
+@media (max-width: 560px) {
+  .planner .item-popup .stat-summary {
+    display: flex;
+    justify-content: space-between;
+    gap: 2px 6px;
+    margin: 0;
+    padding: 9px 14px;
+    background: #0b1017;
+    font-size: 13px;
+  }
+  .planner .item-popup .stat-summary .stat-glyph {
+    width: 16px;
+    height: 16px;
+  }
+  /* The summary stands in for the armor table. Full details has the bars. */
+  .planner .stat-summary ~ .pop-columns :is(.pop-stats, .pop-total) {
+    display: none;
+  }
+  .planner .pop-acts > small:first-child {
+    display: none;
+  }
+  .planner .pop-tools {
+    display: flex;
+    grid-column: 1/-1;
+    gap: 4px;
+  }
+  .planner .pop-tools button {
+    flex: 1;
+  }
+  .planner .pop-body .pop-acts > button.pop-add {
+    flex-direction: row;
+    grid-column: 1/-1;
+    gap: 9px;
+    min-height: 44px;
+    border: 1px solid var(--line-strong);
+  }
+  .planner .pop-acts > .pop-state {
+    grid-column: 1/-1;
+    justify-content: center;
+    padding: 6px 0 0;
+  }
+  .planner .pop-state ~ small {
+    text-align: center;
+  }
+  .planner .pop-moves > summary {
+    display: flex;
+    grid-column: 1/-1;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
   }
 }
 @media (max-width: 480px) {
