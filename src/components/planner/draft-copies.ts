@@ -126,7 +126,10 @@ export function useDraftCopies(
       else fail(id, error);
     }
   }
+  // Another tab can change what `left` finds. Reading it again takes a render.
+  const [, again] = useState(0);
   const changed = useEffectEvent((e: StorageEvent) => {
+    if (!e.key || e.key.startsWith("d2bp:")) again((n) => n + 1);
     const old = held.current.get(guardian);
     if (!old || (e.key && e.key !== old.copy.key)) return;
     try {

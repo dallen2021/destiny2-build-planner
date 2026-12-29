@@ -221,6 +221,9 @@ type Work = {
   id: string;
   history: Step[];
   source: LibraryEntry;
+  // Left with only the equipped gear. A later sync can change that gear, which
+  // must not make this look like the player's own work.
+  clean?: boolean;
 };
 
 export function Planner(account: Account) {
@@ -534,7 +537,10 @@ function Workbench({
   const stash = useRef(new Map<string, Work>());
   // What the stash holds, for the unsaved builds in the library.
   const [opened, showOpened] = useState<Record<string, Work>>({});
-  const listOpened = () => showOpened(Object.fromEntries(stash.current));
+  const listOpened = () =>
+    showOpened(
+      Object.fromEntries([...stash.current].filter(([, work]) => !work.clean)),
+    );
   const storage =
     "d2bp:builds:v1:" + data.membershipType + ":" + data.membershipId;
   const {
@@ -1068,7 +1074,17 @@ function Workbench({
   }
   function switchHero(id: string) {
     if (id === hero) return;
-    stash.current.set(hero, { draft: plan, id: openId, history, source });
+    const clean = !dirty && !openId;
+    // With nothing to undo either, coming back starts from the gear worn then.
+    if (clean && !history.length) stash.current.delete(hero);
+    else
+      stash.current.set(hero, {
+        draft: plan,
+        id: openId,
+        history,
+        source,
+        clean,
+      });
     listOpened();
     cacheDrafts((map) => ({ ...map, [hero]: plan }));
     selectHero(id);
@@ -1269,7 +1285,10 @@ function Workbench({
       listOpened();
     }
     const work = stash.current.get(c.id);
-    if (!replaceDraft && (c.id === hero ? dirty : work && isUnsaved(work))) {
+    if (
+      !replaceDraft &&
+      (c.id === hero ? dirty : work && !work.clean && isUnsaved(work))
+    ) {
       queue(entry);
       setPanel("replace");
       return;
