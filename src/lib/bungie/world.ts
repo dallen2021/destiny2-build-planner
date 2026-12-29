@@ -140,7 +140,10 @@ function createAssembler(db: DatabaseSync) {
         perk.sandboxPerkHash ? [perk.sandboxPerkHash] : [],
       ) ?? [],
   );
-  const sandboxPerks = rows("SandboxPerk", [...new Set(perks)]);
+  const sandboxPerks: DestinyDefinitionBundle["sandboxPerks"] = rows(
+    "SandboxPerk",
+    [...new Set(perks)],
+  );
   return (inventoryItems: DestinyDefinitionBundle["inventoryItems"]) => {
     const result = { ...definitions, inventoryItems };
     const groups = new Set<number>();
