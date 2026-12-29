@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import {
   getGearAsset,
+  getGearDyes,
   getItemDyes,
   getShaderDetail,
   type GearDye,
@@ -16,8 +17,26 @@ const cdnUrl = (kind: "geometry" | "textures", file: string) =>
 
 // Texture .tgxm.bin containers are content-addressed (immutable) — cache the
 // extracted PNGs by internal name across requests so we don't re-download.
-const textureCache = new Map<string, Map<string, Uint8Array>>();
+type Textures = Map<string, Uint8Array>;
+const textureCache = new Map<string, Promise<Textures | null>>();
 
+function textureFile(file: string) {
+  const cached = textureCache.get(file);
+  if (cached) return cached;
+  const pending = fetch(cdnUrl("textures", file)).then(async (response) =>
+    response.ok ? readContainerFiles(await response.arrayBuffer()) : null,
+  );
+  if (textureCache.size >= 64)
+    textureCache.delete(textureCache.keys().next().value!);
+  textureCache.set(file, pending);
+  const forget = () => {
+    if (textureCache.get(file) === pending) textureCache.delete(file);
+  };
+  void pending.then((result) => {
+    if (!result?.size) forget();
+  }, forget);
+  return pending;
+}
 /** Parse a TGXM container's file table into { internalName: bytes }. */
 function readContainerFiles(buffer: ArrayBuffer): Map<string, Uint8Array> {
   const u8 = new Uint8Array(buffer);
@@ -41,27 +60,69 @@ function readContainerFiles(buffer: ArrayBuffer): Map<string, Uint8Array> {
   return files;
 }
 
-async function loadTextureIndex(textureFiles: string[]): Promise<Map<string, Uint8Array>> {
-  const index = new Map<string, Uint8Array>();
-  await Promise.all(
-    textureFiles.map(async (file) => {
-      let entries = textureCache.get(file);
-      if (!entries) {
-        const response = await fetch(cdnUrl("textures", file));
-        if (!response.ok) return;
-        entries = readContainerFiles(await response.arrayBuffer());
-        if (textureCache.size >= 64) textureCache.delete(textureCache.keys().next().value!);
-        textureCache.set(file, entries);
-      }
-      for (const [name, bytes] of entries) {
-        if (!index.has(name)) index.set(name, bytes);
-      }
-    }),
-  );
+async function loadTextureIndex(
+  textureFiles: string[],
+): Promise<Map<string, Uint8Array>> {
+  const index: Textures = new Map();
+  // Preserve manifest order even when a later container downloads first.
+  for (const entries of await Promise.all(textureFiles.map(textureFile))) {
+    if (!entries) continue;
+    for (const [name, bytes] of entries) {
+      if (!index.has(name)) index.set(name, bytes);
+    }
+  }
   return index;
 }
 
-type Placement = { x: number; y: number; w: number; h: number; png: Uint8Array };
+// A shader changes material data, never the underlying mesh. Send its
+// metadata and optional pattern once, even for a five-piece preview.
+async function shaderPattern(hash: number) {
+  try {
+    const detail = await getShaderDetail(hash);
+    if (detail) {
+      for (const file of detail.textures) {
+        const png = (await textureFile(file))?.get(detail.name);
+        if (png) return png;
+      }
+    }
+  } catch {
+    // A missing detail texture should not discard the dye colors.
+  }
+  return null;
+}
+
+const cache = {
+  "content-type": "application/octet-stream",
+  "Cache-Control": "public, max-age=21600, stale-while-revalidate=86400",
+  "Vercel-CDN-Cache-Control":
+    "public, s-maxage=86400, stale-while-revalidate=604800",
+};
+
+async function palette(hash: number) {
+  const asset = await getGearAsset(hash);
+  if (!asset?.gear.length || asset.geometry.length)
+    return NextResponse.json({ error: "Shader unavailable" }, { status: 404 });
+  const dyes = await getGearDyes(asset.gear);
+  if (!dyes.length)
+    return NextResponse.json({ error: "No shader data" }, { status: 404 });
+  const wisp = dyes.some((d) => d.wisp) ? await shaderPattern(hash) : null;
+  const header = new TextEncoder().encode(
+    JSON.stringify({ dyes, wisp: wisp?.length ?? 0 }),
+  );
+  const bytes = new Uint8Array(4 + header.length + (wisp?.length ?? 0));
+  new DataView(bytes.buffer).setUint32(0, header.length, true);
+  bytes.set(header, 4);
+  if (wisp) bytes.set(wisp, 4 + header.length);
+  return new NextResponse(bytes, { headers: cache });
+}
+
+type Placement = {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  png: Uint8Array;
+};
 type Plate = { w: number; h: number; placements: Placement[] };
 type Part = {
   positions: Float32Array;
@@ -105,6 +166,8 @@ export async function GET(
     ) {
       return NextResponse.json({ error: "Invalid gear hash" }, { status: 400 });
     }
+    if (request.nextUrl.searchParams.get("format") === "dye1")
+      return await palette(Number(itemHash));
     const content = await getGearAsset(
       Number(itemHash),
       request.nextUrl.searchParams.get("body") === "1",
@@ -112,31 +175,36 @@ export async function GET(
     const geometryFiles = content?.geometry ?? [];
     const textureFiles = content?.textures ?? [];
     if (geometryFiles.length === 0) {
-      return NextResponse.json({ error: "no geometry for this item" }, { status: 404 });
+      return NextResponse.json(
+        { error: "no geometry for this item" },
+        { status: 404 },
+      );
     }
 
-    const meshes: GearMesh[] = [];
-    for (const file of geometryFiles) {
-      const geometryResponse = await fetch(cdnUrl("geometry", file));
-      if (!geometryResponse.ok) continue;
-      try {
-        meshes.push(...extractGearMeshes(await geometryResponse.arrayBuffer()));
-      } catch {
-        // skip a container we can't parse; keep going for the rest
-      }
+    // Public texture and dye files are known before geometry is parsed.
+    // Overlap the three downloads and keep mesh order deterministic.
+    const [containers, textureIndex, defaults] = await Promise.all([
+      Promise.all(
+        geometryFiles.map(async (file) => {
+          const response = await fetch(cdnUrl("geometry", file));
+          if (!response.ok) return [];
+          try {
+            return extractGearMeshes(await response.arrayBuffer());
+          } catch {
+            return [];
+          }
+        }),
+      ),
+      loadTextureIndex(textureFiles),
+      getGearDyes(content?.gear ?? []).catch(() => []),
+    ]);
+    const meshes = containers.flat();
+    if (!meshes.length) {
+      return NextResponse.json(
+        { error: "no renderable meshes" },
+        { status: 404 },
+      );
     }
-    if (meshes.length === 0) {
-      return NextResponse.json({ error: "no renderable meshes" }, { status: 404 });
-    }
-
-    // Resolve plate placements (diffuse + normal) to their PNG bytes.
-    const needsTextures = meshes.some(
-      (m) =>
-        (m.diffusePlate?.placements.length ?? 0) > 0 || (m.normalPlate?.placements.length ?? 0) > 0,
-    );
-    const textureIndex = needsTextures
-      ? await loadTextureIndex(textureFiles)
-      : new Map<string, Uint8Array>();
 
     const resolvePlate = (plate: GearMesh["diffusePlate"]): Plate => {
       const placements: Placement[] = [];
@@ -175,46 +243,22 @@ export async function GET(
           }
         : null;
 
-    // Prefer the equipped shader's dyes (what the player sees); fall
-    // back to the item's own default dyes. Best-effort — never block the render.
-    let dyes: GearDye[] = [];
-    try {
-      dyes = await getItemDyes(shaderHash ? Number(shaderHash) : Number(itemHash));
-      if (dyes.length === 0 && shaderHash) {
-        dyes = await getItemDyes(Number(itemHash));
-      }
-      // Narrow the shader's many dye sets to the ones this piece actually applies
-      // (matched by investment_hash). Keep the full list if nothing matches so we
-      // never blank out the dyes (e.g. when we fell back to item defaults).
-      if (appliedDyes.size > 0) {
-        const filtered = dyes.filter((d) => appliedDyes.has(d.investment));
-        if (filtered.length > 0) dyes = filtered;
-      }
-    } catch {
-      dyes = [];
-    }
-
-    // The shader's detail-diffuse ("wisp") texture gates where the emissive glow
-    // lands — ship it once so only the nebula wisps glow, not the whole slot.
-    let wispPng: Uint8Array | null = null;
+    // Existing tabs still request a combined rig and shader.
+    let dyes: GearDye[] = defaults;
     if (shaderHash) {
-      try {
-        const detail = await getShaderDetail(Number(shaderHash));
-        if (detail) {
-          for (const file of detail.textures) {
-            const res = await fetch(cdnUrl("textures", file));
-            if (!res.ok) continue;
-            const png = readContainerFiles(await res.arrayBuffer()).get(detail.name);
-            if (png) {
-              wispPng = png;
-              break;
-            }
-          }
-        }
-      } catch {
-        wispPng = null;
-      }
+      const shader = await getItemDyes(Number(shaderHash)).catch(() => []);
+      if (shader.length)
+        dyes = [...defaults.filter((d) => d.locked), ...shader];
     }
+    if (appliedDyes.size) {
+      const matched = dyes.filter((d) => appliedDyes.has(d.investment));
+      if (matched.length)
+        dyes = dyes.filter((d) => d.locked || appliedDyes.has(d.investment));
+    }
+    const wispPng =
+      shaderHash && dyes.some((d) => d.wisp)
+        ? await shaderPattern(Number(shaderHash))
+        : null;
 
     // JSON header describes structure; geometry then diffuse PNGs then normal PNGs.
     const header = {
@@ -250,13 +294,18 @@ export async function GET(
     }
 
     const wispBytes = wispPng?.byteLength ?? 0;
-    const payload = new Uint8Array(geomStart + geomBytes + dyeBytes + pngBytes + wispBytes);
+    const payload = new Uint8Array(
+      geomStart + geomBytes + dyeBytes + pngBytes + wispBytes,
+    );
     new DataView(payload.buffer).setUint32(0, jsonBytes.byteLength, true);
     payload.set(jsonBytes, 4);
 
     let cursor = geomStart;
     const writeTyped = (arr: Float32Array | Uint32Array) => {
-      payload.set(new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength), cursor);
+      payload.set(
+        new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength),
+        cursor,
+      );
       cursor += arr.byteLength;
     };
     for (const part of parts) {
@@ -312,10 +361,8 @@ export async function GET(
     };
     return new NextResponse(new Blob([payload]).stream(), {
       headers: {
-        "content-type": "application/octet-stream",
+        ...cache,
         "x-mesh-stats": JSON.stringify(stats),
-        "Cache-Control": "public, max-age=21600, stale-while-revalidate=86400",
-        "Vercel-CDN-Cache-Control": "public, s-maxage=86400, stale-while-revalidate=604800",
       },
     });
   } catch {

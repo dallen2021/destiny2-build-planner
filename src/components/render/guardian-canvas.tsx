@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { loadGear } from "@/lib/render/gear-model";
+import { loadGear, loadPalette } from "@/lib/render/gear-model";
 import { poseTransforms, type Pose } from "@/lib/render/pose";
 
 export type GearItem = {
@@ -14,6 +14,7 @@ export type GearItem = {
 };
 
 type Piece = Awaited<ReturnType<typeof loadGear>>;
+type Colors = Awaited<ReturnType<typeof loadPalette>>;
 type View = { pose: Pose; zoom: boolean; reset: number };
 function gearUrl(item: GearItem, female: boolean) {
   const params = new URLSearchParams({
@@ -88,10 +89,12 @@ function createScene(
     lamp.position.set(x, y, z);
     scene.add(lamp);
   };
-  light(0xffe1b7, 2.25, 3, 3, 2);
-  light(0xb2cdfa, 1.05, -3, 1, 2);
-  light(0xffb45b, 4, -2, 1.7, -2);
-  light(0xffdcad, 2, 1, 0.5, -2);
+  // Keep the silhouette lighting neutral so black and silver don't pick
+  // up a permanent gold rim independent of the player's shader.
+  light(0xfff8ef, 2.25, 3, 3, 2);
+  light(0xd4e3ff, 1.05, -3, 1, 2);
+  light(0xe3ebff, 2.5, -2, 1.7, -2);
+  light(0xfff7e9, 1.5, 1, 0.5, -2);
   // The front of mobile gear is +X. Map it to camera-facing +Z.
   const group = new THREE.Group();
   group.rotation.y = -Math.PI / 2;
@@ -111,6 +114,7 @@ function createScene(
   };
   controls.addEventListener("change", render);
   let assets = new Map<string, Piece>();
+  let palettes = new Map<string, Colors>();
   let view: View = { pose: "relaxed", zoom: false, reset: 0 };
   let female = false;
   let height = 1.87;
@@ -156,23 +160,53 @@ function createScene(
         frame(view.reset !== previous.reset);
     },
     async equip(urls: string[], body: boolean, signal: AbortSignal) {
+      // Separate geometry identity from the shader and applied dye hashes.
+      // Commit both maps together so an aborted preview can't recolor the
+      // current model, even when an in-flight response arrives out of order.
+      const requests = urls.map((url) => {
+        const { pathname, searchParams } = new URL(url, location.origin);
+        const shader = searchParams.get("shader") ?? "";
+        const applied = (searchParams.get("dyes") ?? "")
+          .split(",")
+          .map(Number)
+          .filter(Boolean);
+        searchParams.delete("shader");
+        searchParams.delete("dyes");
+        searchParams.set("materials", "2");
+        return { key: pathname + "?" + searchParams, shader, applied };
+      });
       const incoming = new Map<string, Piece>();
-      await Promise.allSettled(
-        urls.map(async (url) => {
-          const asset = assets.get(url) ?? (await loadGear(url, signal));
-          incoming.set(url, asset);
+      const colors = new Map<string, Colors>();
+      const shaders = new Set(requests.map((r) => r.shader).filter(Boolean));
+      await Promise.allSettled([
+        ...Array.from(new Set(requests.map((r) => r.key)), async (key) => {
+          incoming.set(key, assets.get(key) ?? (await loadGear(key, signal)));
         }),
-      );
+        ...Array.from(shaders, async (hash) => {
+          colors.set(
+            hash,
+            palettes.get(hash) ?? (await loadPalette(hash, signal)),
+          );
+        }),
+      ]);
       if (signal.aborted) {
         for (const [key, a] of incoming) if (!assets.has(key)) a.dispose();
+        for (const [key, p] of colors) if (!palettes.has(key)) p.dispose();
         return;
       }
       const initial = !assets.size || female !== body;
       model.clear();
       for (const [key, a] of assets) if (!incoming.has(key)) a.dispose();
+      for (const [key, p] of palettes) if (!colors.has(key)) p.dispose();
       assets = incoming;
+      palettes = colors;
       female = body;
-      for (const asset of assets.values()) model.add(asset.model);
+      for (const { key, shader, applied } of requests) {
+        const asset = assets.get(key);
+        if (!asset) continue;
+        asset.shade(colors.get(shader), applied);
+        model.add(asset.model);
+      }
       if (!assets.size) {
         render();
         return "No matching 3D assets";
@@ -189,6 +223,8 @@ function createScene(
         urls.length >= 4 ? 0 : -center.z,
       );
       frame(initial);
+      if (assets.size === urls.length && colors.size < shaders.size)
+        return "Shader unavailable · showing armor defaults";
       return assets.size === urls.length
         ? ""
         : assets.size + " of " + urls.length + " pieces loaded";
@@ -199,6 +235,7 @@ function createScene(
       controls.removeEventListener("change", render);
       controls.dispose();
       for (const asset of assets.values()) asset.dispose();
+      for (const palette of palettes.values()) palette.dispose();
       environment.dispose();
       renderer.dispose();
       canvas.remove();
