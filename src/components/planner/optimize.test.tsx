@@ -193,6 +193,18 @@ describe("the targets form", () => {
     );
   });
 
+  it("names a pinned weapon that stops the search", async () => {
+    const weapon = items.find((i) => i.kind === "weapon")!;
+    const plan = { ...draft, pins: [weapon.id] };
+    await form(plan, undefined, false, plan);
+    expect(text("#search-blocker")).toContain(weapon.name);
+    expect(text("#search-blocker")).not.toContain("missing");
+    expect(text(".scope")).toContain("Nothing yet");
+    // No such section here, so nothing to go to.
+    expect(document.querySelector('[aria-label="Pinned armor"]')).toBeNull();
+    expect(button("Go to")).toBeUndefined();
+  });
+
   it("names the pin that conflicts with the required Exotic", async () => {
     const [pin, other] = armorPool(ask(draft)).rows.filter(
       (r, i, all) =>
@@ -212,6 +224,11 @@ describe("the targets form", () => {
       `Equipped ${baseline.rows[1].reported} · Draft est. ${current[1]}`,
     );
     const slider = document.querySelector('[aria-label="Health slider"]')!;
+    // Touch doesn't focus a slider by itself, and the tip needs focus.
+    await act(async () =>
+      slider.dispatchEvent(new Event("pointerdown", { bubbles: true })),
+    );
+    expect(document.activeElement).toBe(slider);
     const about = slider.getAttribute("aria-describedby")!.split(" ");
     expect(text("#" + about[1])).toMatch(/Above 100: shields.*200:/);
     await act(async () => button("Go to Health minimum").click());
@@ -350,6 +367,16 @@ describe("results", () => {
       expect(text(".in-reach")).toBe("1 armor change above");
       await move(100);
       expect(text(".in-reach")).toBe("2 armor changes, all shown");
+      // Scrolling everything into view must not take the focus away.
+      await move(900);
+      const again = document.querySelector<HTMLElement>(".in-reach button")!;
+      again.focus();
+      await move(100);
+      expect(document.activeElement).toBe(again);
+      await act(async () => again.click());
+      expect(document.activeElement).toBe(
+        document.querySelector("li[data-changed]"),
+      );
     } finally {
       vi.restoreAllMocks();
       Reflect.deleteProperty(Element.prototype, "scrollIntoView");

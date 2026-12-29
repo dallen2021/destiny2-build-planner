@@ -188,9 +188,16 @@
   letter-spacing: 0;
   text-transform: none;
 }
+/* Closed, it stays under the buttons. Its open list goes over them. */
 .planner .exotic-pick {
   position: relative;
+  z-index: 2;
+}
+.planner .exotic-pick:has(.exotic-list) {
   z-index: 3;
+}
+.planner .planner-modal:has(.exotic-list) .modal-header {
+  z-index: 4;
 }
 .planner .exotic-pick[data-chosen] {
   position: sticky;
@@ -305,6 +312,17 @@
   flex: 1 1 200px;
   align-self: center;
 }
+/* Room for these buttons below what gets the focus. They are always in view
+   themselves, so focusing one must not scroll the list. */
+.planner .planner-modal:has(.buttons.sticky > :is(p, div)) {
+  --foot: 80px;
+  scroll-padding-bottom: var(--foot);
+}
+.planner .buttons.sticky > :is(p, div) > button,
+.planner .buttons.sticky > :is(p, div) ~ button,
+.planner .in-reach > button {
+  scroll-margin: var(--foot) 0 calc(-1 * var(--foot));
+}
 .planner .in-reach {
   color: var(--soft);
   font-size: 13px;
@@ -348,6 +366,9 @@
   }
   .planner .goal > .goal-notes {
     grid-column: 2 / -1;
+  }
+  .planner .planner-modal:has(.buttons.sticky > :is(p, div)) {
+    --foot: 150px;
   }
   .planner .buttons.sticky > div {
     display: flex;

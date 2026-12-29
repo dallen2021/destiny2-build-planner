@@ -550,3 +550,20 @@
     font-size: 21px;
   }
 }
+/* Held sideways there is little height, so the line goes beside the buttons. */
+@media (max-height: 480px) and (min-width: 481px) {
+  .planner .planner-modal:has(.buttons.sticky > :is(p, div)) {
+    --foot: 80px;
+  }
+  .planner .buttons.sticky {
+    flex-wrap: nowrap;
+    align-items: center;
+    padding-block: 6px calc(6px + env(safe-area-inset-bottom));
+  }
+  .planner .buttons.sticky > :is(p, div) {
+    flex: 1 1 0;
+  }
+  .planner .buttons.sticky > button {
+    flex: none;
+  }
+}

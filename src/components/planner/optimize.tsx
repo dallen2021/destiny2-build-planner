@@ -414,12 +414,16 @@ export function Goals({
     !items.some((i) => i.id === id && i.kind === "weapon");
   const sample = !recheck;
   const empty = emptySlots(pool);
+  const weapons = items
+    .filter((i) => i.kind === "weapon" && search.draft.pins.includes(i.id))
+    .map((i) => i.name);
   // The first thing that stops the search, and the field to fix it in.
   const wrong = goal.targets.findIndex(
     (n) => !(Number.isInteger(n) && n >= 0 && n <= 200),
   );
   const unread = status.unverifiedTargets[0] ?? status.unverifiedPriority;
-  const blocker: { text: string; go: string; field: string } | undefined =
+  // A weapon has no field in this form, so its reason says where to go.
+  const blocker: { text: string; go?: string; field?: string } | undefined =
     wrong >= 0
       ? {
           text: "Enter a whole number from 0 to 200.",
@@ -463,21 +467,30 @@ export function Goals({
                     go: "Collections",
                     field: ".collections-part input",
                   }
-                : {
-                    text:
-                      pool.error +
-                      " Check " +
-                      listed(
-                        blockingPins(
-                          pool,
-                          search.draft.pins,
-                          search.draft.exoticHash,
-                        ),
-                      ) +
-                      ".",
-                    go: "Pinned armor",
-                    field: '[aria-label="Pinned armor"]',
-                  }
+                : weapons.length
+                  ? {
+                      text:
+                        "Armor can’t be searched while " +
+                        listed(weapons) +
+                        (weapons.length > 1
+                          ? " are pinned. Unpin them in their details."
+                          : " is pinned. Unpin it in its details."),
+                    }
+                  : {
+                      text:
+                        pool.error +
+                        " Check " +
+                        listed(
+                          blockingPins(
+                            pool,
+                            search.draft.pins,
+                            search.draft.exoticHash,
+                          ),
+                        ) +
+                        ".",
+                      go: "Pinned armor",
+                      field: '[aria-label="Pinned armor"]',
+                    }
             : empty.length
               ? {
                   text: "No usable armor for " + listed(empty) + ".",
@@ -498,9 +511,9 @@ export function Goals({
     <>
       {refused && reason}
       <p className="quiet">
-        Minimum points per stat, up to 200. Rank the stats you care about. Stats
-        can share a rank. Equipped is{" "}
-        {sample ? "the sample’s total" : "Bungie’s own total"}. Draft is
+        Minimum points per stat, up to 200. Points above 100 add a second
+        benefit. Rank the stats you care about. Stats can share a rank. Equipped
+        is {sample ? "the sample’s total" : "Bungie’s own total"}. Draft is
         estimated from its armor.
       </p>
       <ExoticPicker
@@ -580,6 +593,10 @@ export function Goals({
                   aria-label={s + " slider"}
                   aria-describedby={`goal-totals-${i} goal-marks-${i}`}
                   value={value || 0}
+                  // Touch doesn't focus a slider, and the tip needs focus.
+                  onPointerDown={(e) =>
+                    e.currentTarget.focus({ preventScroll: true })
+                  }
                   onChange={(e) => update(e.target.valueAsNumber)}
                 />
                 <span className="goal-marks" aria-hidden="true">
@@ -775,21 +792,23 @@ export function Goals({
           <span className="negative" id="search-blocker" role="status">
             {blocker?.text}
           </span>{" "}
-          <button
-            type="button"
-            className="text-link"
-            onClick={(e) => jump(e, blocker?.field ?? ".scope")}
-          >
-            {blocker
-              ? "Go to " + blocker.go
-              : [
-                  "Searches " + plural(usable, "piece"),
-                  left > 0 && left + " left out",
-                  partial && "Partial sync",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-          </button>
+          {(!blocker || blocker.go) && (
+            <button
+              type="button"
+              className="text-link"
+              onClick={(e) => jump(e, blocker?.field ?? ".scope")}
+            >
+              {blocker
+                ? "Go to " + blocker.go
+                : [
+                    "Searches " + plural(usable, "piece"),
+                    left > 0 && left + " left out",
+                    partial && "Partial sync",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+            </button>
+          )}
         </p>
         <button
           className="ghost"
@@ -1130,6 +1149,7 @@ function ChangesInReach({ total }: { total: number }) {
       return { row, middle: (box.top + box.bottom) / 2 };
     });
     return {
+      rows,
       above: rows.filter((r) => r.middle < top),
       below: rows.filter((r) => r.middle > bottom),
     };
@@ -1157,26 +1177,29 @@ function ChangesInReach({ total }: { total: number }) {
   }, []);
   return (
     <p ref={line} className="in-reach">
-      {above + below > 0 ? (
+      {/* One button throughout, so scrolling never takes the focus away. */}
+      {total ? (
         <button
           type="button"
           className="text-link"
           onClick={() => {
             const now = hidden();
-            const next = (now.below[0] ?? now.above.at(-1))?.row;
+            const next = (now.below[0] ?? now.above.at(-1) ?? now.rows[0])?.row;
             next?.scrollIntoView({ block: "center" });
             next?.focus({ preventScroll: true });
           }}
         >
-          {plural(above + below, "armor change")}{" "}
-          {!above
-            ? "below"
-            : !below
-              ? "above"
-              : `off screen, ${above} above and ${below} below`}
+          {plural(above + below || total, "armor change")}
+          {!above && !below
+            ? total > 1
+              ? ", all shown"
+              : ", shown"
+            : !above
+              ? " below"
+              : !below
+                ? " above"
+                : ` off screen, ${above} above and ${below} below`}
         </button>
-      ) : total ? (
-        plural(total, "armor change") + (total > 1 ? ", all shown" : ", shown")
       ) : (
         "No armor changes"
       )}
