@@ -101,6 +101,56 @@ describe("Whole armor sets", () => {
       m.stats,
     );
   });
+  it("keeps a later mod placement when the other piece has different costs or insertion rights", () => {
+    const items = SLOTS.map((_, i) => piece(i, 20, 20));
+    for (const [i, item] of items.entries()) {
+      item.inspector = { energy: { capacity: 10, used: 0 } };
+      const socket = item.sockets[0];
+      const mod = socket.reusablePlugs[0];
+      item.sockets =
+        i > 1
+          ? []
+          : [
+              {
+                ...socket,
+                cost: 0,
+                changes: { Health: 0 },
+                reusablePlugs: [
+                  {
+                    ...mod,
+                    plugHash: 101,
+                    changes: { Health: 10 },
+                    cost: 1,
+                    canInsert: true,
+                  },
+                  {
+                    ...mod,
+                    plugHash: 102,
+                    changes: { Grenade: 10 },
+                    cost: i ? 4 : 1,
+                    canInsert: true,
+                  },
+                ],
+              },
+            ];
+    }
+    const r = req(items);
+    r.draft = {
+      ...r.draft,
+      ranking: "energy",
+      allowMods: true,
+      priorities: [0, 1, 0, 1, 0, 0],
+      targets: [0, 110, 0, 110, 0, 0],
+    };
+    for (const allowed of [true, false]) {
+      items[1].sockets[0].reusablePlugs[1].canInsert = allowed;
+      const best = solve(r).matches[0];
+      expect(best.missing).toBe(0);
+      expect(best.energy).toBe(48);
+      expect(best.mods[items[0].id][0].hash).toBe(102);
+      expect(best.mods[items[1].id][0].hash).toBe(101);
+    }
+  });
   it("rejects unavailable plugs and credits a replaced mod's cost and signed contribution", () => {
     const item = piece(1, 22, 17);
     const active = item.sockets[0];

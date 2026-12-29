@@ -31,6 +31,8 @@ The worker shares identical mod alternatives within a single request. Socket pos
 
 The solver keeps the original slot order for ties. It skips a mod change if the unchanged piece has the same requested stats, at least as much free energy and no more overflow. In fewest-edits mode the search can stop scanning more expensive choices only once the third result (or the last available distinct loadout) meets every minimum. A higher-ranked stat can still justify more edits.
 
+Two armor pieces can sometimes trade mod changes without changing the build. The solver checks that both pieces independently support both changes and that their stat deltas, energy costs and edit counts agree. It keeps the first assignment in search order. Effects outside the 32-entry index still take the ordinary search path. Cached point ceilings share the 4 MiB allowance with the row filters.
+
 For tied ranks, joint bounds allow a better worst gap even if the sum of the gaps increases. For example, gaps of 4/4/4 beat 5/2/1. The final scorer still compares the full ordered gaps. Run `npm test -- src/lib/planner/performance.test.ts src/lib/planner/search.test.ts` to check the worker size, top three builds and search visit counts on fixed synthetic inventories. These tests allow extra time for slower machines. A large search with six equal maxima can still hit the interactive budget, in which case `complete` stays false.
 
 ## Explaining the armor pool
