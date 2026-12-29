@@ -194,7 +194,7 @@ type Data = Pick<
   | "itemSpace"
 > &
   // The sample has none.
-  Partial<Pick<DestinyInventoryApiPayload, "currencies">>;
+  Partial<Pick<DestinyInventoryApiPayload, "currencies" | "vaultSummary">>;
 const authErrors: Record<string, string> = {
   config:
     "Bungie sign-in isn’t configured for this address. You can still plan with the sample.",
@@ -1608,6 +1608,7 @@ function Workbench({
   for (const i of items.filter(isGear))
     copies.set(i.itemHash, [...(copies.get(i.itemHash) ?? []), i]);
   function identify(i: Item) {
+    if (i.location === "account") return "Account";
     const owner =
       characters.find((c) => c.id === i.characterId)?.className ??
       (i.location === "vault" ? "Vault" : i.className);

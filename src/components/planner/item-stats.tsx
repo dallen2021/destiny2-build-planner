@@ -1,3 +1,4 @@
+import { Info } from "./info-popover";
 import { useState } from "react";
 import {
   armorHashes,
@@ -145,7 +146,38 @@ export function weaponRows(item: Item, mods: Mod[]) {
     figures: all.filter(isFigure),
   };
 }
-// What the mods and the masterwork on an armor piece add to one stat.
+// Only explain installed readings. The positive segment starts after penalties.
+function contribution(item: Item, s: Row, installed: number) {
+  if (s.unsupported || s.value !== installed || !s.sources?.length) return;
+  const lines: string[] = [];
+  let base = s.value;
+  let boost = 0;
+  for (const [index, n] of s.sources) {
+    const socket = item.sockets.find((k) => k.index === index);
+    if (!socket) return;
+    base -= n;
+    if (n > 0) boost += n;
+    const name = /masterwork/.test(socket.category ?? "")
+      ? "Masterwork · " + socket.name
+      : socket.name;
+    lines.push(formatDelta(n) + " " + name);
+  }
+  if (base < 0) return;
+  return {
+    start: Math.max(0, s.value - boost),
+    text: [
+      base + (s.capped ? " effective base" : " base"),
+      ...lines,
+      s.tierBonus && "Includes tier " + s.tierBonus + " on this masterwork.",
+      s.reported != null &&
+        "Bungie reading " + s.reported + " before tier correction.",
+      s.capped &&
+        "At the cap, each change is measured without that plug. The effective base is the remaining displayed value.",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  };
+}
 function bonusOf(item: Item, s: Row) {
   if (s.base == null) return;
   const mods = item.sockets
@@ -154,7 +186,16 @@ function bonusOf(item: Item, s: Row) {
         k.isVisible && k.isEnabled && /^enhancements\./.test(k.category ?? ""),
     )
     .reduce((n, k) => n + (k.investments?.[s.hash] ?? 0), 0);
-  return { base: s.base, mods, rest: s.value - s.base - mods };
+  const tuning =
+    s.sources?.reduce(
+      (sum, [i, n]) =>
+        sum +
+        (/tuning/.test(item.sockets.find((k) => k.index === i)?.category ?? "")
+          ? n
+          : 0),
+      0,
+    ) ?? 0;
+  return { base: s.base, mods, tuning, rest: s.value - s.base - mods - tuning };
 }
 
 export function Delta({ amount }: { amount?: number }) {
@@ -212,7 +253,8 @@ export function StatTable({
     ? new Map(item.stats.map((s) => [s.hash, bonusOf(item, s)]))
     : undefined;
   const boosted =
-    parts && Array.from(parts.values()).some((p) => p && (p.mods || p.rest));
+    parts &&
+    Array.from(parts.values()).some((p) => p && (p.mods || p.tuning || p.rest));
   // "Masterworked: Range" says which bar the masterwork raises.
   const raised = item.masterwork?.name.match(/^Masterworked: (.+)$/)?.[1];
   return (
@@ -222,30 +264,58 @@ export function StatTable({
           const index = STATS.findIndex((n) => n === s.name);
           const part = parts?.get(s.hash);
           const lifted = !!raised && s.name.startsWith(raised);
+          const detail = contribution(item, s, s.was);
+          const explain =
+            detail?.text ??
+            (s.unsupported
+              ? "Reading unavailable."
+              : s.value !== s.was
+                ? "Installed " + s.was + " · Preview " + s.value
+                : lifted
+                  ? "Raised by the masterwork"
+                  : undefined);
           return (
-            <div
+            <Info
+              label={s.name + " " + reading(s)}
+              detail={
+                explain && (
+                  <>
+                    <strong>
+                      {s.name} · {reading(s)}
+                    </strong>
+                    {explain}
+                  </>
+                )
+              }
               className={"measure" + (armor ? " armor-measure" : "")}
               key={s.hash}
-              data-raised={lifted || undefined}
-              title={lifted ? "Raised by the masterwork" : undefined}
+              raised={lifted}
             >
               <StatIcon hash={s.hash} icon={s.icon} />
               <span>{s.name}</span>
-              <Chart stat={s} baseline={s.was} split={part?.base} />
+              <Chart
+                stat={s}
+                baseline={s.was}
+                split={detail?.start ?? part?.base}
+              />
               <b>{reading(s)}</b>
               <Delta amount={s.unsupported ? 0 : s.value - s.was} />
               {armor && totals && (
                 <strong>{shownStat(totals[index], proof, index)}</strong>
               )}
-              {!compact && part && (part.mods !== 0 || part.rest !== 0) && (
-                <small className="split">
-                  {part.base} base
-                  {part.mods !== 0 && ", " + formatDelta(part.mods) + " mods"}
-                  {part.rest !== 0 &&
-                    ", " + formatDelta(part.rest) + " masterwork"}
-                </small>
-              )}
-            </div>
+              {!compact &&
+                part &&
+                (part.mods !== 0 || part.rest !== 0 || part.tuning !== 0) && (
+                  <small className="split">
+                    {part.base} base
+                    {part.mods !== 0 && ", " + formatDelta(part.mods) + " mods"}
+                    {part.tuning !== 0 &&
+                      ", " + formatDelta(part.tuning) + " tuning"}
+                    {part.rest !== 0 &&
+                      ", " + formatDelta(part.rest) + " masterwork"}
+                  </small>
+                )}
+            </Info>
           );
         })}
       </div>

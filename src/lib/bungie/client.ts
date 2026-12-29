@@ -20,6 +20,7 @@ export const DESTINY_PROFILE_COMPONENTS = [
   "ItemReusablePlugs",
   "ItemSockets",
   "ItemStats",
+  "ItemPlugObjectives",
 ] as const;
 
 type SearchParamValue =
