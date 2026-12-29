@@ -16,6 +16,7 @@ import type { SavedBuildsProps } from "./saved-builds-props";
 import type { CharacterSummary } from "@/lib/destiny/inventory";
 import {
   SLOTS,
+  WEAPONS,
   armorBaseline,
   armorGoalStatus,
   armorProjection,
@@ -26,7 +27,7 @@ import {
   type LibraryEntry,
 } from "@/lib/planner/model";
 import { itemStates } from "@/lib/planner/gear";
-import { ClassIcon, Icon, Modal } from "./parts";
+import { ClassIcon, GameImage, Icon, Modal } from "./parts";
 import { comparableToEquipped, listed } from "./stat-check";
 import { readAbilityDraft } from "@/lib/planner/abilities/records";
 import { BuildDiff } from "./optimize";
@@ -39,6 +40,15 @@ import {
   type Gear,
   type GearState,
 } from "./build-check";
+import {
+  allEquipped,
+  editedBuild,
+  gearSummary,
+  goalSummary,
+  savedSubclass,
+  splitGear,
+} from "./build-signature";
+import { useAbilityChunk } from "./use-abilities";
 import { ImportBuilds, type ImportFile } from "./import-builds";
 import { MAX_FILE, readBuilds, type BuildFile } from "./library-file";
 import styles from "./saved-builds.module.css";
@@ -74,7 +84,7 @@ function Emblem({ path }: { path: string }) {
 const noteFor = (state: GearState) =>
   (reasonNote as Partial<Record<GearState, string>>)[state];
 
-function GearTile({ gear }: { gear: Gear }) {
+function GearTile({ gear, lead }: { gear: Gear; lead?: boolean }) {
   const { slot, name, item, state } = gear;
   const missing = !item && state !== "empty";
   const note = noteFor(state);
@@ -85,12 +95,22 @@ function GearTile({ gear }: { gear: Gear }) {
     (note ? " (" + note.toLowerCase() + ")" : "") +
     (item ? " · " + itemStates(item) : "");
   return (
-    <li className={styles.tile} title={label}>
+    <li
+      className={lead ? styles.lead : styles.tile}
+      data-weapon={WEAPONS.includes(slot) || undefined}
+      title={label}
+    >
       {item ? (
         <Icon key={item.id} item={item} small />
       ) : (
         <span className={missing ? styles.missing : styles.empty}>
           {missing && <CircleQuestionMark aria-hidden="true" />}
+        </span>
+      )}
+      {lead && (
+        <span className={styles.named} aria-hidden="true">
+          <strong>{name}</strong>
+          <small>{slot.replace(" Weapons", "")}</small>
         </span>
       )}
       <span className={styles.hidden}>{label}</span>
@@ -110,6 +130,7 @@ const held = (item: Item, characters: CharacterSummary[]) => {
 
 function Preview({
   entry,
+  planned,
   build,
   inventoryPartial,
   items,
@@ -118,6 +139,8 @@ function Preview({
   close,
 }: {
   entry: LibraryEntry;
+  // The subclass on the card.
+  planned?: string;
   build: ReturnType<typeof checkBuild>;
   inventoryPartial?: boolean;
   items: Item[];
@@ -204,10 +227,7 @@ function Preview({
   return (
     <Modal title={entry.draft.name} close={close} wide>
       <p className="quiet">
-        {[
-          character?.className ?? "Guardian not found",
-          (!character || !changed.subclass) && entry.subclass,
-        ]
+        {[character?.className ?? "Guardian not found", planned]
           .filter(Boolean)
           .join(" · ")}{" "}
         · {savedDate(entry.saved)}
@@ -349,29 +369,29 @@ function Preview({
   );
 }
 
-function BuildCard({
-  entry,
-  gear,
-  character,
-  active,
-  readOnly,
-  onPreview,
-  onOpen,
-  onDelete,
-  onExport,
-}: {
+type Card = {
   entry: LibraryEntry;
   gear: Gear[];
+  exotics: Gear[];
+  rest: Gear[];
+  subclass: ReturnType<typeof savedSubclass>;
   character?: CharacterSummary;
-  active: boolean;
-  readOnly: boolean;
-  onPreview: () => void;
-  onOpen: () => void;
-  onDelete: () => void;
-  onExport: () => void;
+};
+
+const here = "In planner";
+
+// What a build is, for its card. The title labels the card.
+function BuildFace({
+  card: { entry, gear, exotics, rest, subclass, character },
+  title,
+  tags,
+  note,
+}: {
+  card: Card;
+  title: string;
+  tags: (string | false)[];
+  note?: string;
 }) {
-  const title = useId();
-  const name = entry.draft.name;
   const late = gear.filter((g) => g.state === "pending");
   const missing = gear.filter((g) => g.state === "missing");
   // The header says when the Guardian is gone.
@@ -380,13 +400,7 @@ function BuildCard({
       noteFor(g.state) && !["pending", "missing", "guardian"].includes(g.state),
   );
   return (
-    <li
-      className={styles.card}
-      data-build={entry.id}
-      data-active={active || undefined}
-      aria-labelledby={title}
-      tabIndex={-1}
-    >
+    <>
       <div className={styles.guardian}>
         {character?.emblemBackgroundPath && (
           <Emblem
@@ -394,30 +408,60 @@ function BuildCard({
             path={character.emblemBackgroundPath}
           />
         )}
-        <span className={styles.crest}>
-          {character ? (
-            <ClassIcon cls={character.classType} />
-          ) : (
-            <CircleQuestionMark size={22} aria-hidden="true" />
-          )}
+        <span className={styles.symbol} aria-hidden="true">
+          <GameImage
+            path={subclass.icon}
+            fallback={
+              character ? (
+                <ClassIcon cls={character.classType} />
+              ) : (
+                <CircleQuestionMark size={24} />
+              )
+            }
+          />
         </span>
-        <span className={styles.who}>
-          <b>{character?.className ?? "Guardian not found"}</b>
-          {entry.subclass && <small>{entry.subclass}</small>}
-        </span>
-        {active && <span className={styles.badge}>In planner</span>}
+        <div className={styles.who}>
+          <h3 id={title}>{entry.draft.name}</h3>
+          <small>
+            {[character?.className ?? "Guardian not found", subclass.name]
+              .filter(Boolean)
+              .join(" · ")}
+          </small>
+        </div>
       </div>
 
-      <div className={styles.heading}>
-        <h3 id={title}>{name}</h3>
-        <small>{savedDate(entry.saved)}</small>
-      </div>
+      <p className={styles.meta}>
+        {[...tags, allEquipped(gear) && "Gear equipped"].map(
+          (tag) =>
+            tag && (
+              <b key={tag} data-here={tag === here || undefined}>
+                {tag}
+              </b>
+            ),
+        )}
+        {note && <span>{note}</span>}
+      </p>
 
-      <ul className={styles.gear} role="list" aria-label="Saved gear">
-        {gear.map((g) => (
+      {exotics.length > 0 && (
+        <ul className={styles.leads} role="list" aria-label="Exotics">
+          {exotics.map((g) => (
+            <GearTile key={g.slot} gear={g} lead />
+          ))}
+        </ul>
+      )}
+      <ul
+        className={styles.gear}
+        role="list"
+        aria-label={exotics.length > 0 ? "Other saved gear" : "Saved gear"}
+      >
+        {rest.map((g) => (
           <GearTile key={g.slot} gear={g} />
         ))}
       </ul>
+
+      <p className={styles.summary}>
+        <span>{goalSummary(entry.draft)}</span> <span>{gearSummary(gear)}</span>
+      </p>
 
       {late.length > 0 && (
         <p className={styles.warning} data-pending="">
@@ -450,7 +494,49 @@ function BuildCard({
           </span>
         </p>
       )}
+    </>
+  );
+}
 
+function BuildCard({
+  card,
+  active,
+  edited,
+  readOnly,
+  onPreview,
+  onOpen,
+  onDelete,
+  onExport,
+}: {
+  card: Card;
+  active: boolean;
+  // An unsaved build has changes to this one.
+  edited: boolean;
+  readOnly: boolean;
+  onPreview: () => void;
+  onOpen: () => void;
+  onDelete: () => void;
+  onExport: () => void;
+}) {
+  const title = useId();
+  // The unsaved build is what the planner shows then.
+  const open = active && !edited;
+  const { id, draft } = card.entry;
+  const { name } = draft;
+  return (
+    <li
+      className={styles.card}
+      data-build={id}
+      data-active={open || undefined}
+      aria-labelledby={title}
+      tabIndex={-1}
+    >
+      <BuildFace
+        card={card}
+        title={title}
+        tags={[open && here, edited && "Unsaved changes"]}
+        note={savedDate(card.entry.saved)}
+      />
       <div className={styles.actions}>
         <button
           type="button"
@@ -495,6 +581,51 @@ function BuildCard({
   );
 }
 
+function DraftCard({
+  card,
+  active,
+  note,
+  onResume,
+}: {
+  card: Card;
+  active: boolean;
+  note?: string;
+  onResume: () => void;
+}) {
+  const title = useId();
+  return (
+    <li
+      className={styles.card + " " + styles.draft}
+      data-draft={card.entry.character}
+      data-active={active || undefined}
+      aria-labelledby={title}
+    >
+      <BuildFace
+        card={card}
+        title={title}
+        tags={["Unsaved", active && here]}
+        note={note}
+      />
+      <div className={styles.actions}>
+        <button
+          type="button"
+          className={styles.open}
+          aria-label={
+            "Keep editing " +
+            card.entry.draft.name +
+            " on your " +
+            card.character?.className
+          }
+          onClick={onResume}
+        >
+          Keep editing
+          <ArrowRight size={15} aria-hidden="true" />
+        </button>
+      </div>
+    </li>
+  );
+}
+
 export function SavedBuilds({
   entries,
   items,
@@ -511,7 +642,13 @@ export function SavedBuilds({
   onExportAll,
   onImport,
   onPlanner,
+  drafts: working,
+  onResume,
+  activeGuardian,
 }: SavedBuildsProps) {
+  const drafts = onResume && working;
+  // Without the library, nothing says what is in it.
+  const unread = readOnly && !entries.length;
   const [query, setQuery] = useState("");
   const [previewId, setPreview] = useState("");
   const [file, setFile] = useState<ImportFile>();
@@ -527,29 +664,63 @@ export function SavedBuilds({
     () => ({ items, characters, partial, manifestMissingDefinitionCount }),
     [items, characters, partial, manifestMissingDefinitionCount],
   );
-  const builds = useMemo(() => {
-    return entries.map((entry) => {
+  // Only for planned subclasses that the inventory doesn’t have.
+  const unnamed = useMemo(
+    () =>
+      [...entries, ...(drafts ?? []).map((d) => d.entry)].some(
+        (e) => savedSubclass(e, items).unknown,
+      ),
+    [entries, drafts, items],
+  );
+  const { chunk } = useAbilityChunk(unnamed);
+  const [builds, unsaved] = useMemo(() => {
+    const describe = (entry: LibraryEntry) => {
       const build = checkBuild(entry, inventory, manifestVersion);
       const { character, gear } = build;
+      const subclass = savedSubclass(entry, items, chunk?.subclassInfo);
       return {
         entry,
         build,
         character,
         gear,
+        subclass,
+        ...splitGear(gear, entry, items),
         text: searchable(
           [
             entry.draft.name,
             character?.className,
             entry.subclass,
+            subclass.name,
             ...gear.filter((g) => g.state !== "empty").map((g) => g.name),
           ].join(" "),
         ),
       };
-    });
-  }, [entries, inventory, manifestVersion]);
+    };
+    return [
+      entries.map(describe),
+      (drafts ?? [])
+        .map((d) => {
+          const edits = editedBuild(d, entries);
+          return {
+            ...describe(d.entry),
+            edits,
+            note: edits
+              ? "Changes to " + edits.draft.name
+              : !unread
+                ? "Not in your saved builds"
+                : d.build && "Started from " + d.build.draft.name,
+          };
+        })
+        .filter((d) => d.character),
+    ];
+  }, [entries, drafts, unread, items, inventory, manifestVersion, chunk]);
   const terms = searchable(query).split(/\s+/).filter(Boolean);
   const preview = builds.find((b) => b.entry.id === previewId);
   const shown = builds.filter((b) => terms.every((t) => b.text.includes(t)));
+  // Without builds to search, the search is gone but its text can remain.
+  const left = unsaved.filter(
+    (d) => !entries.length || terms.every((t) => d.text.includes(t)),
+  );
   const previewIndex = shown.findIndex((b) => b.entry.id === previewId);
   // Another tab can delete the build behind an open preview.
   if (previewId && !preview) setPreview("");
@@ -653,7 +824,12 @@ export function SavedBuilds({
             </label>
             <span className={styles.count} role="status">
               {terms.length > 0 && shown.length + " of "}
-              {entries.length} {entries.length === 1 ? "build" : "builds"}
+              {entries.length}{" "}
+              {unsaved.length > 0
+                ? "saved, " + left.length + " unsaved"
+                : entries.length === 1
+                  ? "build"
+                  : "builds"}
             </span>
           </div>
         )}
@@ -666,37 +842,60 @@ export function SavedBuilds({
         </p>
       )}
 
+      {onResume && left.length > 0 && (
+        <section className={styles.drafts} aria-label="Unsaved builds">
+          <h3>Unsaved builds</h3>
+          <ul className={styles.grid} role="list">
+            {left.map((d) => (
+              <DraftCard
+                key={d.entry.character}
+                card={d}
+                active={d.entry.character === activeGuardian}
+                note={d.note}
+                onResume={() => onResume(d.entry.character)}
+              />
+            ))}
+          </ul>
+        </section>
+      )}
+      {onResume && left.length > 0 && (
+        <h3 className={styles.saved}>Saved builds</h3>
+      )}
+
       {shown.length > 0 ? (
         <ul className={styles.grid} role="list">
-          {shown.map(({ entry, character, gear }, index) => (
-            <BuildCard
-              key={entry.id}
-              entry={entry}
-              gear={gear}
-              character={character}
-              active={entry.id === activeId}
-              readOnly={readOnly}
-              onPreview={() => {
-                previewing.current = { id: entry.id, index };
-                setPreview(entry.id);
-              }}
-              onOpen={() => {
-                // Without its Guardian, a build opens no dialog to return from.
-                if (character) previewing.current = { id: entry.id, index };
-                onOpen(entry);
-              }}
-              onDelete={() => {
-                deleting.current = { id: entry.id, index };
-                onDelete(entry);
-              }}
-              onExport={() => onExport(entry)}
-            />
-          ))}
+          {shown.map((card, index) => {
+            const { entry } = card;
+            return (
+              <BuildCard
+                key={entry.id}
+                card={card}
+                active={entry.id === activeId}
+                edited={unsaved.some((d) => d.edits === entry)}
+                readOnly={readOnly}
+                onPreview={() => {
+                  previewing.current = { id: entry.id, index };
+                  setPreview(entry.id);
+                }}
+                onOpen={() => {
+                  // Without its Guardian, a build opens no dialog to return from.
+                  if (card.character)
+                    previewing.current = { id: entry.id, index };
+                  onOpen(entry);
+                }}
+                onDelete={() => {
+                  deleting.current = { id: entry.id, index };
+                  onDelete(entry);
+                }}
+                onExport={() => onExport(entry)}
+              />
+            );
+          })}
         </ul>
       ) : entries.length > 0 ? (
         <div className={styles.blank}>
           <Search size={26} aria-hidden="true" />
-          <h3>No matching builds</h3>
+          <h3>No matching {left.length > 0 && "saved "}builds</h3>
           <p>Try a build name, Guardian class or piece of gear.</p>
           <button
             type="button"
@@ -746,6 +945,7 @@ export function SavedBuilds({
       {preview && (
         <Preview
           entry={preview.entry}
+          planned={preview.subclass.name}
           build={preview.build}
           inventoryPartial={partial}
           items={items}

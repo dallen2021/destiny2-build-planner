@@ -221,6 +221,9 @@ type Work = {
   id: string;
   history: Step[];
   source: LibraryEntry;
+  // Left with only the equipped gear. A later sync can change that gear, which
+  // must not make this look like the player's own work.
+  clean?: boolean;
 };
 
 export function Planner(account: Account) {
@@ -532,6 +535,12 @@ function Workbench({
     welcome(false);
   }
   const stash = useRef(new Map<string, Work>());
+  // What the stash holds, for the unsaved builds in the library.
+  const [opened, showOpened] = useState<Record<string, Work>>({});
+  const listOpened = () =>
+    showOpened(
+      Object.fromEntries([...stash.current].filter(([, work]) => !work.clean)),
+    );
   const storage =
     "d2bp:builds:v1:" + data.membershipType + ":" + data.membershipId;
   const {
@@ -556,6 +565,7 @@ function Workbench({
       if (here && id !== hero && characters.some((c) => c.id === id))
         kept.keep(id, isUnsaved(cached) ? asWorking(cached) : null);
     }
+    listOpened();
   }
   // A library refresh never replaces a draft in progress.
   const refreshLibrary = useEffectEvent((external: boolean) => {
@@ -1064,7 +1074,18 @@ function Workbench({
   }
   function switchHero(id: string) {
     if (id === hero) return;
-    stash.current.set(hero, { draft: plan, id: openId, history, source });
+    const clean = !dirty && !openId;
+    // With nothing to undo either, coming back starts from the gear worn then.
+    if (clean && !history.length) stash.current.delete(hero);
+    else
+      stash.current.set(hero, {
+        draft: plan,
+        id: openId,
+        history,
+        source,
+        clean,
+      });
+    listOpened();
     cacheDrafts((map) => ({ ...map, [hero]: plan }));
     selectHero(id);
     const left = stash.current.get(id);
@@ -1259,10 +1280,15 @@ function Workbench({
       return;
     }
     // Kept from here on, so the copy that is replaced is the one asked about.
-    if (c.id !== hero && !stash.current.has(c.id))
+    if (c.id !== hero && !stash.current.has(c.id)) {
       stash.current.set(c.id, startWork(c.id));
+      listOpened();
+    }
     const work = stash.current.get(c.id);
-    if (!replaceDraft && (c.id === hero ? dirty : work && isUnsaved(work))) {
+    if (
+      !replaceDraft &&
+      (c.id === hero ? dirty : work && !work.clean && isUnsaved(work))
+    ) {
       queue(entry);
       setPanel("replace");
       return;
@@ -2200,6 +2226,18 @@ function Workbench({
         ) : view === "library" ? (
           ready || savingDisabled ? (
             <SavedBuilds
+              drafts={characters.flatMap((c) => {
+                if (c.id === hero) return working ?? [];
+                const left = kept.left(c.id, wearing(c.id));
+                const work = opened[c.id] ?? (left && reopen(left));
+                if (!work || !isUnsaved(work)) return [];
+                return opened[c.id] ? asWorking(work) : left!;
+              })}
+              activeGuardian={hero}
+              onResume={(id) => {
+                switchHero(id);
+                nav("planner");
+              }}
               entries={library}
               items={items}
               characters={characters}

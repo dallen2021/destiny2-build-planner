@@ -1,5 +1,6 @@
 import type { CharacterSummary } from "@/lib/destiny/inventory";
 import type { Item, LibraryEntry } from "@/lib/planner/model";
+import type { Working } from "./draft-record";
 import type { importBuilds } from "./library-file";
 
 export type SavedBuildsProps = {
@@ -21,4 +22,9 @@ export type SavedBuildsProps = {
   // The library after an import, and the ids of the builds it wrote.
   onImport: (result: ReturnType<typeof importBuilds>) => void;
   onPlanner: () => void;
+  // Unsaved builds, at most one per Guardian, and the way back to one.
+  drafts?: Working[];
+  onResume?: (guardian: string) => void;
+  // The Guardian in the planner. Tells which unsaved build is open there.
+  activeGuardian?: string;
 };

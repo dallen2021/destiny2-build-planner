@@ -2663,6 +2663,118 @@ describe("an unsaved build after a reload", () => {
     );
   });
 
+  const unsaved = () => text('[aria-label="Unsaved builds"]');
+
+  it("lists every Guardian's unsaved build in the library", async () => {
+    await show();
+    await press(/^Saved builds/);
+    expect(unsaved()).toBeUndefined();
+    await press(/^Planner/);
+    await swap(cowl);
+    await press(/^Titan/);
+    await press(/^Saved builds/);
+    expect(unsaved()).toContain("Hunter");
+    expect(unsaved()).not.toContain("Titan");
+    await press(/^Keep editing/);
+    expect(text("h1")).not.toBe("Saved builds");
+    helmet(cowl);
+    await press("Undo");
+    await press(/^Saved builds/);
+    expect(unsaved()).toBeUndefined();
+  });
+
+  it("lists an unsaved build left before a refresh", async () => {
+    keep();
+    guardians = [titan, hunter];
+    await show("library");
+    expect(unsaved()).toContain("Hunter");
+    await press(/^Keep editing/);
+    helmet(cowl);
+  });
+
+  const worn = (list: Item[]) =>
+    list.map((i) =>
+      i.id === cowl.id
+        ? {
+            ...i,
+            isEquipped: true,
+            characterId: hunter.id,
+            location: nighthawk.location,
+          }
+        : i.id === nighthawk.id
+          ? { ...i, isEquipped: false }
+          : i,
+    );
+  it.each([
+    ["the gear is swapped in game", SAMPLE.items, worn(SAMPLE.items), cowl],
+    [
+      "a partial sync is completed",
+      SAMPLE.items.filter((i) => i.id !== nighthawk.id),
+      SAMPLE.items,
+      nighthawk,
+    ],
+  ])(
+    "lists no Guardian that was only visited when %s",
+    async (_, first, next, item) => {
+      items = first;
+      partial = first.length < next.length;
+      await show();
+      await press(/^Titan/);
+      await press(/^Saved builds/);
+      await refresh(next);
+      expect(unsaved()).toBeUndefined();
+      await press(/^Planner/);
+      await press(/^Hunter/);
+      helmet(item);
+      expect(text(".draft-state")).toBe("Equipped gear");
+      expect(text(".notice")).toBeUndefined();
+    },
+  );
+
+  it("lists no undone draft after the gear is swapped in game", async () => {
+    await show();
+    await swap(cowl);
+    await swap(nighthawk);
+    await press(/^Titan/);
+    await press(/^Saved builds/);
+    await refresh(worn(SAMPLE.items));
+    expect(unsaved()).toBeUndefined();
+  });
+
+  it.each([["visited"], ["not visited"]])(
+    "follows another tab's draft for a Guardian that was %s",
+    async (visited) => {
+      if (visited === "not visited") guardians = [titan, hunter];
+      await show();
+      if (visited === "visited") await press(/^Titan/);
+      await press(/^Saved builds/);
+      keep();
+      await tell(copyKey);
+      expect(unsaved()).toContain("Planned");
+      localStorage.removeItem(copyKey);
+      await tell(copyKey);
+      expect(unsaved()).toBeUndefined();
+      keep();
+      await tell(copyKey);
+      await press(/^Keep editing/);
+      expect(text("h1")).toBe("Planned");
+    },
+  );
+
+  it("still lists another Guardian's changes when their saved build is deleted", async () => {
+    await open(entry("a"));
+    await swap(cowl);
+    await press(/^Titan/);
+    await press(/^Saved builds/);
+    expect(unsaved()).toContain("Changes to Mine");
+    await press("Delete Mine");
+    await press("Delete copy");
+    expect(unsaved()).toContain("Mine");
+    expect(unsaved()).not.toContain("Changes to");
+    await press(/^Keep editing/);
+    helmet(cowl);
+  });
+
   it("writes nothing when a build that isn't open is deleted", async () => {
     keep();
     const raw = localStorage.getItem(copyKey);
