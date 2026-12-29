@@ -90,7 +90,7 @@ export async function GET(request: NextRequest) {
         return upstream(error, "manifest");
       }
       const { definitions, version, stale } = world;
-      const data = normalizeDestinyInventory(profile, definitions);
+      const data = normalizeDestinyInventory(profile, definitions, "planner");
       // Progress is optional, private and scoped to this response. Never
       // attach a sibling Guardian's choices or forward either component.
       if (!stale && version === abilityCatalog.version) {
@@ -106,23 +106,6 @@ export async function GET(request: NextRequest) {
             byId?.[id]?.seasonalArtifact,
           );
           if (progress) character.artifactProgress = progress;
-        }
-      }
-      // Only ship the alternatives used by the planner. Cosmetic libraries
-      // can repeat thousands of irrelevant choices on every copy.
-      for (const item of data.items) {
-        for (const socket of item.sockets) {
-          if (
-            !socket.isVisible ||
-            /shader|ornament|skin|tracker|memento/i.test(
-              socket.category ?? "",
-            ) ||
-            (item.kind === "armor" &&
-              !socket.category?.match(/tuning.mods|v2_general/))
-          ) {
-            socket.reusablePlugs = [];
-            socket.reusablePlugHashes = [];
-          }
         }
       }
       headers.set("Content-Type", "application/json");
