@@ -139,6 +139,19 @@
   border-color: var(--gold);
 }
 
+.library :is(.drafts > h3, .saved) {
+  margin-bottom: 10px;
+  font-size: 15px;
+}
+.library .drafts > ul {
+  margin-bottom: 24px;
+}
+.library .draft,
+.library .draft:hover {
+  border: 1px dashed var(--ice);
+  background: #0c1420;
+}
+
 .library .guardian {
   position: relative;
   isolation: isolate;
@@ -212,12 +225,23 @@
   font-size: 12.5px;
 }
 .library .meta b {
-  padding: 2px 8px;
+  padding: 1px 7px;
+  border: 1px solid var(--line-strong);
   border-radius: 2px;
+  color: var(--paper);
+  font-size: 12px;
+  font-weight: 600;
+}
+.library .card[data-active] .meta b:first-child {
+  border-color: var(--gold);
   background: var(--gold);
   color: #211a11;
-  font-size: 12px;
-  font-weight: 640;
+}
+
+.library .draft .meta b:first-child {
+  border-color: var(--ice);
+  background: var(--ice);
+  color: #211a11;
 }
 
 .library .leads {

@@ -107,7 +107,7 @@ it("sums up targets and ranks", () => {
 });
 
 it("sums up what was found of the gear", () => {
-  expect(gearSummary(gear())).toBe("All saved gear found.");
+  expect(gearSummary(gear())).toBe("All gear found.");
   const have = without("Kinetic Weapons");
   expect(gearSummary(gear(entry(), have))).toBe("1 of 8 items needs checking.");
   expect(gearSummary(gear(entry(), have, true))).toBe(
@@ -115,7 +115,7 @@ it("sums up what was found of the gear", () => {
   );
   const selected = leaving("Legs");
   expect(gearSummary(gear(entry({ selected })))).toBe(
-    "All saved gear found. 1 empty slot.",
+    "All gear found. 1 empty slot.",
   );
   expect(gearSummary(gear(entry({ selected: {} })))).toBe("8 empty slots.");
   expect(gearSummary(gear({ ...entry(), character: "gone" }))).toBe("");

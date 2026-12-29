@@ -83,7 +83,7 @@ it("shows the subclass, the Exotics and the targets of a build", async () => {
   ]);
   expect(all('[aria-label="Other saved gear"] li')).toHaveLength(6);
   expect(text("[data-build]")).toContain(
-    "Targets: Health 100. All saved gear found.",
+    "Targets: Health 100. All gear found.",
   );
 });
 
@@ -124,4 +124,58 @@ it("shows 30 builds, and what to do with none", async () => {
   expect(all("[data-build]")).toHaveLength(30);
   await show();
   expect(text("section")).toContain("No saved builds yet");
+});
+
+it("shows unsaved builds first, and the way back to one", async () => {
+  const saved = entry("Raid");
+  const working = {
+    entry: { ...entry("Raid", { targets: [0, 50, 0, 0, 0, 0] }), id: "draft" },
+    build: saved,
+  };
+  const titan = {
+    ...entry("Fresh"),
+    id: "draft",
+    character: characters[1].id,
+    saved: "",
+  };
+  const drafts = [working, { entry: titan }];
+  const onResume = vi.fn();
+  await show({ entries: [saved], drafts });
+  expect(all("[data-draft]")).toEqual([]);
+  await show({
+    entries: [saved],
+    drafts,
+    onResume,
+    activeId: saved.id,
+    activeGuardian: hunter.id,
+  });
+  const [first, second] = all("[data-draft]").map((e) => e.textContent);
+  expect(first).toContain("UnsavedIn planner");
+  expect(first).toContain("Changes to Raid");
+  expect(first).toContain("Targets: Health 50.");
+  expect(second).toContain("Titan");
+  expect(second).toContain("Not in your saved builds");
+  expect(second).not.toContain("In planner");
+  expect(text("[data-build]")).toContain("In plannerUnsaved changes");
+  await act(async () =>
+    all('[aria-label="Keep editing Fresh on your Titan"]')[0].click(),
+  );
+  expect(onResume).toHaveBeenCalledWith(characters[1].id);
+  // Saved again elsewhere, so the changes don't belong to it anymore.
+  await show({ entries: [{ ...saved, saved: "later" }], drafts, onResume });
+  expect(text("[data-draft]")).toContain("Not in your saved builds");
+  expect(text("[data-build]")).not.toContain("Unsaved changes");
+});
+
+it("says when the gear of a build is what the Guardian has equipped", async () => {
+  const entries = [entry("Raid")];
+  await show({ entries });
+  expect(text("[data-build]")).toContain("Gear equipped");
+  await show({ entries: [entry("Part", { selected: leaving("Legs") })] });
+  expect(text("[data-build]")).not.toContain("Gear equipped");
+  const taken = items.map((i) =>
+    i.id === draft.selected.Legs ? { ...i, isEquipped: false } : i,
+  );
+  await show({ entries, items: taken });
+  expect(text("[data-build]")).not.toContain("Gear equipped");
 });

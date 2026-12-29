@@ -41,6 +41,8 @@ import {
   type GearState,
 } from "./build-check";
 import {
+  allEquipped,
+  editedBuild,
   gearSummary,
   goalSummary,
   savedSubclass,
@@ -381,10 +383,12 @@ function BuildFace({
   card: { entry, gear, exotics, rest, subclass, character },
   title,
   tags,
+  note,
 }: {
   card: Card;
   title: string;
-  tags: string[];
+  tags: (string | false)[];
+  note: string;
 }) {
   const late = gear.filter((g) => g.state === "pending");
   const missing = gear.filter((g) => g.state === "missing");
@@ -425,10 +429,10 @@ function BuildFace({
       </div>
 
       <p className={styles.meta}>
-        {tags.map((tag) => (
-          <b key={tag}>{tag}</b>
-        ))}
-        <span>{savedDate(entry.saved)}</span>
+        {[...tags, allEquipped(gear) && "Gear equipped"].map(
+          (tag) => tag && <b key={tag}>{tag}</b>,
+        )}
+        <span>{note}</span>
       </p>
 
       {exotics.length > 0 && (
@@ -490,6 +494,7 @@ function BuildFace({
 function BuildCard({
   card,
   active,
+  edited,
   readOnly,
   onPreview,
   onOpen,
@@ -498,6 +503,8 @@ function BuildCard({
 }: {
   card: Card;
   active: boolean;
+  // An unsaved build has changes to this one.
+  edited: boolean;
   readOnly: boolean;
   onPreview: () => void;
   onOpen: () => void;
@@ -518,7 +525,8 @@ function BuildCard({
       <BuildFace
         card={card}
         title={title}
-        tags={active ? ["In planner"] : []}
+        tags={[active && "In planner", edited && "Unsaved changes"]}
+        note={savedDate(card.entry.saved)}
       />
       <div className={styles.actions}>
         <button
@@ -564,6 +572,55 @@ function BuildCard({
   );
 }
 
+function DraftCard({
+  card,
+  active,
+  edits,
+  onResume,
+}: {
+  card: Card;
+  active: boolean;
+  // The name of the saved build it changes.
+  edits?: string;
+  onResume: () => void;
+}) {
+  const title = useId();
+  return (
+    <li
+      className={styles.card + " " + styles.draft}
+      data-draft={card.entry.character}
+      aria-labelledby={title}
+    >
+      <BuildFace
+        card={card}
+        title={title}
+        tags={["Unsaved", active && "In planner"]}
+        note={
+          edits === undefined
+            ? "Not in your saved builds"
+            : "Changes to " + edits
+        }
+      />
+      <div className={styles.actions}>
+        <button
+          type="button"
+          className={styles.open}
+          aria-label={
+            "Keep editing " +
+            card.entry.draft.name +
+            " on your " +
+            card.character?.className
+          }
+          onClick={onResume}
+        >
+          Keep editing
+          <ArrowRight size={15} aria-hidden="true" />
+        </button>
+      </div>
+    </li>
+  );
+}
+
 export function SavedBuilds({
   entries,
   items,
@@ -580,6 +637,9 @@ export function SavedBuilds({
   onExportAll,
   onImport,
   onPlanner,
+  drafts,
+  onResume,
+  activeGuardian,
 }: SavedBuildsProps) {
   const [query, setQuery] = useState("");
   const [previewId, setPreview] = useState("");
@@ -598,12 +658,15 @@ export function SavedBuilds({
   );
   // Only for planned subclasses that the inventory doesn’t have.
   const unnamed = useMemo(
-    () => entries.some((e) => savedSubclass(e, items).unknown),
-    [entries, items],
+    () =>
+      [...entries, ...(drafts ?? []).map((d) => d.entry)].some(
+        (e) => savedSubclass(e, items).unknown,
+      ),
+    [entries, drafts, items],
   );
   const { chunk } = useAbilityChunk(unnamed);
-  const builds = useMemo(() => {
-    return entries.map((entry) => {
+  const [builds, unsaved] = useMemo(() => {
+    const describe = (entry: LibraryEntry) => {
       const build = checkBuild(entry, inventory, manifestVersion);
       const { character, gear } = build;
       const subclass = savedSubclass(entry, items, chunk?.subclassInfo);
@@ -624,11 +687,24 @@ export function SavedBuilds({
           ].join(" "),
         ),
       };
-    });
-  }, [entries, items, inventory, manifestVersion, chunk]);
+    };
+    return [
+      entries.map(describe),
+      (drafts ?? [])
+        .map((d) => ({
+          ...describe(d.entry),
+          edits: editedBuild(d, entries),
+        }))
+        .filter((d) => d.character),
+    ];
+  }, [entries, drafts, items, inventory, manifestVersion, chunk]);
   const terms = searchable(query).split(/\s+/).filter(Boolean);
   const preview = builds.find((b) => b.entry.id === previewId);
   const shown = builds.filter((b) => terms.every((t) => b.text.includes(t)));
+  // Without builds to search, the search is gone but its text can remain.
+  const left = unsaved.filter(
+    (d) => !entries.length || terms.every((t) => d.text.includes(t)),
+  );
   const previewIndex = shown.findIndex((b) => b.entry.id === previewId);
   // Another tab can delete the build behind an open preview.
   if (previewId && !preview) setPreview("");
@@ -745,6 +821,26 @@ export function SavedBuilds({
         </p>
       )}
 
+      {onResume && left.length > 0 && (
+        <section className={styles.drafts} aria-label="Unsaved builds">
+          <h3>Unsaved builds</h3>
+          <ul className={styles.grid} role="list">
+            {left.map((d) => (
+              <DraftCard
+                key={d.entry.character}
+                card={d}
+                active={d.entry.character === activeGuardian}
+                edits={d.edits?.draft.name}
+                onResume={() => onResume(d.entry.character)}
+              />
+            ))}
+          </ul>
+        </section>
+      )}
+      {onResume && left.length > 0 && (
+        <h3 className={styles.saved}>Saved builds</h3>
+      )}
+
       {shown.length > 0 ? (
         <ul className={styles.grid} role="list">
           {shown.map((card, index) => {
@@ -754,6 +850,7 @@ export function SavedBuilds({
                 key={entry.id}
                 card={card}
                 active={entry.id === activeId}
+                edited={unsaved.some((d) => d.edits === entry)}
                 readOnly={readOnly}
                 onPreview={() => {
                   previewing.current = { id: entry.id, index };

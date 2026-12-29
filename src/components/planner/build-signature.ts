@@ -8,6 +8,7 @@ import {
   type LibraryEntry,
 } from "@/lib/planner/model";
 import { reasonNote, type Gear } from "./build-check";
+import type { Working } from "./draft-record";
 import { listed } from "./stat-check";
 import { goalSentence, hasRanks } from "./stat-ranks";
 
@@ -80,9 +81,18 @@ export function gearSummary(gear: Gear[]) {
         saved.length +
         (saved.length === 1 ? " item" : " items") +
         (check === 1 ? " needs checking." : " need checking.")
-      : saved.length > 0 && "All saved gear found.",
+      : saved.length > 0 && "All gear found.",
     empty > 0 && empty + (empty === 1 ? " empty slot." : " empty slots."),
   ]
     .filter(Boolean)
     .join(" ");
 }
+
+// Only when each slot is saved and that exact copy is on the Guardian.
+export const allEquipped = (gear: Gear[]) =>
+  gear.every((g) => g.state === "equipped");
+
+// The saved build an unsaved one still belongs to. A build that was saved again
+// or deleted since doesn't get its changes.
+export const editedBuild = ({ build }: Working, entries: LibraryEntry[]) =>
+  build && entries.find((e) => e.id === build.id && e.saved === build.saved);
