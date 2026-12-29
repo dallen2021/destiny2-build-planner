@@ -3,7 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BungieApiError } from "@/lib/bungie/client";
 import { readWorld } from "@/lib/bungie/world";
 import type { DestinyInventoryApiPayload } from "@/lib/destiny/inventory";
-import { decodeInventory, inventoryAccept } from "@/lib/destiny/inventory-wire";
+import {
+  inventoryHeaders,
+  pageHeader,
+  pageAccept,
+  reconcileInventory,
+  type InventorySync,
+} from "@/lib/destiny/reconcile-inventory";
+import { inventoryAccept } from "@/lib/destiny/inventory-wire";
 import { reviewVault } from "@/lib/destiny/vault-clean";
 import { abilityCatalog } from "@/lib/planner/abilities/catalog";
 import { SESSION_COOKIE_NAME } from "@/lib/session/cookies";
@@ -87,6 +94,7 @@ afterEach(() => {
 async function inventory(
   overrides: Record<string, unknown> = {},
   accept = "application/json",
+  previous?: InventorySync,
 ) {
   const network = vi
     .fn()
@@ -107,6 +115,10 @@ async function inventory(
   });
   const request = new NextRequest("https://example.test/api/destiny/inventory");
   request.headers.set("Accept", accept);
+  if (previous) {
+    const headers = inventoryHeaders(previous);
+    request.headers.set(pageHeader, headers[pageHeader]!);
+  }
   request.cookies.set(SESSION_COOKIE_NAME, token);
   const response = await GET(request);
   expect(network).toHaveBeenCalledTimes(1);
@@ -133,20 +145,31 @@ async function inventory(
   expect(components).not.toContain("ItemPlugStates");
   expect(components).not.toContain("ItemPerks");
   expect(response.headers.get("content-type")).toBe(
-    accept === inventoryAccept ? inventoryAccept : "application/json",
+    accept === pageAccept
+      ? pageAccept
+      : accept === inventoryAccept
+        ? inventoryAccept
+        : "application/json",
   );
   expect(response.headers.get("vary")).toContain("Accept");
   expect(response.headers.get("cache-control")).toBe("private, no-store");
   const json = await response.json();
-  expect("plugTable" in json).toBe(accept === inventoryAccept);
-  const payload = decodeInventory(json) as DestinyInventoryApiPayload;
+  expect("plugTable" in json).toBe(
+    accept === inventoryAccept || accept === pageAccept,
+  );
+  if (accept === pageAccept) {
+    expect(response.headers.get("vary")).toContain(pageHeader);
+    expect(JSON.stringify(network.mock.calls[0])).not.toContain(pageHeader);
+  }
+  const sync = reconcileInventory(json, previous);
+  const payload = sync.data as DestinyInventoryApiPayload;
   const report = reviewVault(
     payload.items,
     { [saved]: ["slop"], [other]: ["slop"] },
     new Map(payload.loadoutItems?.map((id) => [id, ["In-game loadout"]])),
     !!payload.partial || !payload.loadoutItems,
   );
-  return { payload, report };
+  return { payload, report, sync, pages: json.pages };
 }
 
 it("keeps both representations compatible, including protection on a partial refresh", async () => {
@@ -626,4 +649,26 @@ describe("read-only seasonal artifact progression", () => {
       payload.characters.every((c) => c.artifactProgress === undefined),
     ).toBe(true);
   });
+});
+
+it("refreshes loadout protections without resending unchanged gear", async () => {
+  const first = await inventory({}, pageAccept);
+  expect(first.sync.keys).toHaveLength(1);
+  const next = await inventory(
+    { characterLoadouts: undefined },
+    pageAccept,
+    first.sync,
+  );
+  expect(next.pages).toEqual([null]);
+  expect(next.payload.items).toBe(first.payload.items);
+  expect(next.payload.loadoutItems).toBeNull();
+  expect(next.payload).not.toBe(first.payload);
+  const incomplete = await inventory(
+    { characterInventories: { data: { a: empty } } },
+    pageAccept,
+    next.sync,
+  );
+  expect(incomplete.payload.partial).toBe(true);
+  expect(incomplete.pages[0]).not.toBeNull();
+  expect(incomplete.sync.keys).toEqual([]);
 });

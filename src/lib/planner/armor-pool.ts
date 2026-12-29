@@ -1,3 +1,4 @@
+import type { SolverItem } from "./solver-input";
 import { indexItemCopies } from "../destiny/item-copies";
 import {
   SLOTS,
@@ -9,7 +10,7 @@ import {
   requiredStats,
   type Item,
 } from "./model";
-import type { Match, Request } from "./search";
+import type { Match, Request, SolverRequest } from "./search";
 
 export type CollectionDefinition = Pick<
   Item,
@@ -35,7 +36,7 @@ export function collectionError({
   cls,
   manifestVersion,
   items,
-}: Request) {
+}: SolverRequest) {
   if (source === undefined) return;
   if (
     !source ||
@@ -90,26 +91,30 @@ type Origin =
   | "otherGuardian"
   | "postmaster"
   | "collections";
-export type ArmorCandidate = {
+export type ArmorCandidate<T extends SolverItem = Item> = {
   id: string;
   source: Origin;
   reason?: Reason;
   restriction?: string;
   missingStats?: string[];
 } & (
-  | { item: Item; roll?: undefined }
+  | { item: T; roll?: undefined }
   | { item: CollectionRoll; roll: CollectionRoll }
 );
 
 // The UI can explain every omission with the very same filters as the worker.
 // Inspect the complete pool before narrowing to a pin or required Exotic.
 export function armorPool(request: Request) {
+  return searchPool(request);
+}
+
+export function searchPool<T extends SolverItem>(request: Request<T>) {
   const { items, draft, character, cls, excluded } = request;
   const copies = character ? indexItemCopies(items) : null;
   const required = requiredStats(draft);
   const blocked = new Set(excluded),
     skipped = new Set(draft.excluded);
-  const rows: ArmorCandidate[] = [];
+  const rows: ArmorCandidate<T>[] = [];
   for (const item of items) {
     if (item.kind !== "armor") continue;
     const { id, location } = item;

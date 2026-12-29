@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { itemActionsState } from "@/lib/bungie/item-actions";
 import { itemSpace } from "@/lib/destiny/item-space";
+import { inventoryPages } from "@/lib/destiny/inventory-pages";
+import { pageAccept, pageHeader } from "@/lib/destiny/reconcile-inventory";
 import { encodeInventory, inventoryAccept } from "@/lib/destiny/inventory-wire";
 import { getDestinyProfile } from "@/lib/bungie/client";
 import { readFailure, type ReadSource } from "@/lib/bungie/read-errors";
@@ -109,10 +111,12 @@ export async function GET(request: NextRequest) {
           if (progress) character.artifactProgress = progress;
         }
       }
-      const compact = request.headers.get("accept") === inventoryAccept;
+      const accept = request.headers.get("accept");
+      const compact = accept === inventoryAccept;
+      const paged = accept === pageAccept;
       headers.set(
         "Content-Type",
-        compact ? inventoryAccept : "application/json",
+        paged ? pageAccept : compact ? inventoryAccept : "application/json",
       );
       headers.append("Vary", "Accept");
       const snapshot = {
@@ -140,6 +144,11 @@ export async function GET(request: NextRequest) {
             .safeParse(profile.responseMintedTimestamp).data ?? null,
         itemSpace: itemSpace(profile, definitions.buckets),
       };
+      if (paged) {
+        headers.append("Vary", pageHeader);
+        const body = inventoryPages(snapshot, request.headers.get(pageHeader));
+        return new NextResponse(body.stream(), { headers });
+      }
       const payload = JSON.stringify(
         compact ? encodeInventory(snapshot) : snapshot,
       );

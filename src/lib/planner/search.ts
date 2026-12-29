@@ -1,5 +1,6 @@
+import type { SolverItem } from "./solver-input";
 import {
-  armorPool,
+  searchPool,
   type CollectionRoll,
   type CollectionSource,
 } from "./armor-pool";
@@ -18,8 +19,9 @@ import {
   type Mod,
 } from "./model";
 
-export type Request = {
-  items: Item[];
+export type SolverRequest = Request<SolverItem>;
+export type Request<T extends SolverItem = Item> = {
+  items: T[];
   draft: Draft;
   cls: number | null;
   offset: number[];
@@ -302,7 +304,7 @@ function createRowScreen(
   };
 }
 
-export function solve(request: Request, budgetMs = 1600): Result {
+export function solve(request: SolverRequest, budgetMs = 1600): Result {
   const { draft } = request;
   const start = performance.now();
   const result: Result = { matches: [], complete: true, visited: 0 };
@@ -311,7 +313,7 @@ export function solve(request: Request, budgetMs = 1600): Result {
   if (error) return fail(error);
   const projection = abilitySearchStatus(request);
   if ("error" in projection) return fail(projection.error);
-  const candidates = armorPool(request);
+  const candidates = searchPool(request);
   if (candidates.error) return fail(candidates.error);
   const sets = Object.entries(draft.sets).filter(([, count]) => count > 0);
   const { targets, priority, ranking = "stat" } = draft;
@@ -611,7 +613,7 @@ export function solve(request: Request, budgetMs = 1600): Result {
   return result;
 }
 
-export function search(req: Request) {
+export function search(req: SolverRequest) {
   const piece = req.items.find((i) => i.id === req.tryId);
   if (!piece) return { withItem: solve(req) };
   const draft = req.draft;

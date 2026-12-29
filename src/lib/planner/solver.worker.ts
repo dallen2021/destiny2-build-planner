@@ -1,11 +1,17 @@
 import { equippedArmorStats, requiredStats, STATS } from "./model";
 import { goalError } from "./goals";
-import { search, type Request, type Result } from "./search";
+import { search, type SolverRequest, type Result } from "./search";
 
 // Check the original equipment before applying pins, exclusions or a trial
 // swap. An unknown adjustment could also be a penalty. A zero fallback is
 // useful for a preview but cannot prove that a target is reachable.
-function baselineError({ character, cls, items, draft, offset }: Request) {
+function baselineError({
+  character,
+  cls,
+  items,
+  draft,
+  offset,
+}: SolverRequest) {
   const error = goalError(draft);
   if (error) return error;
   if (
@@ -26,7 +32,7 @@ function baselineError({ character, cls, items, draft, offset }: Request) {
   return `Refresh inventory to verify ${stats} on your equipped armor (${slots}) before optimizing.`;
 }
 
-self.onmessage = ({ data }: MessageEvent<Request>) => {
+self.onmessage = ({ data }: MessageEvent<SolverRequest>) => {
   const error = baselineError(data);
   if (!error) return self.postMessage(search(data));
   const result: Result = { matches: [], complete: true, visited: 0, error };

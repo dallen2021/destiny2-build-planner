@@ -1,5 +1,6 @@
 // All catalog filtering runs here. Keep this module usable in a browser without
 // loading the manifest, item inspector or any Node dependencies.
+import { mapCatalog, type CompactIndex } from "./catalog-wire";
 import type { DestinyClassType } from "../destiny/inventory";
 
 export type Summary = {
@@ -69,7 +70,8 @@ function terms(query: string) {
 }
 
 // Build text keys once when the browser or server receives the index.
-export function createCatalogSearch({ items, pools, version }: CatalogIndex) {
+export function createCatalogSearch(index: CatalogIndex | CompactIndex) {
+  const { pools, version } = index;
   // Thousands of items share only a handful of labels per facet.
   const labels = new Map<string, string>();
   function label(value?: string) {
@@ -81,7 +83,7 @@ export function createCatalogSearch({ items, pools, version }: CatalogIndex) {
     }
     return text;
   }
-  const rows = items.map(({ pools: sockets, ...item }) => {
+  const rows = mapCatalog(index, (item, sockets) => {
     const keys: Record<Field, string> = {
       name: fold(item.name),
       type: label(item.type),

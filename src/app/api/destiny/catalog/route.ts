@@ -11,7 +11,7 @@ const immutable = "public, max-age=31536000, s-maxage=31536000, immutable";
 const short = "public, max-age=900, s-maxage=3600";
 // Only the public index is immutable for the lifetime of this release.
 // Each response reads its own stream from the same encoded bytes.
-let indexBody: Blob | undefined;
+const bodies: Partial<Record<"index" | "rows1", Blob>> = {};
 
 function error(message: string, status: number) {
   return NextResponse.json(
@@ -28,14 +28,16 @@ export function GET(request: NextRequest) {
   const hash = params.get("hash");
   const index = params.get("index");
   const version = params.get("version");
+  const format = params.get("format");
   const rawLimit = params.get("limit") ?? "40";
   const offset = Number(params.get("offset") || 0);
   const limit = Number(rawLimit);
   if (
     (hash !== null && !/^\d{1,10}$/.test(hash)) ||
     (index !== null && hash !== null) ||
+    (format !== null && (index === null || format !== "rows1")) ||
     (version !== null && hash === null) ||
-    ["hash", "version", "index", "limit", "offset"].some(
+    ["hash", "version", "index", "limit", "offset", "format"].some(
       (key) => params.getAll(key).length > 1,
     ) ||
     !/^\d{1,3}$/.test(rawLimit) ||
@@ -52,10 +54,11 @@ export function GET(request: NextRequest) {
     return error("Catalog version changed", 409);
 
   if (index !== null) {
-    indexBody ??= new Blob([catalogIndexBody()], {
+    const key = format === "rows1" ? format : "index";
+    const body = (bodies[key] ??= new Blob([catalogIndexBody(key)], {
       type: "application/json",
-    });
-    return new NextResponse(indexBody, {
+    }));
+    return new NextResponse(body, {
       headers: { "Cache-Control": immutable },
     });
   }

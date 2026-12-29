@@ -19,6 +19,7 @@ import {
   type Result,
   type Match,
 } from "@/lib/planner/search";
+import { solverInput } from "@/lib/planner/solver-input";
 import {
   SLOTS,
   STATS,
@@ -1005,7 +1006,7 @@ export function Results({
     );
     worker.onmessage = (e) => setOutput(e.data);
     worker.onerror = () => setError(true);
-    worker.postMessage(request);
+    worker.postMessage(solverInput(request));
     return () => worker.terminate();
   }, [request]);
   if (error)

@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
-import dynamic from "next/dynamic";
+import { GearCanvas } from "@/components/render/guardian-canvas";
 import { Horizon, useSkyMotion, type Theme } from "./horizon";
 import {
   Pause,
@@ -14,11 +14,6 @@ import {
 import type { Pose } from "@/lib/render/pose";
 import type { Item } from "@/lib/planner/model";
 import { ClassIcon, Select } from "./parts";
-
-const GearCanvas = dynamic(
-  () => import("@/components/render/guardian-canvas").then((m) => m.GearCanvas),
-  { ssr: false },
-);
 
 // Curated visual previews from the public item manifest. Ownership is irrelevant.
 const shaders = [

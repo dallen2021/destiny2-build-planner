@@ -109,8 +109,8 @@ function catalog() {
   return cache;
 }
 
-export function catalogIndexBody() {
-  return catalog().indexJSON();
+export function catalogIndexBody(format: "index" | "rows1" = "index") {
+  return catalog().indexJSON(format);
 }
 
 export function catalogIndex(): CatalogIndex {
