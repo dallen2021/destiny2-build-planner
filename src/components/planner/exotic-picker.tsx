@@ -42,7 +42,7 @@ export function ExoticPicker({
   const toggle = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const list = useId();
-  // It opens below its button, often under the bar at the foot of the dialog.
+  // It opens below its button, which can be near the foot of a short dialog.
   useEffect(() => {
     if (open) box.current?.scrollIntoView?.({ block: "nearest" });
   }, [open]);
@@ -67,11 +67,12 @@ export function ExoticPicker({
     toggle.current?.focus();
   }
   return (
-    <section className="exotic-pick" aria-label="Required Exotic">
-      <div className="rule">
-        <h3>Required Exotic</h3>
-        <span>Any copy of it can be used</span>
-      </div>
+    <section
+      className="exotic-pick"
+      aria-label="Required Exotic"
+      data-chosen={value !== undefined || undefined}
+    >
+      <h4 aria-hidden="true">Required Exotic</h4>
       <div className="exotic-now" data-missing={missing || undefined}>
         <button
           ref={toggle}
@@ -130,6 +131,7 @@ export function ExoticPicker({
               />
             </label>
           )}
+          <p className="quiet">Any copy you own of the one you pick counts.</p>
           <ul role="list">
             {!query && (
               <li>

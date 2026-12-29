@@ -16,11 +16,11 @@ import {
   type Match,
 } from "@/lib/planner/search";
 import {
+  SLOTS,
   STATS,
   armorGoalStatus,
   armorProjection,
   bonuses,
-  deficits,
   modLabel,
   requiredStats,
   type Draft,
@@ -35,8 +35,10 @@ import {
   pieceChanges,
   replacedIssues,
 } from "./draft-changes";
+import "./optimize.css";
 import { ExoticPicker, Face } from "./exotic-picker";
 import { Icon, Select, StatIcon } from "./parts";
+import { RankSelect, useCompact } from "./rank-select";
 import { PoolView } from "./pool-view";
 import {
   comparable,
@@ -48,22 +50,77 @@ import {
   type StatRows,
 } from "./stat-check";
 import {
+  goalMeaning,
   goalSentence,
   hasRanks,
   maximized,
   RankBadge,
-  rankedTotals,
+  rankedOrder,
   RankHeads,
   RankPicker,
   rankOf,
   setRank,
 } from "./stat-ranks";
+import {
+  activeBonuses,
+  bonusesKnown,
+  headlines,
+  tradeOffs,
+  type TradeOffs,
+} from "./trade-offs";
+
+const signed = (n: number) => (n > 0 ? "+" : "−") + Math.abs(n);
 
 function Change({ n }: { n: number }) {
   return (
     <td className={n > 0 ? "positive" : n < 0 ? "negative" : "quiet"}>
-      {n ? (n > 0 ? "+" : "−") + Math.abs(n) : "0"}
+      {n ? signed(n) : "0"}
     </td>
+  );
+}
+// Before and after on one 0 to 200 scale. A gain is solid, a loss is hollow and an
+// unverified total is striped. The numbers are in the row, so this is only a picture.
+function DiffBar({
+  before,
+  after,
+  target,
+  known,
+  estimate,
+}: {
+  before: number;
+  after: number;
+  target: number;
+  known: boolean;
+  estimate: boolean;
+}) {
+  const at = (n: number) => Math.max(0, Math.min(200, n)) / 2;
+  const span = (from: number, to: number) => ({
+    left: at(from) + "%",
+    width: at(to) - at(from) + "%",
+  });
+  const low = known ? Math.min(before, after) : after;
+  const short = !estimate && after < target;
+  return (
+    <span className="diff-bar" aria-hidden="true">
+      <i
+        data-part={!known || estimate ? "unverified" : "kept"}
+        style={span(0, low)}
+      />
+      {known && after !== before && (
+        <i
+          data-part={after > before ? "gained" : "lost"}
+          style={span(low, Math.max(before, after))}
+        />
+      )}
+      {short && <i data-part="gap" style={span(after, target)} />}
+      {target > 0 && (
+        <i
+          data-part="target"
+          data-short={short || undefined}
+          style={{ left: at(target) + "%" }}
+        />
+      )}
+    </span>
   );
 }
 // Totals side by side. The change is always the last column against the one before
@@ -93,9 +150,20 @@ export function BuildDiff({
     !c && rows[i].reported !== null
       ? rows[i].reported
       : shownStat(stats[i], columns[c][2] ?? rows, i);
+  const parts = [
+    ["kept", "Kept", !order.every((i) => !known[i] || unproven(rows, i))],
+    ["gained", "Gained", order.some((i) => known[i] && last[i] > before[i])],
+    ["lost", "Lost", order.some((i) => known[i] && last[i] < before[i])],
+    [
+      "unverified",
+      "Not verified",
+      order.some((i) => !known[i] || unproven(rows, i)),
+    ],
+    ["target", "Target", targets.some(Boolean)],
+  ] as const;
   return (
     <>
-      <table className="diff">
+      <table className="diff stat-diff">
         <thead>
           <tr>
             <th scope="col">Stat</th>
@@ -120,6 +188,13 @@ export function BuildDiff({
                 <StatIcon index={i} />
                 {STATS[i]}
                 <RankBadge rank={rankOf(goals, i)} />
+                <DiffBar
+                  before={before[i]}
+                  after={last[i]}
+                  target={targets[i]}
+                  known={known[i]}
+                  estimate={unproven(rows, i)}
+                />
               </th>
               {columns.map(([name, stats], c) => (
                 <td key={name}>
@@ -156,7 +231,7 @@ export function BuildDiff({
                         <Check size={13} role="img" aria-label="Met" />
                       ) : (
                         <span className="negative">
-                          −{targets[i] - last[i]}
+                          {targets[i] - last[i]} short
                         </span>
                       )}
                     </>
@@ -176,6 +251,18 @@ export function BuildDiff({
           ))}
         </tbody>
       </table>
+      <p className="diff-key" aria-hidden="true">
+        <span>Bars run from 0 to 200</span>
+        {parts.map(
+          ([part, name, used]) =>
+            used && (
+              <span key={part}>
+                <i data-part={part} />
+                {name}
+              </span>
+            ),
+        )}
+      </p>
       <StatReasons rows={rows} />
       {children}
     </>
@@ -268,6 +355,7 @@ export function Goals({
       )}
     </div>
   );
+  const compact = useCompact();
   const required = Object.values(goal.sets).filter(Boolean).length;
   const [startOpen] = useState(required > 0);
   const modsLost =
@@ -286,9 +374,45 @@ export function Goals({
       {refused && reason}
       <p className="quiet">
         Minimum points per stat, up to 200. A second benefit starts above 100.
-        Rank the stats you care about: 1 comes first, and stats can share a
-        rank.
+        Rank the stats you care about. Stats can share a rank.
       </p>
+      <ExoticPicker
+        exotics={pool.exotics}
+        value={goal.exoticHash}
+        onChange={(exoticHash) => set({ ...goal, exoticHash })}
+      />
+      <PieceLimit name="Pinned" ids={goal.pins} items={search.items}>
+        {!goal.excluded.length && fromDetails}
+      </PieceLimit>
+      <PieceLimit name="Excluded" ids={goal.excluded} items={search.items}>
+        {fromDetails}
+      </PieceLimit>
+      <section className="goal-abilities" aria-label="Abilities">
+        <div>
+          <h4>Abilities</h4>
+          <button
+            type="button"
+            className="text-link"
+            ref={toAbilities}
+            onClick={(e) => {
+              const dialog = e.currentTarget.closest("dialog")!;
+              editAbilities(goal, {
+                scroll: dialog.scrollTop,
+                folds: foldsIn(dialog).map((f) => f.open),
+              });
+            }}
+          >
+            {abilities.view ? "Edit abilities" : "Plan abilities"}
+            <ChevronRight size={15} aria-hidden="true" />
+          </button>
+        </div>
+        {abilities.view ?? (
+          <p>
+            Your equipped subclass
+            <small>Searches count the fragments you have on now.</small>
+          </p>
+        )}
+      </section>
       <div className="goal-table">
         <div className="goal goal-head" aria-hidden="true">
           <span />
@@ -331,6 +455,7 @@ export function Goals({
                   step={1}
                   placeholder={rank ? "Maximize" : "None"}
                   aria-label={s + " minimum"}
+                  aria-describedby={"goal-means-" + i}
                   data-max={maximized(goal, i) || undefined}
                   aria-invalid={
                     !(Number.isInteger(value) && value >= 0 && value <= 200)
@@ -346,11 +471,26 @@ export function Goals({
                   }
                 />
               </span>
-              <RankPicker
-                index={i}
-                value={rank}
-                onChange={(n) => set((now) => setRank(now, i, n))}
-              />
+              {compact ? (
+                <RankSelect
+                  index={i}
+                  goals={goal}
+                  onChange={(n) => set((now) => setRank(now, i, n))}
+                  describedBy={"goal-means-" + i}
+                />
+              ) : (
+                <RankPicker
+                  index={i}
+                  value={rank}
+                  onChange={(n) => set((now) => setRank(now, i, n))}
+                  describedBy={"goal-means-" + i}
+                />
+              )}
+              <p className="goal-means" id={"goal-means-" + i}>
+                {Number.isInteger(value) && value >= 0 && value <= 200
+                  ? goalMeaning(goal, i)
+                  : "Enter a whole number from 0 to 200."}
+              </p>
             </div>
           );
         })}
@@ -365,11 +505,11 @@ export function Goals({
           <strong>
             {valid ? goalSentence(goal) : "Fix the targets first."}
           </strong>
-          <small>
-            {ranked
-              ? "A target stops counting once it’s met. Ranked stats without one go as high as possible."
-              : "No ranks yet, so one stat is raised after your targets."}
-          </small>
+          {!ranked && (
+            <small>
+              No ranks yet, so one stat is raised after your targets.
+            </small>
+          )}
         </p>
         {ranked && (
           <button
@@ -411,37 +551,6 @@ export function Goals({
           <option value="energy">Most energy free</option>
         </Select>
       </div>
-      <ExoticPicker
-        exotics={pool.exotics}
-        value={goal.exoticHash}
-        onChange={(exoticHash) => set({ ...goal, exoticHash })}
-      />
-      <section className="goal-abilities" aria-label="Abilities">
-        <div className="rule">
-          <h3>Abilities</h3>
-          <button
-            type="button"
-            className="text-link"
-            ref={toAbilities}
-            onClick={(e) => {
-              const dialog = e.currentTarget.closest("dialog")!;
-              editAbilities(goal, {
-                scroll: dialog.scrollTop,
-                folds: foldsIn(dialog).map((f) => f.open),
-              });
-            }}
-          >
-            {abilities.view ? "Edit abilities" : "Plan abilities"}
-            <ChevronRight size={15} aria-hidden="true" />
-          </button>
-        </div>
-        {abilities.view ?? (
-          <p className="quiet">
-            Searches use the fragments you have equipped. Plan others to count
-            their stats instead.
-          </p>
-        )}
-      </section>
       {sets.length > 0 && (
         <details className="fold" open={startOpen}>
           <summary>Required sets{required ? " · " + required : ""}</summary>
@@ -495,12 +604,6 @@ export function Goals({
         </p>
       )}
       {collections}
-      {(goal.pins.length > 0 || goal.excluded.length > 0) && (
-        <p className="quiet">
-          {goal.pins.length} pinned · {goal.excluded.length} excluded. Change
-          these from an armor piece’s details.
-        </p>
-      )}
       {!refused && reason}
       {status.canOptimize && <StatReasons rows={draftRows} />}
       <div className="buttons sticky">
@@ -535,6 +638,42 @@ export function Goals({
     </>
   );
 }
+// Pinned or excluded armor by name. The form can't edit these, so it says where.
+const fromDetails = <small>Change this in the armor piece’s details.</small>;
+function PieceLimit({
+  name,
+  ids,
+  items,
+  children,
+}: {
+  name: string;
+  ids: string[];
+  items: Item[];
+  children: ReactNode;
+}) {
+  if (!ids.length) return null;
+  const found = items.filter((i) => ids.includes(i.id));
+  const rest = found.length - 5;
+  const gone = ids.length - found.length;
+  return (
+    <section className="goal-pieces" aria-label={name + " armor"}>
+      <h4>{name}</h4>
+      <div>
+        <ul role="list">
+          {found.slice(0, 5).map((i) => (
+            <li key={i.id}>
+              <Face icon={i.icon} rarity={i.rarity} />
+              {i.name}
+            </li>
+          ))}
+          {rest > 0 && <li>and {rest} more</li>}
+          {gone > 0 && <li className="gold">{gone} not in your inventory</li>}
+        </ul>
+        {children}
+      </div>
+    </section>
+  );
+}
 // Goals that need the same readings, so a slider doesn't rebuild the pool.
 const goalsFor = (needs: string) => {
   const stats = needs.split(",").map(Number);
@@ -545,12 +684,222 @@ const goalsFor = (needs: string) => {
   };
 };
 
-const activePerks = (items: Item[]) =>
-  bonuses(items).flatMap((s) =>
-    s.perks
-      .filter((p) => p.requiredCount <= s.count)
-      .map((p) => s.name + " ×" + p.requiredCount + " · " + p.name),
+const exoticIn = (pieces: { name: string; rarity: string | null }[]) =>
+  pieces.find((p) => p.rarity === "Exotic")?.name;
+const plural = (n: number, one: string) => n + " " + one + (n === 1 ? "" : "s");
+
+function OptionCards({
+  request,
+  matches,
+  match,
+  baseline,
+  draft,
+  selected,
+  verified,
+  outcome,
+  choose,
+}: {
+  request: Request;
+  matches: Match[];
+  match: Match;
+  baseline: ReturnType<typeof armorBaseline>;
+  // The whole plan.
+  draft: Draft;
+  selected: Item[];
+  verified: Item[];
+  outcome: (m: Match, said?: string[]) => string;
+  choose: (i: number) => void;
+}) {
+  const heads = useMemo(() => {
+    const options = matches.map((m) => {
+      const resolved = resolveArmorMatch(request, m, baseline);
+      if (!resolved) return;
+      const { chosen, owned, projection } = resolved;
+      const changes = owned.map((piece) => pieceChanges(draft, m, piece));
+      return {
+        exotic: exoticIn(chosen.map((c) => c.item)),
+        stats: m.stats,
+        estimate: STATS.map((_, i) => unproven(projection.rows, i)),
+        sets: bonusesKnown(owned)
+          ? activeBonuses(owned).map((b) => b.short)
+          : undefined,
+        mods: changes.reduce(
+          (n, c) => n + c.inserts.length + c.replaces.length + c.removes.length,
+          0,
+        ),
+        fetch: m.moves,
+        acquire: chosen.length - owned.length,
+        energy: m.energy,
+      };
+    });
+    // One that no longer fits the gear can't be compared with the others.
+    return options.every((o) => o !== undefined)
+      ? headlines(
+          options,
+          request.draft,
+          activeBonuses(verified).map((b) => b.short),
+        )
+      : [];
+  }, [request, matches, baseline, draft, verified]);
+  return (
+    <div
+      className="options option-cards"
+      role="group"
+      aria-label="Armor combinations"
+    >
+      {matches.map((m, i) => {
+        const swaps = m.ids.filter(
+          (id) => !selected.some((s) => s.id === id),
+        ).length;
+        const rest = outcome(m, heads[i]);
+        return (
+          <button
+            key={m.ids.join()}
+            aria-pressed={m === match}
+            onClick={() => choose(i)}
+          >
+            <strong>
+              {heads[i]?.map((part, k) => (
+                <span key={part}>
+                  {k > 0 && " "}
+                  {part}
+                </span>
+              )) ?? "Option " + (i + 1)}
+            </strong>
+            {rest && <small>{rest}</small>}
+            <small>
+              {heads[i] && "Option " + (i + 1) + " · "}
+              {plural(swaps, "swap").replace(" ", "\u00a0")}
+              {m.collectionRolls && " · Preview"}
+            </small>
+          </button>
+        );
+      })}
+    </div>
   );
+}
+
+const SHOWN = 3;
+function StatChanges({ list }: { list: TradeOffs["up"] }) {
+  if (!list.length) return null;
+  return (
+    <li className="trade-stats">
+      {list.slice(0, SHOWN).map(({ i, by }) => (
+        <span key={i}>
+          <StatIcon index={i} />
+          {signed(by)} {STATS[i]}
+        </span>
+      ))}
+      {list.length > SHOWN && <span>and {list.length - SHOWN} more</span>}
+    </li>
+  );
+}
+// What the draft gives up and gets, before the details.
+function TradeSummary({
+  trade,
+  swaps,
+  preview,
+  children,
+}: {
+  trade: TradeOffs;
+  swaps: number;
+  preview: boolean;
+  // Pins, mods and gear of the draft that would go.
+  children: ReactNode;
+}) {
+  const { down, up, lost, gained, exotic, unknown } = trade;
+  return (
+    <section className="trade" aria-label="Compared with your draft">
+      <h3>Compared with your draft</h3>
+      <dl>
+        {trade.losesNothing ? (
+          <div data-kind="same">
+            <dt>
+              <Check size={15} aria-hidden="true" />
+            </dt>
+            <dd>You lose nothing from your draft.</dd>
+          </div>
+        ) : (
+          (down.length > 0 || lost.length > 0 || trade.keepsNumbers) && (
+            <div data-kind={trade.keepsNumbers ? "same" : "loss"}>
+              <dt>You lose</dt>
+              <dd>
+                <ul role="list">
+                  {trade.keepsNumbers && <li>No stats or set bonuses</li>}
+                  <StatChanges list={down} />
+                  {lost.map((s) => (
+                    <li key={s}>{s}</li>
+                  ))}
+                </ul>
+              </dd>
+            </div>
+          )
+        )}
+        {(up.length > 0 || gained.length > 0 || trade.nothingGained) && (
+          <div data-kind={trade.nothingGained ? "same" : "gain"}>
+            <dt>You gain</dt>
+            <dd>
+              <ul role="list">
+                {trade.nothingGained && <li>No stats or set bonuses</li>}
+                <StatChanges list={up} />
+                {gained.map((s) => (
+                  <li key={s}>{s}</li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+        )}
+        {(unknown.length > 0 || !trade.setsKnown || !trade.exoticKnown) && (
+          <div data-kind="unknown">
+            <dt>Unknown</dt>
+            <dd>
+              <ul role="list">
+                {unknown.length > 0 && (
+                  <li>
+                    Change to{" "}
+                    {unknown.length === STATS.length
+                      ? "all six stats"
+                      : listed(unknown.map((i) => STATS[i]))}
+                  </li>
+                )}
+                {!trade.setsKnown && (
+                  <li>
+                    {preview
+                      ? "Set bonuses. Bungie doesn’t say which set a Collections piece belongs to."
+                      : "Some set bonus changes"}
+                  </li>
+                )}
+                {!trade.exoticKnown && <li>Your draft’s Exotic</li>}
+              </ul>
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt>Changes</dt>
+          <dd>
+            <ul role="list">
+              {exotic && (
+                <li>
+                  {exotic.from && exotic.to
+                    ? "Swaps " + exotic.from + " for " + exotic.to
+                    : exotic.from
+                      ? "Takes off " + exotic.from + ". No Exotic"
+                      : "Adds " + exotic.to}
+                </li>
+              )}
+              <li>
+                {swaps
+                  ? "Replaces " + swaps + " of 5 armor pieces"
+                  : "Keeps all 5 armor pieces"}
+              </li>
+              {children}
+            </ul>
+          </dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
 
 function SearchedPool({
   request,
@@ -651,24 +1000,23 @@ export function Results({
   const acquire = previews ?? [];
   const resultProof = resolved?.projection;
   const draftProof = armorProjection(baseline, verified);
-  const now = activePerks(verified),
-    then = activePerks(pieces);
-  const gained = then.filter((p) => !now.includes(p));
-  // A Collections piece could still keep a set together.
-  const lost = acquire.length ? [] : now.filter((p) => !then.includes(p));
   const priority = STATS[draft.priority];
   const abilities = abilitySearchStatus(request);
   const delta = "error" in abilities ? undefined : abilities.adjustmentDelta;
   const moved = order.filter((i) => delta?.[i]);
-  // What tells options apart: the ranked stats, or the one priority.
-  const outcome = (m: Match) =>
+  // The totals the search went for, less what a headline has said.
+  const outcome = (m: Match, said: string[] = []) =>
     ranked
-      ? rankedTotals(m.stats, draft)
+      ? rankedOrder(draft)
+          .slice(0, 3)
           .map((i) => m.stats[i] + "\u00a0" + STATS[i])
+          .filter((total) => !said.includes(total))
           .join(" · ")
       : m.missing
         ? m.missing + " short"
-        : m.stats[draft.priority] + " " + priority;
+        : said.includes(m.stats[draft.priority] + "\u00a0" + priority)
+          ? ""
+          : m.stats[draft.priority] + " " + priority;
   const plan = match
     ? pieces.map((piece) => ({
         piece,
@@ -682,7 +1030,39 @@ export function Results({
   );
   const replaced = match ? replacedIssues(issues, match, items) : [];
   const unpinned = match ? brokenPins(whole, match, items) : [];
-  const shown = !!(resolved && resultProof);
+  const known =
+    resultProof &&
+    (acquire.length
+      ? draftProof.rows.map(
+          (row, i) =>
+            !unproven(draftProof.rows, i) &&
+            !unproven(resultProof.rows, i) &&
+            row.armor !== null,
+        )
+      : comparable(verified, pieces));
+  // Armor of the draft that isn't on screen could be its Exotic.
+  const unseen = SLOTS.some(
+    (slot) =>
+      whole.selected[slot] && !selected.some((i) => i.slotName === slot),
+  );
+  const trade =
+    known &&
+    tradeOffs(
+      {
+        exotic: exoticIn(selected) ?? (unseen ? undefined : null),
+        stats: current,
+        sets: activeBonuses(verified).map((b) => b.full),
+        setsKnown: bonusesKnown(verified),
+      },
+      {
+        exotic: exoticIn(resolved.chosen.map((c) => c.item)) ?? null,
+        stats: match.stats,
+        sets: activeBonuses(pieces).map((b) => b.full),
+        setsKnown: bonusesKnown(pieces),
+      },
+      known,
+      modsLost + unpinned.length + replaced.length,
+    );
   const searched = !searchBlocked(result) && (
     <SearchedPool request={request} identify={identify} partial={partial} />
   );
@@ -771,28 +1151,19 @@ export function Results({
         </button>
       </div>
       {matches.length > 1 && (
-        <div className="options" role="group" aria-label="Armor combinations">
-          {matches.map((m, i) => (
-            <button
-              key={m.ids.join()}
-              aria-pressed={m === match}
-              onClick={() => choose(i)}
-            >
-              <strong>Option {i + 1}</strong>
-              <small>{outcome(m)}</small>
-              <small>
-                {
-                  m.ids.filter((id) => !selected.some((s) => s.id === id))
-                    .length
-                }
-                {"\u00a0"}swaps
-                {m.collectionRolls && " · Preview"}
-              </small>
-            </button>
-          ))}
-        </div>
+        <OptionCards
+          request={request}
+          matches={matches}
+          match={match}
+          baseline={baseline}
+          draft={whole}
+          selected={selected}
+          verified={verified}
+          outcome={outcome}
+          choose={choose}
+        />
       )}
-      {match && !shown && (
+      {match && !trade && (
         <div className="recheck" role="alert">
           <p>This result no longer matches your gear, so it can’t be shown.</p>
           <button className="primary" onClick={again}>
@@ -800,7 +1171,7 @@ export function Results({
           </button>
         </div>
       )}
-      {match && resolved && resultProof && (
+      {trade && (
         <section aria-label="Selected combination">
           {acquire.length > 0 && (
             <div className="preview-note" id="collections-preview">
@@ -811,6 +1182,32 @@ export function Results({
               </p>
             </div>
           )}
+          <TradeSummary
+            trade={trade}
+            swaps={
+              resolved.chosen.filter(
+                (c) => whole.selected[c.item.slotName] !== c.id,
+              ).length
+            }
+            preview={acquire.length > 0}
+          >
+            {modsLost > 0 && (
+              <li className="negative">
+                Using this changes or removes {plural(modsLost, "mod")} you
+                chose in your draft.
+              </li>
+            )}
+            {replaced.map((i) => (
+              <li className="negative" key={i.slot}>
+                Using this replaces {i.name}. {reasonNote[i.reason]}.
+              </li>
+            ))}
+            {unpinned.map((i) => (
+              <li className="negative" key={i.id}>
+                Using this unpins {i.name}, which isn’t part of this result.
+              </li>
+            ))}
+          </TradeSummary>
           <BuildDiff
             columns={[
               ["Equipped", equipped],
@@ -820,27 +1217,19 @@ export function Results({
             targets={draft.targets}
             priorities={draft.priorities}
             rows={resultProof.rows}
-            known={
-              acquire.length
-                ? draftProof.rows.map(
-                    (row, i) =>
-                      !unproven(draftProof.rows, i) &&
-                      !unproven(resultProof.rows, i) &&
-                      row.armor !== null,
-                  )
-                : comparable(verified, pieces)
-            }
+            known={known}
           >
-            {draftProof.rows.some((r) => r.unverifiedDraftSlots.length) && (
-              <StatReasons rows={draftProof.rows} />
-            )}
+            {/* The table already says what the equipped gear is missing. */}
+            {draftProof.rows.some((r) =>
+              r.unverifiedDraftSlots.some(
+                (slot) => !r.unverifiedSlots.includes(slot),
+              ),
+            ) && <StatReasons rows={draftProof.rows} />}
           </BuildDiff>
-          {match.missing > 0 && (
-            <p className="negative">
-              Short: {deficits(match.stats, draft.targets).join(", ")}
-              {ranked &&
-                ". No legal set does better for your ranks" +
-                  (result.complete ? "." : " so far.")}
+          {ranked && match.missing > 0 && match === matches[0] && (
+            <p className="quiet">
+              {"No legal set does better for your ranks" +
+                (result.complete ? "." : " so far.")}
             </p>
           )}
           {moved.length > 0 && (
@@ -950,55 +1339,11 @@ export function Results({
               </li>
             ))}
           </ul>
-          {(gained.length > 0 || lost.length > 0) && (
-            <ul className="set-changes" role="list">
-              {gained.map((p) => (
-                <li key={p} className="positive">
-                  Gains {p}
-                </li>
-              ))}
-              {lost.map((p) => (
-                <li key={p} className="negative">
-                  Loses {p}
-                </li>
-              ))}
-            </ul>
-          )}
-          {acquire.length > 0 && (
-            <p className="quiet">
-              Bungie doesn’t say which set a Collections piece belongs to, so
-              the bonuses can differ once you have it.
-            </p>
-          )}
-          {!acquire.length &&
-            then.length > 0 &&
-            !gained.length &&
-            !lost.length && <p className="quiet">Set bonuses stay the same.</p>}
           {request.character && !request.character.startsWith("sample-") && (
             <p className="quiet">
               Estimated totals. Verify the active subclass, mods and energy in
               game.
             </p>
-          )}
-          {(modsLost > 0 || unpinned.length > 0 || replaced.length > 0) && (
-            <ul className="set-changes" role="list" aria-label="Draft changes">
-              {modsLost > 0 && (
-                <li className="negative">
-                  Using this changes or removes {modsLost} mod
-                  {modsLost === 1 ? "" : "s"} you chose in your draft.
-                </li>
-              )}
-              {replaced.map((i) => (
-                <li className="negative" key={i.slot}>
-                  Using this replaces {i.name}. {reasonNote[i.reason]}.
-                </li>
-              ))}
-              {unpinned.map((i) => (
-                <li className="negative" key={i.id}>
-                  Using this unpins {i.name}, which isn’t part of this result.
-                </li>
-              ))}
-            </ul>
           )}
           {searched}
           <div className="buttons sticky">
@@ -1018,7 +1363,7 @@ export function Results({
           </div>
         </section>
       )}
-      {!shown && searched}
+      {!trade && searched}
     </>
   );
 }

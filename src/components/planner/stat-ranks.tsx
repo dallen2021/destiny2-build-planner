@@ -1,11 +1,11 @@
 import type { KeyboardEvent } from "react";
 import { order } from "@/lib/planner/gear";
-import { STATS, type ArmorGoals } from "@/lib/planner/model";
+import { STATS, type ArmorGoals, type Draft } from "@/lib/planner/model";
 import { StatIcon } from "./parts";
 import { listed } from "./stat-check";
 
-const LEVELS = [0, 1, 2, 3, 4, 5, 6];
-const places = ["Not ranked", "1st", "2nd", "3rd", "4th", "5th", "6th"];
+export const LEVELS = [0, 1, 2, 3, 4, 5, 6];
+export const places = ["Not ranked", "1st", "2nd", "3rd", "4th", "5th", "6th"];
 
 export const hasRanks = ({ priorities }: Pick<ArmorGoals, "priorities">) =>
   !!priorities?.some(Boolean);
@@ -61,9 +61,41 @@ export function goalSentence(goals: ArmorGoals) {
     said[0] = "only " + said[0] + " counts";
   return capital(said.join(", then ")) + ".";
 }
-// The best ranked totals of a result, to tell options apart.
-export const rankedTotals = (stats: number[], goals: ArmorGoals) =>
-  (hasRanks(goals) ? rankTiers(goals).flat() : [goals.priority]).slice(0, 3);
+// The stats a search looks at first.
+export const rankedOrder = (goals: ArmorGoals) =>
+  hasRanks(goals) ? rankTiers(goals).flat() : [goals.priority];
+// The same order from the side of one stat. Without ranks, reaching the targets
+// comes before the one priority, which can also have a target.
+export function goalMeaning(
+  goals: ArmorGoals & Pick<Draft, "ranking">,
+  i: number,
+) {
+  const target = goals.targets[i];
+  const tier = rankTiers(goals).find((t) => t.some((j) => j === i));
+  if (tier) {
+    const peers = tier.filter((j) => j !== i).map((j) => STATS[j]);
+    return (
+      (maximized(goals, i)
+        ? "Goes as high as possible, up to 200."
+        : "Stops counting at " + target + ".") +
+      (peers.length ? " Equal with " + listed(peers) + "." : "")
+    );
+  }
+  if (hasRanks(goals))
+    return target
+      ? "Counts last. Stops counting at " + target + "."
+      : "Not counted.";
+  if (goals.priority !== i)
+    return target ? "Stops counting at " + target + "." : "Not counted.";
+  if (target)
+    return (
+      "Reaching " + target + " comes first. “After minimums, raise” is below."
+    );
+  return (goals.ranking ?? "stat") === "stat"
+    ? "Goes as high as possible, up to 200" +
+        (goals.targets.some(Boolean) ? ", after your targets." : ".")
+    : "Only decides between results that tie.";
+}
 
 export function RankBadge({ rank }: { rank: number }) {
   return rank > 0 ? (
@@ -83,10 +115,12 @@ export function RankPicker({
   index,
   value,
   onChange,
+  describedBy,
 }: {
   index: number;
   value: number;
   onChange: (rank: number) => void;
+  describedBy?: string;
 }) {
   const stat = STATS[index];
   function key(e: KeyboardEvent<HTMLElement>) {
@@ -106,6 +140,7 @@ export function RankPicker({
       className="ranks"
       role="radiogroup"
       aria-label={stat + " rank"}
+      aria-describedby={describedBy}
       onKeyDown={key}
     >
       {LEVELS.map((n) => (
