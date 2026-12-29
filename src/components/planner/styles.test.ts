@@ -14,6 +14,9 @@ it("names every destination in full on phones too", () => {
   const hidden = [...css.matchAll(/([^{}]+)\{[^{}]*display: none/g)];
   expect(hidden.some(([, rule]) => /nav \.short/.test(rule))).toBe(true);
   expect(hidden.some(([, rule]) => /nav \.long/.test(rule))).toBe(false);
+  // The two-word names wrap alike on narrow phones, whatever their length.
+  const narrow = css.split("@media (max-width: 374px)")[1].split("@media")[0];
+  expect(narrow).toMatch(/nav \.long \{\s*width: min-content;/);
 });
 
 it("styles each class in one stylesheet", () => {

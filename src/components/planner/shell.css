@@ -457,6 +457,9 @@ body:has(.planner) main {
     line-height: 1.15;
     white-space: normal;
   }
+  .planner .planner-top nav .long {
+    width: min-content;
+  }
 }
 @media (max-width: 720px) {
   .planner .wordmark {
