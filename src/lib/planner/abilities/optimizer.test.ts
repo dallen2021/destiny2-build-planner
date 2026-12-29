@@ -242,6 +242,15 @@ describe("verified fragment effects in the armor solver", () => {
       ...hunger,
       artifact: { artifactHash: artifact.hash, perkHashes: [perk] },
     };
+    const pending = withAbilityDraft(req.draft, { plan });
+    blocked(
+      {
+        ...req,
+        draft: pending,
+        abilitySource: abilitySource(inventory(), hero.id, pending),
+      },
+      /manual budget/,
+    );
     const draft = withAbilityDraft(req.draft, { plan, artifactPoints: 9 });
     const input = {
       ...req,

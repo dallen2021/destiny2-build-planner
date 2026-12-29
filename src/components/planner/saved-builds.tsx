@@ -626,6 +626,8 @@ function DraftCard({
   );
 }
 
+import { GameLoadouts } from "./game-loadouts";
+
 export function SavedBuilds({
   entries,
   items,
@@ -835,6 +837,16 @@ export function SavedBuilds({
         )}
       </div>
 
+      {!sample && (
+        <details className="saved-game-loadouts">
+          <summary>In-game loadouts · Read only</summary>
+          <GameLoadouts
+            characters={characters}
+            items={items}
+            partial={partial}
+          />
+        </details>
+      )}
       {readOnly && entries.length > 0 && (
         <p className={styles.note}>
           Saved builds can’t be changed right now. You can still open and export

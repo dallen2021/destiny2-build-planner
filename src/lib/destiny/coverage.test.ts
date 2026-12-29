@@ -1,0 +1,342 @@
+import { expect, it } from "vitest";
+import {
+  normalizeDestinyInventory as normalize,
+  type DestinyDefinitionBundle,
+  type DestinyItemDefinition,
+  type DestinyProfileResponse,
+} from "./inventory";
+import { materialCounts } from "./materials";
+import { itemSpace } from "./item-space";
+import { gearPower } from "./power";
+import { SAMPLE } from "../planner/sample";
+import { SLOTS, WEAPONS } from "../planner/model";
+
+const vault = 138197802,
+  account = 1469714392;
+const item = (
+  name: string,
+  bucketTypeHash: number,
+  itemType: number,
+  cap = 1,
+  kind = "Material",
+): DestinyItemDefinition => ({
+  displayProperties: { name },
+  inventory: { bucketTypeHash, maxStackSize: cap },
+  itemType,
+  itemTypeDisplayName: kind,
+});
+it("counts physical vault slots from the General bucket, preserves currencies and splits real stack locations", () => {
+  const defs: DestinyDefinitionBundle = {
+    buckets: {
+      [vault]: { hash: vault, location: 2, scope: 1, itemCount: 1300 },
+      [account]: { hash: account, location: 0, scope: 1 },
+      3313201758: { hash: 3313201758, location: 0, scope: 1 },
+    },
+    inventoryItems: {
+      1: item("Gun", 1498876634, 3),
+      1633854071: item("Dark Fragment", account, 0, 200, "Currency"),
+      3702027555: item("Spoils of Conquest", account, 0, 240, "Currency"),
+      3853748946: item("Enhancement Core", account, 0, 9999),
+      1277677855: item("Scout Report: EDZ", account, 9, 250, "Consumable"),
+      353704689: item("Ascendant Alloy", account, 0, 50),
+      1409366784: item("Burning Red", 3313201758, 19),
+      3298761640: item("Drop Pod Payback", 3683254069, 29),
+    },
+  };
+  const stack = (itemHash: number, quantity: number, bucketHash = account) => ({
+    itemHash,
+    quantity,
+    bucketHash,
+  });
+  const profile: DestinyProfileResponse = {
+    characters: { data: { one: { characterId: "one", classType: 2 } } },
+    characterInventories: {
+      data: {
+        one: {
+          items: [
+            { ...stack(3853748946, 3, 215593132), location: 4 },
+            stack(3298761640, 1, 3683254069),
+          ],
+        },
+      },
+    },
+    profileInventory: {
+      data: {
+        items: [
+          ...Array.from({ length: 1000 }, (_, n) => ({
+            ...stack(1, 1, vault),
+            itemInstanceId: String(n + 10),
+          })),
+          ...Array.from({ length: 4 }, () => stack(1277677855, 1, vault)),
+          ...Array.from({ length: 7 }, () => stack(1409366784, 1, 3313201758)),
+          stack(1633854071, 85),
+          stack(3702027555, 240),
+          stack(3853748946, 1200),
+          stack(353704689, 17),
+        ],
+      },
+    },
+    profileCurrencies: { data: { items: [stack(3702027555, 240)] } },
+  };
+  const data = normalize(profile, defs);
+  expect(data.vaultSummary).toEqual({ itemCount: 1004, capacity: 1300 });
+  expect(itemSpace(profile, defs.buckets).vault).toBe(296);
+  expect(data.items.filter((i) => i.location === "vault")).toHaveLength(1004);
+  expect(data.items.find((i) => i.name === "Burning Red")).toMatchObject({
+    kind: "mod",
+    location: "account",
+  });
+  expect(data.items.find((i) => i.name === "Drop Pod Payback")).toMatchObject({
+    kind: "finisher",
+    location: "carried",
+  });
+  const materials = materialCounts(data.items, data.characters);
+  expect(materials.map((i) => [i.item.name, i.quantity])).toEqual([
+    ["Ascendant Alloy", 17],
+    ["Dark Fragment", 85],
+    ["Enhancement Core", 1203],
+    ["Scout Report: EDZ", 4],
+    ["Spoils of Conquest", 240],
+  ]);
+  expect([...materials[2].locations]).toEqual([
+    ["Warlock Postmaster", 3],
+    ["Account", 1200],
+  ]);
+  expect(materials[3].item).toMatchObject({
+    location: "vault",
+    stackLimit: 250,
+  });
+  expect(materials[0].item.location).toBe("account");
+});
+it("explains Health and Grenade only when the three intrinsic rolls corroborate conditional tuning and armor masterwork", () => {
+  const hp = 392767087,
+    grenade = 1735777505,
+    melee = 4244567218,
+    w = 2996146975;
+  const plug = (
+    category: string,
+    statTypeHash: number,
+    value: number,
+    isConditionallyActive = false,
+  ) => ({
+    plug: { plugCategoryIdentifier: category },
+    investmentStats: [{ statTypeHash, value, isConditionallyActive }],
+  });
+  const defs: DestinyDefinitionBundle = {
+    inventoryItems: {
+      1: item("Luminopotent Cover", 3448274439, 2),
+      2: plug("armor_stats", w, 26),
+      3: plug("armor_stats", grenade, 25),
+      4: plug("armor_stats", melee, 20),
+      3122197216: plug(
+        "core.gear_systems.armor_tiering.plugs.tuning.mods",
+        hp,
+        1,
+        true,
+      ),
+      788990510: plug("v460.plugs.armor.masterworks", hp, 5, true),
+      5: plug("enhancements.v2_general", grenade, 5),
+    },
+  };
+  const rows = [hp, grenade, melee, w, 144602215, 1943323491];
+  const profile: DestinyProfileResponse = {
+    profileInventory: {
+      data: { items: [{ itemHash: 1, itemInstanceId: "11", state: 4 }] },
+    },
+    itemComponents: {
+      instances: {
+        data: { 11: { energy: { energyCapacity: 11, energyUsed: 10 } } },
+      },
+      sockets: {
+        data: {
+          11: {
+            sockets: [2, 3, 4, 3122197216, 788990510, 5].map((plugHash) => ({
+              plugHash,
+              isEnabled: true,
+              isVisible: plugHash > 4,
+            })),
+          },
+        },
+      },
+      stats: {
+        data: {
+          11: {
+            stats: Object.fromEntries(
+              [6, 30, 20, 26, 8, 8].map((value, n) => [rows[n], { value }]),
+            ),
+          },
+        },
+      },
+    },
+  };
+  const piece = () => normalize(profile, defs).armor[0];
+  expect(piece()).toMatchObject({
+    statTotal: 98,
+    inspector: { energy: { capacity: 11, used: 10 } },
+  });
+  expect(piece().stats.find((s) => s.hash === hp)).toMatchObject({
+    base: 0,
+    value: 6,
+    sources: [
+      [3, 1],
+      [4, 5],
+    ],
+  });
+  expect(piece().stats.find((s) => s.hash === grenade)).toMatchObject({
+    base: 25,
+    value: 30,
+    sources: [[5, 5]],
+  });
+  delete defs.inventoryItems[4];
+  expect(piece().stats.find((s) => s.hash === hp)?.sources).toBeUndefined();
+  expect(piece().statTotal).toBe(98);
+});
+it("reads only the installed tracker's exact objective per copy, and marks only an installed ornament", () => {
+  const defs: DestinyDefinitionBundle = {
+    inventoryItems: {
+      1: item("Mint Retrograde", 1498876634, 3),
+      2302094943: {
+        plug: {
+          plugCategoryIdentifier: "v400.plugs.weapons.masterworks.trackers",
+        },
+      },
+      2: { plug: { plugCategoryIdentifier: "weapon_tiering_tier5_skins" } },
+      833451310: {
+        itemCategoryHashes: [3124752623],
+        displayProperties: { name: "Achronal Mint Retrograde" },
+      },
+    },
+  };
+  const tracker = { plugHash: 2302094943, isEnabled: true, isVisible: true };
+  const p: DestinyProfileResponse = {
+    profileInventory: {
+      data: {
+        items: ["1", "2"].map((itemInstanceId) => ({
+          itemInstanceId,
+          itemHash: 1,
+        })),
+      },
+    },
+    itemComponents: {
+      sockets: {
+        data: {
+          1: { sockets: [tracker, { plugHash: 2 }] },
+          2: { sockets: [tracker, { plugHash: 833451310 }] },
+        },
+      },
+      reusablePlugs: {
+        data: { 1: { plugs: { 1: [{ plugItemHash: 833451310 }] } } },
+      },
+      plugObjectives: {
+        data: {
+          1: {
+            objectivesPerPlug: {
+              2302094943: [{ objectiveHash: 2579044636, progress: 12345 }],
+            },
+          },
+          2: {
+            objectivesPerPlug: {
+              2302094943: [{ objectiveHash: 74070459, progress: 123 }],
+            },
+          },
+        },
+      },
+    },
+  };
+  const [one, two] = normalize(p, defs).items;
+  expect(one.tracker).toEqual({
+    label: "Enemies Defeated",
+    index: 0,
+    count: 12345,
+  });
+  expect(one.ornament).toBeNull();
+  expect(two.tracker).toBeUndefined();
+  expect(two.ornament?.name).toBe("Achronal Mint Retrograde");
+  p.itemComponents!.plugObjectives!.disabled = true;
+  expect(normalize(p, defs).items[0].tracker).toBeUndefined();
+});
+it("keeps game loads scoped to each Guardian, with slot gaps, and drops disabled components", () => {
+  const profile: DestinyProfileResponse = {
+    characters: { data: { a: { characterId: "a" }, b: { characterId: "b" } } },
+    characterLoadouts: {
+      data: {
+        a: {
+          loadouts: [
+            { items: [] },
+            {
+              nameHash: 1,
+              items: [
+                { itemInstanceId: "0" },
+                { itemInstanceId: "9007199254740995" },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  };
+  const read = () =>
+    normalize(profile, {
+      inventoryItems: {},
+      loadoutNames: { 1: { name: "Support" } },
+    }).characters;
+  expect(read()[0].gameLoadouts).toEqual([
+    { slot: 2, name: "Support", gear: ["9007199254740995"], missing: 1 },
+  ]);
+  expect(read()[1].gameLoadouts).toBeUndefined();
+  profile.characterLoadouts!.disabled = true;
+  expect(read()[0].gameLoadouts).toBeUndefined();
+});
+it("maximizes a simultaneous outfit independently of reward power and floors the unequal eight-slot average", () => {
+  const hero = SAMPLE.characters[0];
+  let next = 0;
+  const make = (slot: number, power: number, exotic = false, other = false) => {
+    const id = String(++next);
+    return {
+      ...SAMPLE.items[0],
+      id,
+      itemInstanceId: id,
+      slotName: [...WEAPONS, ...SLOTS][slot],
+      kind: slot < 3 ? ("weapon" as const) : ("armor" as const),
+      power,
+      classType: other
+        ? (((hero.classType! + 1) % 3) as 0 | 1 | 2)
+        : hero.classType,
+      location: "vault" as const,
+      characterId: null,
+      isEquipped: false,
+      rarity: exotic ? "Exotic" : "Legendary",
+      state: { ...SAMPLE.items[0].state, canTransfer: true, canEquip: true },
+    };
+  };
+  const gear = [499, 490, 500, 500, 490, 500, 500, 500].map((p, s) =>
+    make(s, p),
+  );
+  gear.push(
+    make(0, 501, true),
+    make(1, 500, true),
+    make(3, 502, true),
+    make(4, 500, true),
+    make(5, 510, false, true),
+  );
+  const account = gearPower(gear),
+    user = gearPower(gear, hero);
+  expect([account.power, account.eighths, account.slots[5].delta]).toEqual([
+    501, 5, 9,
+  ]);
+  expect([user.power, user.eighths, user.slots[0].item?.power]).toEqual([
+    499, 7, 499,
+  ]);
+  expect(user.slots.map((s) => s.item?.power)).toEqual([
+    499, 500, 500, 500, 500, 500, 500, 500,
+  ]);
+  expect(gearPower(gear.slice(0, 7)).power).toBeNull();
+  const mail = {
+    ...make(6, 520),
+    location: "postmaster" as const,
+    characterId: hero.id,
+  };
+  expect(gearPower([...gear, mail], hero).slots[6].item).toBe(mail);
+  mail.state.missingEquipUnlock = true;
+  expect(gearPower([...gear, mail], hero).slots[6].item?.power).toBe(500);
+});

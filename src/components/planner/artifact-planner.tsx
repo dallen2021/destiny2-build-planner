@@ -1,4 +1,10 @@
 import { useId, useRef, type MouseEvent } from "react";
+import { abilityCatalog as catalog } from "@/lib/planner/abilities";
+import {
+  artifactByHash,
+  slotted,
+  socketLayout,
+} from "@/lib/planner/abilities/socket-artifacts";
 import { Check, LockKeyhole, Minus, Plus, Sparkles } from "lucide-react";
 import {
   editPlan,
@@ -6,12 +12,7 @@ import {
   type ArtifactPreview,
   type Recommendation,
 } from "@/lib/planner/abilities";
-import {
-  artifact as definition,
-  describe,
-  snapshot,
-  withArtifact,
-} from "./ability-view";
+import { describe, snapshot, withArtifact } from "./ability-view";
 import {
   Effects,
   EvidenceIcons,
@@ -27,7 +28,11 @@ const count = (n: number, one: string) => n + " " + one + (n === 1 ? "" : "s");
 // Removing a pick always works, so a plan can be repaired from any state.
 function whyNot(perk: Perk, tier: Tier, preview: ArtifactPreview) {
   if (perk.selected) return "";
+  if (preview.budget === null) return "Enter total points first";
+  if (perk.state === "no-slot") return "No compatible slot left for this group";
   if (perk.state === "hidden") return "Not available on this artifact";
+  if (perk.state === "invalid")
+    return "Resolve the existing artifact conflicts first";
   if (tier.shortfall)
     return "Pick " + tier.shortfall + " more in earlier tiers";
   return preview.remaining !== null && preview.remaining <= 0
@@ -101,11 +106,13 @@ function CurrentPicks({ board, label }: { board: Board; label: string }) {
   return active ? (
     <button
       className="text-link"
-      onClick={() =>
-        board.apply(
-          { ...board.plan, artifact: active },
-          "Your current artifact picks are in the plan.",
-        )
+      onClick={
+        board.useCurrent ??
+        (() =>
+          board.apply(
+            { ...board.plan, artifact: active },
+            "Your current artifact picks are in the plan.",
+          ))
       }
     >
       {label}
@@ -126,6 +133,8 @@ export function ArtifactBoard({
   const preview = evaluation.artifact;
   const head = useRef<HTMLHeadingElement>(null);
   const progress = board.context.artifactProgress;
+  const definition = preview && artifactByHash(preview.artifactHash);
+  const layout = preview && socketLayout(preview.artifactHash);
   if (!preview || !definition)
     return (
       <p className="negative">
@@ -133,16 +142,99 @@ export function ArtifactBoard({
           ? "This plan is for another artifact than the one you have now. "
           : "This plan’s artifact isn’t in the catalog. Reset the plan to continue."}
         <CurrentPicks board={board} label="Use my current artifact" />
+        {progress &&
+          plan.artifact &&
+          artifactByHash(plan.artifact.artifactHash) && (
+            <button
+              type="button"
+              className="text-link"
+              onClick={() => board.simulation?.(true)}
+            >
+              Review as a simulation
+            </button>
+          )}
       </p>
     );
+  const simulated = board.context.simulateArtifact;
   const active = progress?.active.perkHashes ?? [];
   const picks = plan.artifact?.perkHashes ?? [];
   const differs =
-    active.length > 0 &&
-    (active.length !== picks.length || active.some((h) => !picks.includes(h)));
+    !!progress &&
+    (simulated ||
+      active.length !== picks.length ||
+      active.some((h) => !picks.includes(h)));
   const { pointsUsed, remaining, budget } = preview;
+  const slots = layout?.slots.filter(
+    (s) =>
+      simulated || !progress?.enabled || progress.enabled.includes(s.index),
+  );
+  const manual = simulated || !progress;
+  const overTemplate =
+    manual && slots && board.points != null && board.points > slots.length;
   return (
     <div className="artifact-board">
+      <div className="artifact-mode">
+        <div>
+          <b>
+            {layout
+              ? manual
+                ? "Manual simulation"
+                : "Equipped artifact"
+              : "Legacy unlocks · five-tier system"}
+          </b>
+          <small>{board.syncNote}</small>
+        </div>
+        {manual && (
+          <label>
+            Planning template
+            <select
+              value={definition.hash}
+              disabled={picks.length > 0}
+              onChange={(e) =>
+                board.apply(
+                  {
+                    ...plan,
+                    artifact: {
+                      artifactHash: Number(e.target.value),
+                      perkHashes: [],
+                    },
+                  },
+                  "Planning template changed.",
+                )
+              }
+            >
+              <optgroup label="Socketed artifacts">
+                {slotted.map((d) => (
+                  <option key={d.hash} value={d.hash}>
+                    {d.name}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Legacy · five tiers">
+                {Object.values(catalog.artifacts).map((d) => (
+                  <option key={d.hash} value={d.hash}>
+                    {d.name} · Legacy
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+            {!!picks.length && <small>Clear picks to switch templates.</small>}
+          </label>
+        )}
+        {(progress || simulated) && board.simulation && (
+          <button
+            type="button"
+            className="text-link"
+            onClick={() => board.simulation?.(!simulated)}
+          >
+            {simulated
+              ? progress
+                ? "Use synced budget"
+                : "Exit simulation"
+              : "Simulate a different budget"}
+          </button>
+        )}
+      </div>
       <div className="artifact-head">
         <Glyph icon={definition.icon} name={definition.name} />
         <div>
@@ -151,16 +243,20 @@ export function ArtifactBoard({
             {definition.name}
           </h3>
           <p className="quiet">
-            {progress
-              ? "Your points and active perks are from your last sync. Picks here are only a plan and change nothing in game."
-              : "This is a simulation. It isn’t connected to your account, so it doesn’t show your unlocks or prove this artifact is still active."}
+            {simulated
+              ? "Manual simulation · the budget and unlocked choices can exceed your current account."
+              : progress
+                ? layout
+                  ? "Available sockets and installed perks from your last sync. Changes here stay in this plan."
+                  : "Legacy points and active perks from your last sync. Separate from equipped artifact sockets."
+                : "This simulation isn’t connected to your account. Try a future budget using a known layout. Future perks and rules may differ."}
           </p>
         </div>
-        {!progress && <PointsField board={board} />}
+        {(!progress || simulated) && <PointsField board={board} />}
         <dl className="artifact-points">
-          {progress && (
+          {progress && !manual && (
             <div>
-              <dt>Your points</dt>
+              <dt>{layout ? "Slots" : "Your points"}</dt>
               <dd>{progress.artifactPoints}</dd>
             </div>
           )}
@@ -195,6 +291,7 @@ export function ArtifactBoard({
         )}
       </div>
       {progress &&
+        !simulated &&
         board.points !== undefined &&
         board.points !== progress.artifactPoints && (
           <p className="hint">
@@ -202,14 +299,40 @@ export function ArtifactBoard({
             Your account has {progress.artifactPoints} now, so that counts here.
           </p>
         )}
-      {budget === null && (
-        <p className="hint">
-          Enter your total points, including spent ones, to check the budget and
-          get artifact advice. You can try picks without it.
+      {overTemplate && (
+        <p className="hint" role="status">
+          This template has {slots.length} sockets. The effective budget is{" "}
+          {budget}.
         </p>
       )}
-      <div className="tiers">
-        {preview.tiers.map((tier) => {
+      {slots && (
+        <div className="artifact-capacity" aria-label="Planned socket capacity">
+          {slots.map((s, i) => (
+            <i
+              key={s.index}
+              data-filled={i < pointsUsed || undefined}
+              data-off={budget == null || i >= budget || undefined}
+            />
+          ))}
+          <span>
+            {budget == null
+              ? "Budget unknown"
+              : pointsUsed + " / " + budget + " planned"}{" "}
+            · {slots.length} sockets
+          </span>
+        </div>
+      )}
+      {budget === null && (
+        <p className="hint">
+          {picks.length > 0 && (
+            <strong>{picks.length} unverified picks retained. </strong>
+          )}
+          Enter your total points, including spent ones, to check the budget and
+          get artifact advice. Picks stay on hold until a budget is available.
+        </p>
+      )}
+      <div className="tiers" data-socketed={layout ? true : undefined}>
+        {preview.tiers.map((tier, group) => {
           const picked = tier.perks.filter((p) => p.selected).length;
           return (
             <section
@@ -226,11 +349,14 @@ export function ArtifactBoard({
                   {tier.title}
                 </h4>
                 <span>
-                  {tier.shortfall
-                    ? "Locked · " + tier.shortfall + " more needed"
-                    : tier.required
-                      ? "Opened by " + tier.required + " picks"
-                      : "Always open"}
+                  {slots
+                    ? slots.filter((s) => s.group >= group).length +
+                      " compatible slots"
+                    : tier.shortfall
+                      ? "Locked · " + tier.shortfall + " more needed"
+                      : tier.required
+                        ? "Opened by " + tier.required + " picks"
+                        : "Always open"}
                 </span>
                 {picked > 0 && <b>{picked} picked</b>}
               </header>
@@ -416,4 +542,6 @@ export function PerkDetail({
   );
 }
 export const pointsText = ({ pointsUsed, budget }: ArtifactPreview) =>
-  budget === null ? count(pointsUsed, "pick") : pointsUsed + " of " + budget;
+  budget === null
+    ? count(pointsUsed, "pick") + " · budget unknown"
+    : pointsUsed + " of " + budget;

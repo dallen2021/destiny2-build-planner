@@ -62,6 +62,8 @@ export type Catalog = {
 };
 export type ArtifactPlan = { artifactHash: number; perkHashes: number[] };
 export type ArtifactProgress = {
+  /** Actual available socket indices. Absent for legacy progressions. */
+  enabled?: number[];
   active: ArtifactPlan;
   artifactPoints: number;
   visible: number[];
@@ -85,11 +87,14 @@ export type AbilityPlan = {
 };
 /** User choices only. Live account evidence belongs to the current refresh. */
 export type AbilityDraft = {
+  /** Explicit future planning only. Legacy points never opt in. */
+  simulateArtifact?: true;
   plan: AbilityPlan;
   /** Optional total point budget for a simulation, never copied from Bungie. */
   artifactPoints?: number;
 };
 export type AbilityContext = {
+  simulateArtifact?: true;
   characterClass?: GuardianClass;
   /** Selected draft items only, never the entire inventory. */
   gear?: readonly Item[];
@@ -120,6 +125,7 @@ export type Issue = {
     | "duplicate-perk"
     | "tier-locked"
     | "invalid-budget"
+    | "artifact-slots"
     | "over-budget";
   index?: number;
   hash?: number;

@@ -1,3 +1,4 @@
+import { Tier } from "./marks";
 import {
   useEffect,
   useEffectEvent,
@@ -114,6 +115,13 @@ function Art({ item }: { item: Item }) {
     );
   return (
     <div className="art-frame">
+      {item.kind === "weapon" && item.ornament?.icon && (
+        <GameImage
+          path={item.ornament.icon}
+          className="ornament-symbol"
+          alt={item.ornament.name + " installed"}
+        />
+      )}
       <GameImage
         className="detail-art"
         path={item.art}
@@ -507,6 +515,18 @@ export function Inspector({
                 <div>
                   <h1>{item.name}</h1>
                   <div className="specs">
+                    {!!item.gearTier && (
+                      <span className="spec">
+                        <Tier item={item} />
+                        Tier {item.gearTier}
+                      </span>
+                    )}
+                    {item.tracker && (
+                      <span className="spec tracker-reading">
+                        {item.tracker.label} ·{" "}
+                        {item.tracker.count.toLocaleString("en")}
+                      </span>
+                    )}
                     {item.damageType.name && (
                       <span className="spec">
                         <ElementIcon item={item} />

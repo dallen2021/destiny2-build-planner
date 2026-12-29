@@ -137,7 +137,9 @@ export const canPair = (a: Item, b: Item) =>
 // Consumables and modifications belong to the account. Bungie returns them with
 // the vault, but they take no vault space.
 const accountBuckets = new Set([1469714392, 3313201758]);
-export const inAccount = (i: Item) => accountBuckets.has(i.bucketHash ?? 0);
+export const inAccount = (i: Item) =>
+  i.location === "account" ||
+  (i.location === "vault" && accountBuckets.has(i.bucketHash ?? 0));
 export function whereabouts(item: Item, identify: (i: Item) => string) {
   if (inAccount(item)) return "Account";
   const place = identify(item);

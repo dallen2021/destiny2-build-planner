@@ -41,11 +41,14 @@ export type Board = {
   // What unedited slots are compared with when nothing is verified.
   start: AbilityPlan | null;
   points?: number;
+  syncNote?: string;
+  useCurrent?: () => void;
   context: AbilityContext;
   evaluation: Evaluation;
   find: Lookup;
   apply: (plan: AbilityPlan, said: string) => void;
   // Digits typed after the first one belong to the same change.
+  simulation?: (on: boolean) => void;
   setPoints: (points?: number, typing?: "first" | "more") => void;
   undo?: () => void;
 };

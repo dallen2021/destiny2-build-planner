@@ -110,6 +110,8 @@ let items: Item[];
 let narrow = false;
 let version = SAMPLE.manifestVersion;
 let progress: ArtifactProgress | undefined;
+let partialArtifact = false;
+let mintedAt: string | undefined;
 // The page stays in the document behind the ability screen.
 const buttons = () =>
   Array.from(
@@ -150,6 +152,16 @@ const tab = (name: string) =>
       .find((t) => t.textContent!.startsWith(name))!
       .click(),
   );
+async function legacyTemplate() {
+  const select = document.querySelector<HTMLSelectElement>(
+    ".artifact-mode select",
+  )!;
+  await act(async () => {
+    select.value = "2894222926";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(screen()).toContain("Legacy unlocks");
+}
 async function type(selector: string, value: string) {
   const input = document.querySelector<HTMLInputElement>(selector)!;
   await act(async () => {
@@ -209,6 +221,8 @@ beforeEach(() => {
   narrow = false;
   version = SAMPLE.manifestVersion;
   progress = undefined;
+  partialArtifact = false;
+  mintedAt = undefined;
   vi.stubGlobal("matchMedia", (query: string) =>
     Object.assign(new EventTarget(), {
       matches: narrow && query.includes("940px"),
@@ -226,7 +240,8 @@ beforeEach(() => {
       membershipId: "1000",
       membershipType: 3,
       loadoutItems: [],
-      partial: false,
+      partial: partialArtifact,
+      mintedAt,
       manifestMissingDefinitionCount: 0,
       fetchedAt: new Date(0).toISOString(),
     }),
@@ -420,6 +435,7 @@ describe("the subclass editor", () => {
     expect(document.querySelector(".ability-sheet")).toBeNull();
     expect(status()).toContain("Fragments 5 of 4");
     await tab("Artifact");
+    await legacyTemplate();
     await type(".points-field input", "3");
     await press(/^Anti-Barrier Hand Cannon/);
     await press("Pick for 1 point");
@@ -525,6 +541,7 @@ describe("the artifact", () => {
   async function three() {
     await start(prismaticHunter());
     await tab("Artifact");
+    await legacyTemplate();
     await type(".points-field input", "4");
     for (const p of ["Hand Cannon", "Sniper Rifle"])
       await press("Pick Anti-Barrier " + p);
@@ -533,6 +550,7 @@ describe("the artifact", () => {
   it("opens a tier with enough picks and keeps picks when it locks again", async () => {
     await start(prismaticHunter());
     await tab("Artifact");
+    await legacyTemplate();
     const charge = /^(Pick|Remove) Gravitic-Voltaic Charge/;
     expect(button(charge).ariaDisabled).toBe("true");
     await type(".points-field input", "4");
@@ -587,6 +605,7 @@ describe("the artifact", () => {
   it("doesn't call a perk useless because the points ran out", async () => {
     await start(prismaticHunter());
     await tab("Artifact");
+    await legacyTemplate();
     await type(".points-field input", "1");
     await press("Pick Overload Pulse Rifle");
     await press(/^Anti-Barrier Hand Cannon/);
@@ -1325,5 +1344,144 @@ describe("a plan next to the rest of the planner", () => {
     await press("What’s missing");
     expect(screen()).toContain("isn’t in this sync");
     expect(screen()).toContain("no reading from your equipped legs");
+  });
+});
+
+describe("socketed artifact budgets", () => {
+  const worn = () => wearing(subclass(gunslinger, hunter, fiveFragments));
+  it("defaults to equipped Tablet of Ruin, enforces the slot groups and offers explicit future planning", async () => {
+    const { socketLayout } =
+      await import("@/lib/planner/abilities/socket-artifacts");
+    const d = socketLayout(3821685388)!;
+    const [a, b, c] = d.tiers.map((t) => t.perks);
+    const picks = [a[0], a[1], b[0], b[1], b[2], c[0], c[1]];
+    progress = {
+      artifactPoints: 7,
+      active: { artifactHash: d.hash, perkHashes: picks.map((p) => p.hash) },
+      visible: d.tiers.flatMap((t) => t.perks.map((p) => p.hash)),
+      enabled: [0, 1, 2, 3, 4, 5, 6],
+    };
+    await start(worn());
+    await tab("Artifact");
+    expect(screen()).toContain("Tablet of Ruin");
+    expect(screen()).toContain("7 / 7 planned");
+    expect(document.querySelectorAll(".tier li[data-picked]")).toHaveLength(7);
+    expect(button(new RegExp("^Pick " + a[2].name)).ariaDisabled).toBe("true");
+    await press("Remove " + a[0].name);
+    expect(button(new RegExp("^Pick " + c[2].name)).ariaDisabled).toBe("true");
+    expect(button("Pick " + a[2].name).ariaDisabled).toBeNull();
+    await press("Simulate a different budget");
+    await type(".points-field input", "3");
+    expect(screen()).toContain("6 perks picked with 3 points");
+    expect(kept().simulateArtifact).toBe(true);
+    await type(".points-field input", "17");
+    expect(screen()).toContain("effective budget is 7");
+    await press("Use my current picks");
+    expect(screen()).toContain("7 / 7 planned");
+    expect(kept().simulateArtifact).toBeUndefined();
+  });
+  it("holds additions when unknown, enables manual planning, and never permits one more", async () => {
+    await start(worn());
+    await tab("Artifact");
+    const first = () =>
+      document.querySelector<HTMLButtonElement>(
+        ".tier button[aria-label^='Pick ']",
+      )!;
+    expect(document.querySelectorAll(".tier")).toHaveLength(3);
+    expect(first().ariaDisabled).toBe("true");
+    await act(async () => first().click());
+    expect(find("Pick for 1 point")).toBeUndefined();
+    await type(".points-field input", "1");
+    expect(first().ariaDisabled).toBeNull();
+    await act(async () => first().click());
+    expect(first().ariaDisabled).toBe("true");
+    expect(text(".artifact-capacity")).toContain("1 / 1");
+  });
+  it("does not accept progression from an incomplete snapshot as current", async () => {
+    partialArtifact = true;
+    progress = reportedArtifact(12, firstPerk.hash);
+    await start(worn());
+    await tab("Artifact");
+    expect(screen()).toContain("Incomplete inventory");
+    expect(screen()).toContain("Budget unknown");
+    expect(document.querySelectorAll(".tier li[data-picked]")).toHaveLength(0);
+  });
+  it("flags repeated snapshots and rejects older budgets without losing edited picks", async () => {
+    mintedAt = "2026-10-20T10:10:50Z";
+    progress = reportedArtifact(3, firstPerk.hash);
+    await start(worn());
+    await tab("Artifact");
+    await press("Pick " + secondPerk.name);
+    await back();
+    await refresh(worn());
+    await press(/^Subclass · /);
+    await tab("Artifact");
+    expect(screen()).toContain("repeated this snapshot");
+    expect(status()).toContain("Artifact 2 of 3");
+    await back();
+    mintedAt = "2026-10-20T10:10:49Z";
+    progress = reportedArtifact(1);
+    await refresh(worn());
+    await press(/^Subclass · /);
+    await tab("Artifact");
+    expect(screen()).toContain("older snapshot");
+    expect(status()).toContain("Artifact unverified");
+    expect(document.querySelectorAll(".tier li[data-picked]")).toHaveLength(2);
+    expect(
+      document
+        .querySelector(".tier button[aria-label^='Pick ']")
+        ?.getAttribute("aria-disabled"),
+    ).toBe("true");
+  });
+  it("syncs an artifact into a subclass-only saved plan without editing it", async () => {
+    const value = { plan: createPlan(gunslinger) };
+    localStorage.setItem(legacyKey, JSON.stringify(value));
+    progress = reportedArtifact(3, firstPerk.hash);
+    await start(worn(), false);
+    await until(() => find(/^Subclass · .* · Planned/));
+    await press(/^Subclass · /);
+    await tab("Artifact");
+    expect(status()).toContain("Artifact 1 of 3");
+    expect(kept()).toBeNull();
+    expect(localStorage.getItem(legacyKey)).toBe(JSON.stringify(value));
+    await press("Clear picks");
+    expect(status()).toContain("Artifact 0 of 3");
+    expect(kept().plan.artifact.perkHashes).toEqual([]);
+    await act(async () => root.unmount());
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await start(worn(), false);
+    await until(() => find(/^Subclass · .* · Planned/));
+    await press(/^Subclass · /);
+    await tab("Artifact");
+    expect(status()).toContain("Artifact 0 of 3");
+    await press("Use my current picks");
+    expect(status()).toContain("Artifact 1 of 3");
+  });
+  it("retains a 17-pick legacy plan as unverified, and permits repair only", async () => {
+    const perkHashes = definition.tiers
+      .flatMap((t) => t.perks.map((p) => p.hash))
+      .slice(0, 17);
+    localStorage.setItem(
+      legacyKey,
+      JSON.stringify({
+        plan: {
+          ...createPlan(gunslinger),
+          artifact: { artifactHash: definition.hash, perkHashes },
+        },
+      }),
+    );
+    await start(worn(), false);
+    await until(() => find(/^Subclass · .* · Planned/));
+    await press(/^Subclass · /);
+    await tab("Artifact");
+    expect(screen()).toContain("17 unverified picks retained");
+    expect(screen()).toContain("Legacy unlocks");
+    const add = document.querySelectorAll<HTMLButtonElement>(
+      ".tier button[aria-label^='Pick ']",
+    );
+    expect(add.length).toBeGreaterThan(0);
+    expect([...add].every((b) => b.ariaDisabled === "true")).toBe(true);
+    await press("Remove " + firstPerk.name);
+    expect(document.querySelectorAll(".tier li[data-picked]")).toHaveLength(16);
   });
 });
