@@ -144,9 +144,9 @@
   isolation: isolate;
   display: flex;
   align-items: center;
-  gap: 11px;
-  min-height: 56px;
-  padding: 8px 16px;
+  gap: 12px;
+  min-height: 68px;
+  padding: 10px 16px;
   overflow: hidden;
   border-bottom: 1px solid var(--line);
   background: #0d131c;
@@ -167,31 +167,52 @@
   z-index: -1;
   background: linear-gradient(90deg, #0a0f17eb 45%, #0a0f1799);
 }
-.library .crest {
+.library .symbol {
   display: grid;
   flex: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
   color: var(--gold);
 }
-.library .who {
-  display: grid;
-  min-width: 0;
-  line-height: 1.3;
+.library .symbol img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
-.library .who b {
-  font-size: 14px;
+.library .symbol svg {
+  width: 34px;
+  height: auto;
+}
+.library .who {
+  min-width: 0;
+}
+.library .who h3 {
+  color: var(--paper);
+  font-size: 18px;
   font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 .library .who small {
-  overflow: hidden;
-  color: var(--soft);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: block;
+  margin-top: 2px;
+  color: #d5dce6;
+  font-size: 13px;
+  line-height: 1.3;
 }
-.library .badge {
-  margin-left: auto;
-  flex: none;
-  padding: 3px 9px;
+
+.library .meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 10px 16px;
+  color: var(--soft);
+  font-size: 12.5px;
+}
+.library .meta b {
+  padding: 2px 8px;
   border-radius: 2px;
   background: var(--gold);
   color: #211a11;
@@ -199,40 +220,54 @@
   font-weight: 640;
 }
 
-.library .heading {
-  padding: 14px 16px 12px;
+.library .leads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 0 16px 10px;
 }
-.library .heading h3 {
-  color: var(--paper);
-  font-size: 17px;
+.library .lead {
+  display: flex;
+  flex: 1 1 calc(50% - 6px);
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.library .lead > span:first-child {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+}
+.library .named {
+  display: grid;
+  min-width: 0;
+  line-height: 1.25;
+}
+.library .named strong {
+  font-size: 13.5px;
   font-weight: 600;
-  line-height: 1.3;
   overflow-wrap: anywhere;
 }
-.library .heading small {
-  display: block;
-  margin-top: 3px;
+.library .named small {
   color: var(--soft);
   font-size: 12px;
 }
-
 .library .gear {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 46px)) 7px repeat(
-      5,
-      minmax(0, 46px)
-    );
-  gap: 5px;
-  padding: 0 16px 14px;
-}
-/* Leaves a gap between the three weapons and five armor pieces. */
-.library .tile:nth-child(4) {
-  grid-column-start: 5;
+  display: flex;
+  gap: 7px;
+  padding: 0 16px 12px;
 }
 .library .tile {
   position: relative;
+  flex: 0 1 44px;
   min-width: 0;
   aspect-ratio: 1;
+}
+/* A gap between the weapons and the armor. */
+.library .tile[data-weapon] + .tile:not([data-weapon]) {
+  margin-left: 7px;
 }
 .library .tile > span:first-child {
   display: grid;
@@ -240,17 +275,25 @@
   width: 100%;
   height: 100%;
 }
-.library .tile svg {
+.library :is(.tile, .lead) svg {
   width: 48%;
   height: auto;
 }
 .library .tile .empty {
   border: 1px dashed #ffffff30;
 }
-.library .tile .missing {
+.library :is(.tile, .lead) .missing {
   border: 1px dashed #ffc599;
   background: #332719;
   color: #ffc599;
+}
+.library .summary {
+  padding: 0 16px 14px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.library .summary span {
+  display: block;
 }
 
 .library .warning {
@@ -376,6 +419,10 @@
   }
 }
 @media (max-width: 380px) {
+  /* Two names side by side would break inside words. */
+  .library .lead {
+    flex-basis: 100%;
+  }
   .library .actions {
     flex-wrap: wrap;
   }

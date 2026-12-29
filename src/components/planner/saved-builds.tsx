@@ -16,6 +16,7 @@ import type { SavedBuildsProps } from "./saved-builds-props";
 import type { CharacterSummary } from "@/lib/destiny/inventory";
 import {
   SLOTS,
+  WEAPONS,
   armorBaseline,
   armorGoalStatus,
   armorProjection,
@@ -26,7 +27,7 @@ import {
   type LibraryEntry,
 } from "@/lib/planner/model";
 import { itemStates } from "@/lib/planner/gear";
-import { ClassIcon, Icon, Modal } from "./parts";
+import { ClassIcon, GameImage, Icon, Modal } from "./parts";
 import { comparableToEquipped, listed } from "./stat-check";
 import { readAbilityDraft } from "@/lib/planner/abilities/records";
 import { BuildDiff } from "./optimize";
@@ -39,6 +40,13 @@ import {
   type Gear,
   type GearState,
 } from "./build-check";
+import {
+  gearSummary,
+  goalSummary,
+  savedSubclass,
+  splitGear,
+} from "./build-signature";
+import { useAbilityChunk } from "./use-abilities";
 import { ImportBuilds, type ImportFile } from "./import-builds";
 import { MAX_FILE, readBuilds, type BuildFile } from "./library-file";
 import styles from "./saved-builds.module.css";
@@ -74,7 +82,7 @@ function Emblem({ path }: { path: string }) {
 const noteFor = (state: GearState) =>
   (reasonNote as Partial<Record<GearState, string>>)[state];
 
-function GearTile({ gear }: { gear: Gear }) {
+function GearTile({ gear, lead }: { gear: Gear; lead?: boolean }) {
   const { slot, name, item, state } = gear;
   const missing = !item && state !== "empty";
   const note = noteFor(state);
@@ -85,12 +93,22 @@ function GearTile({ gear }: { gear: Gear }) {
     (note ? " (" + note.toLowerCase() + ")" : "") +
     (item ? " · " + itemStates(item) : "");
   return (
-    <li className={styles.tile} title={label}>
+    <li
+      className={lead ? styles.lead : styles.tile}
+      data-weapon={WEAPONS.includes(slot) || undefined}
+      title={label}
+    >
       {item ? (
         <Icon key={item.id} item={item} small />
       ) : (
         <span className={missing ? styles.missing : styles.empty}>
           {missing && <CircleQuestionMark aria-hidden="true" />}
+        </span>
+      )}
+      {lead && (
+        <span className={styles.named} aria-hidden="true">
+          <strong>{name}</strong>
+          <small>{slot.replace(" Weapons", "")}</small>
         </span>
       )}
       <span className={styles.hidden}>{label}</span>
@@ -349,29 +367,25 @@ function Preview({
   );
 }
 
-function BuildCard({
-  entry,
-  gear,
-  character,
-  active,
-  readOnly,
-  onPreview,
-  onOpen,
-  onDelete,
-  onExport,
-}: {
+type Card = {
   entry: LibraryEntry;
   gear: Gear[];
+  exotics: Gear[];
+  rest: Gear[];
+  subclass: ReturnType<typeof savedSubclass>;
   character?: CharacterSummary;
-  active: boolean;
-  readOnly: boolean;
-  onPreview: () => void;
-  onOpen: () => void;
-  onDelete: () => void;
-  onExport: () => void;
+};
+
+// What a build is, for its card. The title labels the card.
+function BuildFace({
+  card: { entry, gear, exotics, rest, subclass, character },
+  title,
+  tags,
+}: {
+  card: Card;
+  title: string;
+  tags: string[];
 }) {
-  const title = useId();
-  const name = entry.draft.name;
   const late = gear.filter((g) => g.state === "pending");
   const missing = gear.filter((g) => g.state === "missing");
   // The header says when the Guardian is gone.
@@ -380,13 +394,7 @@ function BuildCard({
       noteFor(g.state) && !["pending", "missing", "guardian"].includes(g.state),
   );
   return (
-    <li
-      className={styles.card}
-      data-build={entry.id}
-      data-active={active || undefined}
-      aria-labelledby={title}
-      tabIndex={-1}
-    >
+    <>
       <div className={styles.guardian}>
         {character?.emblemBackgroundPath && (
           <Emblem
@@ -394,30 +402,55 @@ function BuildCard({
             path={character.emblemBackgroundPath}
           />
         )}
-        <span className={styles.crest}>
-          {character ? (
-            <ClassIcon cls={character.classType} />
-          ) : (
-            <CircleQuestionMark size={22} aria-hidden="true" />
-          )}
+        <span className={styles.symbol} aria-hidden="true">
+          <GameImage
+            path={subclass.icon}
+            fallback={
+              character ? (
+                <ClassIcon cls={character.classType} />
+              ) : (
+                <CircleQuestionMark size={24} />
+              )
+            }
+          />
         </span>
-        <span className={styles.who}>
-          <b>{character?.className ?? "Guardian not found"}</b>
-          {entry.subclass && <small>{entry.subclass}</small>}
-        </span>
-        {active && <span className={styles.badge}>In planner</span>}
+        <div className={styles.who}>
+          <h3 id={title}>{entry.draft.name}</h3>
+          <small>
+            {[character?.className ?? "Guardian not found", subclass.name]
+              .filter(Boolean)
+              .join(" · ")}
+          </small>
+        </div>
       </div>
 
-      <div className={styles.heading}>
-        <h3 id={title}>{name}</h3>
-        <small>{savedDate(entry.saved)}</small>
-      </div>
+      <p className={styles.meta}>
+        {tags.map((tag) => (
+          <b key={tag}>{tag}</b>
+        ))}
+        <span>{savedDate(entry.saved)}</span>
+      </p>
 
-      <ul className={styles.gear} role="list" aria-label="Saved gear">
-        {gear.map((g) => (
+      {exotics.length > 0 && (
+        <ul className={styles.leads} role="list" aria-label="Exotics">
+          {exotics.map((g) => (
+            <GearTile key={g.slot} gear={g} lead />
+          ))}
+        </ul>
+      )}
+      <ul
+        className={styles.gear}
+        role="list"
+        aria-label={exotics.length > 0 ? "Other saved gear" : "Saved gear"}
+      >
+        {rest.map((g) => (
           <GearTile key={g.slot} gear={g} />
         ))}
       </ul>
+
+      <p className={styles.summary}>
+        <span>{goalSummary(entry.draft)}</span> <span>{gearSummary(gear)}</span>
+      </p>
 
       {late.length > 0 && (
         <p className={styles.warning} data-pending="">
@@ -450,7 +483,43 @@ function BuildCard({
           </span>
         </p>
       )}
+    </>
+  );
+}
 
+function BuildCard({
+  card,
+  active,
+  readOnly,
+  onPreview,
+  onOpen,
+  onDelete,
+  onExport,
+}: {
+  card: Card;
+  active: boolean;
+  readOnly: boolean;
+  onPreview: () => void;
+  onOpen: () => void;
+  onDelete: () => void;
+  onExport: () => void;
+}) {
+  const title = useId();
+  const { id, draft } = card.entry;
+  const { name } = draft;
+  return (
+    <li
+      className={styles.card}
+      data-build={id}
+      data-active={active || undefined}
+      aria-labelledby={title}
+      tabIndex={-1}
+    >
+      <BuildFace
+        card={card}
+        title={title}
+        tags={active ? ["In planner"] : []}
+      />
       <div className={styles.actions}>
         <button
           type="button"
@@ -527,26 +596,36 @@ export function SavedBuilds({
     () => ({ items, characters, partial, manifestMissingDefinitionCount }),
     [items, characters, partial, manifestMissingDefinitionCount],
   );
+  // Only for planned subclasses that the inventory doesn’t have.
+  const unnamed = useMemo(
+    () => entries.some((e) => savedSubclass(e, items).unknown),
+    [entries, items],
+  );
+  const { chunk } = useAbilityChunk(unnamed);
   const builds = useMemo(() => {
     return entries.map((entry) => {
       const build = checkBuild(entry, inventory, manifestVersion);
       const { character, gear } = build;
+      const subclass = savedSubclass(entry, items, chunk?.subclassInfo);
       return {
         entry,
         build,
         character,
         gear,
+        subclass,
+        ...splitGear(gear, entry, items),
         text: searchable(
           [
             entry.draft.name,
             character?.className,
             entry.subclass,
+            subclass.name,
             ...gear.filter((g) => g.state !== "empty").map((g) => g.name),
           ].join(" "),
         ),
       };
     });
-  }, [entries, inventory, manifestVersion]);
+  }, [entries, items, inventory, manifestVersion, chunk]);
   const terms = searchable(query).split(/\s+/).filter(Boolean);
   const preview = builds.find((b) => b.entry.id === previewId);
   const shown = builds.filter((b) => terms.every((t) => b.text.includes(t)));
@@ -668,30 +747,32 @@ export function SavedBuilds({
 
       {shown.length > 0 ? (
         <ul className={styles.grid} role="list">
-          {shown.map(({ entry, character, gear }, index) => (
-            <BuildCard
-              key={entry.id}
-              entry={entry}
-              gear={gear}
-              character={character}
-              active={entry.id === activeId}
-              readOnly={readOnly}
-              onPreview={() => {
-                previewing.current = { id: entry.id, index };
-                setPreview(entry.id);
-              }}
-              onOpen={() => {
-                // Without its Guardian, a build opens no dialog to return from.
-                if (character) previewing.current = { id: entry.id, index };
-                onOpen(entry);
-              }}
-              onDelete={() => {
-                deleting.current = { id: entry.id, index };
-                onDelete(entry);
-              }}
-              onExport={() => onExport(entry)}
-            />
-          ))}
+          {shown.map((card, index) => {
+            const { entry } = card;
+            return (
+              <BuildCard
+                key={entry.id}
+                card={card}
+                active={entry.id === activeId}
+                readOnly={readOnly}
+                onPreview={() => {
+                  previewing.current = { id: entry.id, index };
+                  setPreview(entry.id);
+                }}
+                onOpen={() => {
+                  // Without its Guardian, a build opens no dialog to return from.
+                  if (card.character)
+                    previewing.current = { id: entry.id, index };
+                  onOpen(entry);
+                }}
+                onDelete={() => {
+                  deleting.current = { id: entry.id, index };
+                  onDelete(entry);
+                }}
+                onExport={() => onExport(entry)}
+              />
+            );
+          })}
         </ul>
       ) : entries.length > 0 ? (
         <div className={styles.blank}>
