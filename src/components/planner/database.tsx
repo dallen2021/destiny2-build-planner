@@ -353,7 +353,8 @@ function StageFacts({ row, detail }: { row: Row; detail?: Detail }) {
   );
 }
 // The perks in use by name, and what they do to the stats. The preview counts
-// from the bare weapon, and the page from the catalog version, as its table does.
+// from the weapon with its frame but no perks, and the page from the catalog
+// version, as its table does.
 function RollLine({
   item,
   mods = [],
@@ -369,11 +370,12 @@ function RollLine({
     .filter((s) => !columns.includes(s) && choice(s, mods) !== s)
     .map((s) => choice(s, mods));
   const open = columns.length - perks.length;
+  const plain = item.sockets.map((s) =>
+    columns.includes(s) ? { ...s, isEnabled: false } : s,
+  );
+  const base = bare && statRows({ ...item, sockets: plain }, []);
   const changes = statRows(item, mods)
-    .map((s, i) => ({
-      ...s,
-      by: s.value - (bare ? item.stats[i].value : s.was),
-    }))
+    .map((s, i) => ({ ...s, by: s.value - (base ? base[i].value : s.was) }))
     .filter((s) => s.unsupported || s.by);
   if (!columns.length) return null;
   return (
@@ -466,7 +468,7 @@ function StageRoll({ item }: { item: Item }) {
             <StatIcon hash={s.hash} icon={s.icon} />
             <span>{s.name}</span>
             <Bar stat={s} />
-            <b>{s.value}</b>
+            <b>{s.unsupported ? "—" : s.value}</b>
           </div>
         ))}
         {figures.length > 0 && (
@@ -476,8 +478,10 @@ function StageRoll({ item }: { item: Item }) {
                 {s.name === "Rounds Per Minute"
                   ? "RPM"
                   : s.name.replace(" Direction", "")}{" "}
-                {s.name === "Recoil Direction" && <Recoil value={s.value} />}
-                <b>{s.value}</b>
+                {s.name === "Recoil Direction" && !s.unsupported && (
+                  <Recoil value={s.value} />
+                )}
+                <b>{s.unsupported ? "—" : s.value}</b>
               </span>
             ))}
           </p>
@@ -1127,7 +1131,8 @@ export function Database({
 
   const asked = split(filters.perks);
   const chips = groups.filter(([group]) => filters[group]);
-  const filtering = chips.length + asked.length;
+  // Only the first four perks are used.
+  const filtering = chips.length + Math.min(asked.length, 4);
   const gone = (e: MouseEvent<HTMLElement>) => {
     removed.current = {
       at: Array.from(

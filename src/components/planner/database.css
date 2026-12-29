@@ -1080,9 +1080,7 @@
 }
 /* The art gives way so that all twelve or thirteen stats of a weapon fit under it. */
 @media (min-width: 1001px) {
-  .planner
-    .item-screen[data-catalog]
-    .inspect-layout:has(.inspect-side > .roll-now) {
+  .planner .item-screen[data-catalog] .inspect-layout:has(.measure) {
     --row: 22px;
     --count: 12;
     /* The bars, the padding and the heading of the table. */
@@ -1096,10 +1094,10 @@
   }
   .planner
     .item-screen[data-catalog]
-    .inspect-layout:has(.roll-now):has(.measure:nth-child(13)) {
+    .inspect-layout:has(.measure:nth-child(13)) {
     --count: 13;
   }
-  .planner .item-screen[data-catalog] .inspect-side:has(> .roll-now) {
+  .planner .item-screen[data-catalog] .inspect-side:has(.measure) {
     padding-top: var(--lift);
   }
   .planner .inspect-side > .roll-now {
@@ -1108,16 +1106,12 @@
   }
 }
 @media (min-width: 1001px) and (min-height: 960px) {
-  .planner
-    .item-screen[data-catalog]
-    .inspect-layout:has(.inspect-side > .roll-now) {
+  .planner .item-screen[data-catalog] .inspect-layout:has(.measure) {
     --rest: 256px;
   }
 }
 @media (min-width: 1001px) and (max-height: 860px) {
-  .planner
-    .item-screen[data-catalog]
-    .inspect-layout:has(.inspect-side > .roll-now) {
+  .planner .item-screen[data-catalog] .inspect-layout:has(.measure) {
     --row: 19px;
     --rest: 212px;
   }
