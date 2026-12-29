@@ -77,21 +77,27 @@ export function useDraftCopies(
     }
   }
   const fail = (id: string, error: unknown) => notice(id, copyFailure(error));
-  // What was left for a Guardian. Call it once, before their first edit. Planned
-  // abilities from an earlier version are added to the draft they start with.
-  function recall(id: string, start: LibraryEntry): Working | undefined {
+  // What is stored for a Guardian. Planned abilities from an earlier version are
+  // added to the draft they start with.
+  function read(id: string, start: LibraryEntry) {
+    const copy = fresh(id);
+    const legacy = openLegacy(localStorage, account, id);
+    const left: Working | undefined =
+      copy.value ??
+      (legacy.abilities && {
+        entry: {
+          ...start,
+          draft: withAbilityDraft(start.draft, legacy.abilities),
+        },
+      });
+    return { copy, legacy, left };
+  }
+  // Call it once for each Guardian, before their first edit.
+  function recall(id: string, start: LibraryEntry) {
     try {
-      const copy = fresh(id);
-      const legacy = openLegacy(localStorage, account, id);
+      const { copy, legacy, left } = read(id, start);
       held.current.set(id, { copy, legacy, value: copy.value });
-      if (copy.value) return copy.value;
-      if (legacy.abilities)
-        return {
-          entry: {
-            ...start,
-            draft: withAbilityDraft(start.draft, legacy.abilities),
-          },
-        };
+      return left;
     } catch {
       // Storage is blocked. The first edit says so.
     }
@@ -130,7 +136,10 @@ export function useDraftCopies(
         settle(guardian);
       } else if (!now.value && !now.unreadable) {
         hold(guardian, now, null);
-        if (trouble?.id === guardian) notice(guardian, trouble.kind);
+        // Another tab was done with the draft. Edits made here are not.
+        if (current && edited.current.has(guardian))
+          notice(guardian, "changed");
+        else if (trouble?.id === guardian) notice(guardian, trouble.kind);
       } else if (edited.current.has(guardian)) notice(guardian, "changed");
     } catch {
       // Nothing was written, so nothing is lost. The next edit reports it.
@@ -145,10 +154,10 @@ export function useDraftCopies(
     recall,
     // Follows the draft after an edit. With nothing unsaved the copy goes.
     keep,
-    // The drafts left for other Guardians, only to look at.
-    left(id: string) {
+    // What was left for another Guardian, only to look at.
+    left(id: string, start: LibraryEntry) {
       try {
-        return fresh(id).value?.entry.draft;
+        return read(id, start).left;
       } catch {
         // Storage is blocked, so there are none.
       }

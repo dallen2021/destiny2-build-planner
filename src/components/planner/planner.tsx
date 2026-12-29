@@ -523,6 +523,8 @@ function Workbench({
   // edit changes the copy that is kept for the next visit.
   const [edits, count] = useState(0);
   const [returned, welcome] = useState(false);
+  // Other Guardians with an unsaved build from an earlier visit.
+  const [elsewhere, remind] = useState<string[]>([]);
   function touch() {
     count((n) => n + 1);
     welcome(false);
@@ -537,13 +539,20 @@ function Workbench({
     storageError: tagError,
   } = useItemTags(data);
   // Detaches drafts from a changed or deleted entry, so the next save cannot
-  // recreate or overwrite it.
-  function release(altered: (id: string) => boolean) {
-    if (altered(openId)) open("");
+  // recreate or overwrite it. If the player did it here, those drafts are kept
+  // like after an edit, because no saved build holds them now.
+  function release(altered: (id: string) => boolean, here = false) {
+    if (altered(openId)) {
+      open("");
+      if (here) touch();
+    }
     setHistory((steps) => detach(steps, altered));
-    for (const cached of stash.current.values()) {
-      if (altered(cached.id)) cached.id = "";
+    for (const [id, cached] of stash.current) {
       cached.history = detach(cached.history, altered);
+      if (!altered(cached.id)) continue;
+      cached.id = "";
+      if (here && id !== hero && characters.some((c) => c.id === id))
+        kept.keep(id, isUnsaved(cached) ? asWorking(cached) : null);
     }
   }
   // A library refresh never replaces a draft in progress.
@@ -577,16 +586,19 @@ function Workbench({
     }
   });
   const bringBack = useEffectEvent((saved?: LibraryEntry[]) => {
-    // What other Guardians still need is protected before they are opened.
+    // What other Guardians still need is protected before they are opened. That
+    // includes a build they wear now, because its copy stays until an edit.
+    const found = characters.flatMap((c) => {
+      const left = c.id !== hero && kept.left(c.id, wearing(c.id));
+      return left ? [{ id: c.id, work: reopen(left, saved) }] : [];
+    });
     cacheDrafts((map) => ({
-      ...Object.fromEntries(
-        characters.flatMap((c) => {
-          const left = c.id !== hero && kept.left(c.id);
-          return left ? [[c.id, left]] : [];
-        }),
-      ),
+      ...Object.fromEntries(found.map(({ id, work }) => [id, work.draft])),
       ...map,
     }));
+    remind(
+      found.filter(({ work }) => isUnsaved(work, saved)).map(({ id }) => id),
+    );
     if (openId || history.length) return;
     const work = startWork(hero, saved);
     replace(work.draft);
@@ -766,18 +778,24 @@ function Workbench({
     const entry = saved.find((e) => e.id === id);
     return entry && reconcileBuild(entry, data).plan;
   }
-  const working: Working | null = dirty
-    ? {
-        entry: { ...source, id: workingId, character: hero, draft: plan },
-        build: library.find((e) => e.id === openId),
-      }
-    : null;
+  const working = dirty ? asWorking({ draft: plan, id: openId, source }) : null;
   const kept = useDraftCopies(data, hero, working);
+  const others = characters.filter((c) => elsewhere.includes(c.id));
   const keepCopy = useEffectEvent(() => kept.keep(hero, working));
   // Before the page is painted, so closing it right after loses nothing.
   useLayoutEffect(() => {
     if (edits) keepCopy();
   }, [edits]);
+  function asWorking({
+    draft,
+    id,
+    source,
+  }: Pick<Work, "draft" | "id" | "source">): Working {
+    return {
+      entry: { ...source, id: workingId, draft },
+      build: library.find((e) => e.id === id),
+    };
+  }
   // The saved build stays open only while it is what the draft was made from.
   // Otherwise the next save could overwrite a change nobody has seen.
   function reopen({ entry, build }: Working, saved = library): Work {
@@ -790,11 +808,14 @@ function Workbench({
       source: entry,
     };
   }
-  // Where a Guardian starts: with the draft left here, or the equipped gear.
-  function startWork(id: string, saved?: LibraryEntry[]): Work {
+  function wearing(id: string) {
     const c = characters.find((c) => c.id === id)!;
     const gear = baseDraft(items, c, sample);
-    const entry = remember(newSource(id, gear), gear, items);
+    return remember(newSource(id, gear), gear, items);
+  }
+  // Where a Guardian starts: with the draft left here, or the equipped gear.
+  function startWork(id: string, saved?: LibraryEntry[]): Work {
+    const entry = wearing(id);
     return reopen(kept.recall(id, entry) ?? { entry }, saved);
   }
   function isUnsaved(work: Work, saved?: LibraryEntry[]) {
@@ -1051,6 +1072,7 @@ function Workbench({
     open(work.id);
     setHistory(work.history);
     welcome(!left && isUnsaved(work));
+    remind((ids) => ids.filter((other) => other !== id));
     warn("");
     peek(undefined);
     spend();
@@ -1936,12 +1958,35 @@ function Workbench({
               {warning && <button onClick={() => warn("")}>Dismiss</button>}
             </div>
           )}
-          {view === "planner" && returned && (
+          {view === "planner" && (returned || others.length > 0) && (
             <div className="notice" data-tone="good" role="status">
               <RotateCcw size={17} aria-hidden="true" />
-              <span>Your unsaved build is back.</span>
-              <button onClick={() => setPanel("reset")}>Reset</button>
-              <button onClick={() => welcome(false)}>Dismiss</button>
+              <span>
+                {[
+                  returned && "Your unsaved build is back.",
+                  ...others.map(
+                    (c) => "Your " + c.className + " has an unsaved build.",
+                  ),
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+              </span>
+              {returned && (
+                <button onClick={() => setPanel("reset")}>Reset</button>
+              )}
+              {others.map((c) => (
+                <button key={c.id} onClick={() => switchHero(c.id)}>
+                  Show {c.className}
+                </button>
+              ))}
+              <button
+                onClick={() => {
+                  welcome(false);
+                  remind([]);
+                }}
+              >
+                Dismiss
+              </button>
             </div>
           )}
           {view === "planner" && kept.trouble && (
@@ -2168,7 +2213,7 @@ function Workbench({
               }
               onImport={({ entries, written, count }) => {
                 if (!persist(entries)) return;
-                release((id) => written.includes(id));
+                release((id) => written.includes(id), true);
                 notify(
                   count + (count === 1 ? " build" : " builds") + " imported",
                 );
@@ -2383,7 +2428,7 @@ function Workbench({
                         library.some((e) => e.id === removeId) &&
                         persist(library.filter((e) => e.id !== removeId))
                       ) {
-                        release((id) => id === removeId);
+                        release((id) => id === removeId, true);
                         notify("Local copy removed");
                       }
                       setPanel(null);

@@ -2114,6 +2114,9 @@ describe("importing builds", () => {
     await press("Import 1 build");
     expect(library()).toHaveLength(1);
     expect(library()[0].draft.targets[0]).toBe(9);
+    // No saved build holds the draft now, so it is kept for the next visit.
+    const copy = localStorage.getItem("d2bp:draft:v1:3:1000:" + hunter.id);
+    expect(JSON.parse(copy!)).toMatchObject([{ draft }]);
     await press(/^Planner/);
     // Update build would undo the import.
     await press(/^Save build/);
@@ -2611,7 +2614,7 @@ describe("an unsaved build after a reload", () => {
     localStorage.setItem(key, JSON.stringify([entry("a")]));
     guardians = [titan, hunter];
     await show();
-    expect(text(".notice")).toBeUndefined();
+    expect(text(".notice")).not.toContain(back);
     await press(/^Saved builds/);
     await press("Open Mine");
     expect(text("dialog")).toContain("replaces the draft you haven’t saved");
@@ -2627,6 +2630,111 @@ describe("an unsaved build after a reload", () => {
     await press("Open saved build");
     expect(text("h1")).toBe("Mine");
     expect(kept().name).toBe("Newer");
+  });
+
+  it("keeps the draft when its saved build is deleted here", async () => {
+    await open(entry("a"));
+    expect(stored()).toBeNull();
+    await press(/^Saved builds/);
+    await press("Delete Mine");
+    await press("Delete copy");
+    expect(kept().name).toBe("Mine");
+    expect(stored()).toHaveLength(1);
+    await reload();
+    expect(text("h1")).toBe("Mine");
+    expect(text(".notice")).toContain(back);
+  });
+
+  it("keeps another Guardian's draft when its build is deleted here", async () => {
+    await open(entry("a"));
+    await press(/^Titan/);
+    await press(/^Saved builds/);
+    await press("Delete Mine");
+    await press("Delete copy");
+    expect(kept().name).toBe("Mine");
+    expect(localStorage.getItem(copyKey.replace(hunter.id, titan.id))).toBe(
+      null,
+    );
+  });
+
+  it("writes nothing when a build that isn't open is deleted", async () => {
+    keep();
+    const raw = localStorage.getItem(copyKey);
+    localStorage.setItem(key, JSON.stringify([entry("a")]));
+    await show("library");
+    await press("Delete Mine");
+    await press("Delete copy");
+    expect(library()).toEqual([]);
+    expect(localStorage.getItem(copyKey)).toBe(raw);
+  });
+
+  it("names another Guardian with an unsaved build", async () => {
+    keep();
+    guardians = [titan, hunter];
+    await show();
+    expect(text(".draft-state")).toBe("Equipped gear");
+    expect(text(".notice")).toContain("Your Hunter has an unsaved build.");
+    expect(find("Reset")).toBeUndefined();
+    await press("Show Hunter");
+    helmet(cowl);
+    expect(text(".notice")).toContain(back);
+    expect(text(".notice")).not.toContain("Your Hunter");
+  });
+
+  it("names another Guardian with abilities from an earlier version", async () => {
+    localStorage.setItem(legacyKey, JSON.stringify({ plan }));
+    guardians = [titan, hunter];
+    await show();
+    expect(text(".notice")).toContain("Your Hunter has an unsaved build.");
+    await press("Dismiss");
+    expect(text(".notice")).toBeUndefined();
+  });
+
+  it("is quiet about a build that another Guardian wears, but protects it", async () => {
+    const worn = SAMPLE.items.find(
+      (i) => i.id === draft.selected["Kinetic Weapons"],
+    )!;
+    keep(baseDraft(SAMPLE.items, hunter, false));
+    const raw = localStorage.getItem(copyKey);
+    guardians = [titan, hunter];
+    await show();
+    expect(text(".notice")).toBeUndefined();
+    await refresh(
+      SAMPLE.items.map((i) =>
+        i.id === worn.id
+          ? { ...i, isEquipped: false, location: "vault", characterId: null }
+          : i,
+      ),
+    );
+    await press(/^Vault Clean/);
+    const tile = Array.from(
+      document.querySelectorAll<HTMLElement>(".open-gear"),
+    ).find((b) => b.ariaLabel!.startsWith(worn.name + " · Vault"))!;
+    expect(tile.ariaLabel).toContain("Other draft");
+    expect(localStorage.getItem(copyKey)).toBe(raw);
+  });
+
+  it("says so when another tab removed the copy of a draft edited here", async () => {
+    await show();
+    await swap(cowl);
+    localStorage.removeItem(copyKey);
+    await tell(copyKey);
+    expect(text(".notice")).toContain("Another tab changed the unsaved build");
+    expect(find("Use the other tab’s build")).toBeUndefined();
+    expect(stored()).toBeNull();
+    await press("Keep mine");
+    expect(text(".notice")).toBeUndefined();
+    expect(kept().selected.Helmet).toBe(cowl.id);
+  });
+
+  it("stays quiet when another tab removed a copy only shown here", async () => {
+    keep();
+    await show();
+    await press("Dismiss");
+    localStorage.removeItem(copyKey);
+    await tell(copyKey);
+    expect(text(".notice")).toBeUndefined();
+    expect(stored()).toBeNull();
   });
 
   it("shows the note when switching to its Guardian", async () => {
