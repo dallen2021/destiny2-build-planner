@@ -51,7 +51,7 @@ export async function loadPalette(hash: string, signal: AbortSignal) {
 export async function loadGear(
   url: string,
   signal: AbortSignal,
-  phase: THREE.IUniform<number>,
+  phase?: THREE.IUniform<number>,
 ) {
   const model = new THREE.Group();
   const resources = new Set<{ dispose: () => void }>();
