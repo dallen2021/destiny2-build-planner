@@ -26,6 +26,10 @@ body:has(.planner) main {
   overflow: hidden;
   clip-path: inset(50%);
 }
+/* Keep the page's scroll position while its dialog owns navigation. */
+.planner:has(.item-screen[data-catalog][open]) > .planner-top {
+  visibility: hidden;
+}
 .planner .planner-top {
   position: relative;
   z-index: 5;

@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import {
   ArrowLeft,
@@ -73,6 +74,7 @@ type Props = {
   // Left out in the catalog, where there is no copy to change.
   actions?: (item: Item) => Actions;
   catalog?: {
+    topBar: ReactNode;
     source?: string;
     roll: Mod[];
     versions: Summary[];
@@ -363,9 +365,14 @@ export function Inspector({
     : "Not every roll shown can drop.";
   const stuns = champion(item);
   const [from] = useState(catalog?.from);
+  const inDatabase = !!catalog;
+  const back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
+    // The app navigation precedes Back in tab order. Open on Back so the
+    // next Tab reaches item controls, and Shift+Tab reaches the header.
+    if (inDatabase) back.current?.focus({ preventScroll: true });
     if (from) growPage(dialog.current!, from);
-  }, [from, dialog]);
+  }, [from, dialog, inDatabase]);
   const copies = all.filter((i) => i.itemHash === item.itemHash);
   const matching = copies.filter((i) =>
     mods.every((m) =>
@@ -388,6 +395,7 @@ export function Inspector({
         (comparing ? " paired" : "")
       }
       data-zoomed={!!from || undefined}
+      data-catalog={inDatabase || undefined}
       aria-label={"Inspect " + item.name}
       onCancel={(e) => {
         e.preventDefault();
@@ -399,9 +407,11 @@ export function Inspector({
       }}
     >
       <GlyphFilter />
+      {catalog?.topBar}
       <div className="detail-page">
         <div className="inspect-top">
           <button
+            ref={back}
             className="back"
             aria-label="Close item details"
             onClick={close}

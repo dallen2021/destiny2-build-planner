@@ -578,15 +578,22 @@
 .planner .tile[data-kind="armor"] .tile-frame {
   filter: drop-shadow(0 0 2px #000c);
 }
-.planner .tile .pips {
+/* Center the tier under the season badge at ~15% of the artwork.
+   Keep the five positions fixed even for lower tiers. */
+.planner :is(.tile-art, .slot-art) > .pips {
   position: absolute;
-  top: 29%;
-  left: 2.4%;
+  inset: 29.5% auto 8% 11%;
   display: grid;
-  width: 24%;
-  height: 69%;
-  grid-template-rows: repeat(5, 1fr);
+  width: 7.6%;
+  grid-template-rows: repeat(5, minmax(0, 1fr));
   place-items: center;
+  pointer-events: none;
+}
+.planner :is(.tile-art, .slot-art) > .pips i {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  box-shadow: 0 0 0 0.5px #000b, 0 0 2px 0.5px #0009;
 }
 .planner .pips i {
   width: 5px;
@@ -762,10 +769,6 @@
 .planner .board[data-size="S"] .tile-bar[data-tagged] b {
   font-size: 12px;
 }
-.planner .board[data-size="S"] .pips i {
-  width: 4px;
-  height: 4px;
-}
 .planner .board[data-size="L"] .tile-bar {
   height: 21px;
 }
@@ -852,6 +855,7 @@
   height: 14px;
 }
 .planner .tile-peek .peek-perk {
+  --emblem-size: 24px;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -1450,6 +1454,7 @@
 
 /* Perks, laid out by slot as in game. */
 .planner .pop-frame {
+  --emblem-size: 38px;
   display: flex;
   align-items: center;
   gap: 11px;
@@ -1510,14 +1515,6 @@
 }
 .planner .pop-perk[aria-disabled] > img {
   opacity: 0.55;
-}
-.planner .pop-perk > svg {
-  position: absolute;
-  top: -3px;
-  left: -3px;
-  border-radius: 50%;
-  background: #10161f;
-  color: #ffd873;
 }
 .planner .pop-body .pop-preview {
   display: flex;

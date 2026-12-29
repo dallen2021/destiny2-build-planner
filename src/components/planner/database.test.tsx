@@ -414,10 +414,68 @@ describe("Database list", () => {
     });
     await until(() => document.querySelector(".item-screen"));
     expect(location.search).toContain("item=" + row.dataset.hash);
+    expect(document.activeElement).toBe(
+      document.querySelector(".inspect-top .back"),
+    );
+    expect(
+      document.querySelector(".item-screen .planner-top .connect"),
+    ).toBeTruthy();
     await press(/^Close item details/);
     await until(() => !document.querySelector(".item-screen"));
     expect(location.search).toBe("?view=catalog");
     expect(document.activeElement).toBe(row);
+  });
+
+  it("returns from the active Database tab to the same search and focused row", async () => {
+    await open();
+    await fill("Search Database", "trust");
+    const trust = () => rows().find((r) => r.dataset.hash === String(TRUST));
+    await until(trust);
+    const row = trust()!;
+    await act(async () => {
+      row.focus();
+      row.click();
+    });
+    await until(() => document.querySelector(".item-screen"));
+    const tab = document.querySelector<HTMLButtonElement>(
+      '.item-screen nav button[aria-current="page"]',
+    )!;
+    expect(tab.textContent).toContain("Database");
+    await act(async () => tab.click());
+    await until(() => !document.querySelector(".item-screen"));
+    expect(location.search).toBe("?view=catalog");
+    expect(
+      document.querySelector<HTMLInputElement>(
+        '[aria-label="Search Database"]',
+      )!.value,
+    ).toBe("trust");
+    expect(document.activeElement).toBe(row);
+  });
+
+  it("leaves a shared roll through the mobile tabs without carrying item parameters", async () => {
+    wide = false;
+    await open("&item=" + TRUST);
+    await until(() => document.querySelector(".perk-column"));
+    await press(/^Explosive Payload/);
+    expect(location.search).toContain("roll=");
+    const inventory = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(".item-screen nav button"),
+    ).find((tab) => tab.textContent?.includes("Inventory"))!;
+    await act(async () => inventory.click());
+    expect(location.search).toBe("?view=inventory");
+    expect(document.querySelector(".item-screen")).toBeNull();
+    expect(
+      document.querySelector(".planner-top [aria-current]")?.textContent,
+    ).toContain("Inventory");
+  });
+
+  it("returns a direct phone link to keyboard-accessible results", async () => {
+    wide = false;
+    await open("&item=" + TRUST);
+    await until(() => document.querySelector(".item-screen"));
+    await press(/^Close item details/);
+    expect(location.search).toBe("?view=catalog");
+    expect(document.activeElement).toBe(rows()[0]);
   });
 
   it("shows no stage on a narrow screen", async () => {
@@ -830,6 +888,10 @@ describe("Database item page", () => {
     expect(reload()).toBe("55");
     await act(async () => chosen.focus());
     expect(text(".effect-title strong")).toBe("Enhanced Explosive Payload");
+    expect(
+      document.querySelector(".effect-title .perk-emblem .perk-enhanced"),
+    ).toBeTruthy();
+    expect(chosen.querySelector(".perk-check")).toBeTruthy();
     expect(text(".effect-enhanced")).toMatch(
       /Compared with Explosive Payload.*Reload Speed \+5/,
     );

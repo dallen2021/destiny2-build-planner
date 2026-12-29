@@ -54,6 +54,7 @@ import {
   type Snapshot,
 } from "./moves";
 import { ClassIcon, GameImage, Icon, StatIcon } from "./parts";
+import { EnhancedMark, PerkIcon } from "./perk-icon";
 import { pieceTotal } from "./stat-check";
 import {
   options,
@@ -510,6 +511,9 @@ export function ItemPopup({
         aria-disabled={!!why || undefined}
         aria-label={[
           title(p),
+          p.enhanced && p.name.startsWith("Enhanced ")
+            ? "Enhanced version"
+            : "",
           planned ? "Preview" : p === s ? "Selected in game" : "",
           why,
         ]
@@ -527,7 +531,15 @@ export function ItemPopup({
           path={p.icon}
           fallback={<span aria-hidden="true">{p.name.slice(0, 2)}</span>}
         />
-        {p.enhanced && <ChevronsUp size={12} aria-hidden="true" />}
+        {p.enhanced && <EnhancedMark />}
+        {p.enhanced && on && (
+          <Check
+            className="perk-check"
+            size={11}
+            strokeWidth={3.5}
+            aria-hidden="true"
+          />
+        )}
       </button>
     );
   }
@@ -829,7 +841,7 @@ export function ItemPopup({
                   })
                 }
               >
-                <GameImage path={s.icon} />
+                <PerkIcon plug={s} />
                 <span>
                   <strong>{title(s)}</strong>
                   {s === intrinsic[0] &&
@@ -959,7 +971,12 @@ function PerkTip({ tip, id }: { tip: Tip; id: string }) {
   return (
     <div className="perk-tip" role="tooltip" id={id} ref={ref}>
       <strong>{title(tip.plug)}</strong>
-      <small>{tip.role}</small>
+      <small>
+        {tip.role}
+        {tip.plug.enhanced &&
+          tip.plug.name.startsWith("Enhanced ") &&
+          " · Enhanced version"}
+      </small>
       {text && <p>{text}</p>}
       {tip.why && <em>{tip.why}</em>}
     </div>

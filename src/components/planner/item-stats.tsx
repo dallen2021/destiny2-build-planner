@@ -13,7 +13,8 @@ import {
   type Mod,
   type Draft,
 } from "@/lib/planner/model";
-import { Icon, StatIcon, GameImage, statesBeyond } from "./parts";
+import { Icon, StatIcon, statesBeyond } from "./parts";
+import { PerkIcon } from "./perk-icon";
 import { pieceTotal, shownStat, type StatRows } from "./stat-check";
 import { PlugButton, usePlugPopover } from "./plug-popover";
 import { PlugDescription, pairSockets, title } from "./socket-board";
@@ -273,7 +274,7 @@ export function Comparison({
         popup={popup}
         detail={() => <PlugDescription item={item} label={role} plug={p} />}
       >
-        <GameImage path={p.icon} />
+        <PerkIcon plug={p} />
         <span>{title(p)}</span>
       </PlugButton>
     );
