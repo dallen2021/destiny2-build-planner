@@ -409,8 +409,10 @@
   display: grid;
   flex: none;
 }
-/* Down the left edge as in game, so the equipped mark moves to the right. */
+/* The tier goes down the left edge as in game, so the marks move to the right.
+   Equipped keeps the corner, whatever stands beside it. */
 .planner .slot-art .tile-marks {
+  flex-direction: row-reverse;
   right: 0;
   left: auto;
 }

@@ -18,8 +18,28 @@ type GoalStatus = ReturnType<typeof armorGoalStatus>;
 // of armor have readings for the stat.
 export const unproven = (rows: StatRows | undefined, i: number) =>
   !!rows && unverifiedStat(rows[i]);
+// Without a reading from any chosen piece there is no number to show.
 export const shownStat = (n: number, rows: StatRows | undefined, i: number) =>
-  (unproven(rows, i) ? "~" : "") + n;
+  rows?.[i].unverifiedDraftSlots?.length === SLOTS.length
+    ? "—"
+    : (unproven(rows, i) ? "~" : "") + n;
+// A target is only met or missed by a proven number. An estimate has a number
+// to look at, an unknown one has none.
+export const targetState = (
+  n: number,
+  target: number,
+  rows: StatRows | undefined,
+  i: number,
+) =>
+  !target
+    ? undefined
+    : unproven(rows, i)
+      ? shownStat(n, rows, i) === "—"
+        ? "unknown"
+        : "estimate"
+      : n < target
+        ? "missed"
+        : "met";
 // The sum of one armor piece. Only six readings make a total.
 export function pieceTotal(readings: (number | null)[]) {
   const known = readings.filter((n) => n !== null);
@@ -66,7 +86,11 @@ export const namedStats = (names: string[]) =>
   names.length === STATS.length ? "all six stats" : listed(names);
 
 export function estimateNote(rows: StatRows) {
-  return rows.some(
+  const shown = rows.filter(
+    (_, i) => unproven(rows, i) && shownStat(0, rows, i) !== "—",
+  );
+  if (!shown.length) return "A dash means no reading for this armor.";
+  return shown.some(
     (row) => row.unverifiedDraftSlots?.length && row.adjustment !== null,
   )
     ? "Numbers marked ~ use only the available readings."

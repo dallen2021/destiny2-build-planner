@@ -1986,6 +1986,41 @@ it("keeps the stats bar and its focus across the phone width", async () => {
   }
 });
 
+it("moves the title actions into one menu on a phone and keeps Save out", async () => {
+  vi.stubGlobal("matchMedia", (query: string) =>
+    Object.assign(new EventTarget(), { matches: query.includes("720px") }),
+  );
+  await open(entry("a"));
+  expect(find("Undo")).toBeUndefined();
+  expect(find("Reset build")).toBeUndefined();
+  expect(saveButton().closest(".more-menu")).toBeNull();
+  await press("More");
+  const menu = document.querySelector(".more-panel")!;
+  for (const name of ["Undo", "Reset build", /^Compare build/, /Themes/])
+    expect(menu.contains(button(name))).toBe(true);
+  expect(menu.textContent).toContain("Synced");
+  await press("Reset build");
+  expect(document.querySelector(".more-panel")).toBeNull();
+  expect(text("dialog")).toContain("Reset build?");
+  await press("Close");
+  expect(document.activeElement).toBe(button("More"));
+  // The notice already says what a partial sync means.
+  await refresh(items, true);
+  expect(text(".notice")).toContain("Partial inventory");
+  expect(document.querySelector(".build-title .sync")).toBeNull();
+  await press("More");
+  expect(text(".more-panel .sync")).toContain("Partial sync");
+  await press("More");
+  // Another notice in its place does not.
+  const helmet = draft.selected.Helmet;
+  await refresh(
+    items.filter((i) => i.id !== helmet),
+    true,
+  );
+  expect(text(".notice")).not.toContain("Partial inventory");
+  expect(text(".build-title .sync")).toContain("Partial sync");
+});
+
 describe("the item popup on the planner", () => {
   const popup = () => document.querySelector(".item-popup");
   it("opens from a slot, selects it and closes on Escape", async () => {

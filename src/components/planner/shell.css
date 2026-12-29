@@ -388,6 +388,25 @@ body:has(.planner) main {
   font-size: 12.5px;
 }
 
+/* The title keeps to two lines, so a long name leaves the Guardian its room. */
+@media (min-width: 1101px) {
+  .planner .build-title {
+    flex-wrap: nowrap;
+  }
+  .planner .build-title > :not(.project-name) {
+    flex: none;
+  }
+  .planner .project-name h1 {
+    display: -webkit-box;
+    overflow: hidden;
+    text-wrap: wrap;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .planner .project-name[data-long] h1 {
+    font-size: 28px;
+  }
+}
 @media (min-width: 1001px) and (max-width: 1100px) {
   .planner .planner-top nav svg {
     display: none;
@@ -410,7 +429,9 @@ body:has(.planner) main {
     height: var(--tabs);
     padding-bottom: env(safe-area-inset-bottom);
     border-top: 1px solid var(--line-strong);
-    background: #070b11;
+    /* Not fully opaque: Chrome cuts the Guardian's head off when an opaque bar
+       covers the end of the canvas. */
+    background: #070b11fe;
   }
   .planner .planner-top nav button {
     flex-direction: column;
@@ -455,8 +476,9 @@ body:has(.planner) main {
   .planner .title-actions {
     flex-wrap: wrap;
   }
-  .planner .title-actions > .ghost {
-    flex: 1;
+  /* The text beside its icon, the buttons under both. */
+  .planner .notice > svg + span {
+    flex: 1 1 80%;
   }
   .planner .title-actions .long {
     display: none;
@@ -471,14 +493,23 @@ body:has(.planner) main {
   .planner .observatory .meta {
     margin-bottom: 6px;
   }
-  .planner .observatory .title-row {
+  .planner .observatory .title-actions {
+    position: relative;
+    margin-left: auto;
     gap: 6px;
   }
+  .planner .observatory .title-actions .ghost {
+    padding: 0 12px;
+  }
+  /* Two lines: the name beside the status, then the sync and the Power. */
   .planner .observatory .build-title {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     justify-items: end;
-    gap: 2px 6px;
+    gap: 0;
+  }
+  .planner .observatory .build-title > :not(.project-name) {
+    margin-left: 10px;
   }
   .planner .observatory .project-name {
     grid-row: span 2;
@@ -486,7 +517,87 @@ body:has(.planner) main {
     gap: 6px;
   }
   .planner .observatory .project-name h1 {
-    font-size: clamp(22px, 7.1vw, 30px);
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 24px;
+    line-height: 0.94;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .planner .observatory .project-name[data-long] h1 {
+    font-size: 19px;
+  }
+  .planner .observatory .draft-state {
+    grid-column: 2 / -1;
+    padding-block: 0;
+  }
+  .planner .observatory .build-title .sync {
+    grid-column: 2;
+  }
+  .planner .observatory .total-power {
+    grid-column: 3;
+  }
+  /* Only a real change of Power is worth the room. */
+  .planner .total-power small:not(:first-child, [data-change]),
+  .planner .sync + .total-power small:first-child,
+  .planner .total-power .long {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .planner .more-panel {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    display: grid;
+    width: 230px;
+    max-height: calc(100dvh - var(--tabs) - 140px);
+    padding: 6px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    box-shadow: 0 16px 50px #000c;
+  }
+  .planner .more-panel:has(.theme-panel) {
+    width: min(350px, calc(100vw - 28px));
+  }
+  .planner .more-panel > button,
+  .planner .more-panel .theme-toggle {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 10px;
+    color: var(--paper);
+    font-size: 14px;
+    font-weight: 560;
+    text-align: left;
+  }
+  .planner .more-panel > button[aria-disabled="true"] {
+    color: #8793a5;
+  }
+  .planner .more-panel .theme-toggle canvas {
+    display: block;
+    width: 24px;
+  }
+  .planner .more-panel .theme-toggle svg {
+    margin-left: auto;
+  }
+  .planner .more-panel .theme-picker .theme-panel {
+    position: static;
+    width: auto;
+    max-height: none;
+    padding: 6px 10px 12px;
+    border: 0;
+    box-shadow: none;
+  }
+  .planner .more-panel .sync {
+    min-height: 34px;
+    padding: 0 10px;
   }
   .planner .meta {
     gap: 8px 12px;
@@ -496,8 +607,22 @@ body:has(.planner) main {
   .planner .sync .long {
     display: none;
   }
+  .planner .more-panel .sync .long {
+    display: inline;
+  }
   .planner .guardians button {
     padding: 0 11px;
+  }
+  /* The Guardians, More and Save share one row. */
+  .planner .observatory .meta {
+    gap: 6px;
+  }
+  .planner .observatory .guardians button {
+    padding: 0 9px;
+  }
+  .planner .observatory .title-actions .ghost {
+    gap: 5px;
+    padding: 0 7px;
   }
   .planner .guardians button:not([aria-pressed="true"]) span {
     position: absolute;
@@ -516,10 +641,24 @@ body:has(.planner) main {
   .planner .player {
     display: none;
   }
+  /* The menu still has the time. */
+  .planner .build-title .sync span {
+    display: none;
+  }
+}
+@media (min-width: 351px) and (max-width: 380px) {
+  .planner .observatory .title-actions .ghost svg {
+    display: none;
+  }
 }
 @media (max-width: 350px) {
-  .planner .title-actions > .ghost {
-    padding: 0 8px;
+  .planner .total-power small:first-child:has(+ [data-change]),
+  .planner .observatory .guardians button span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 @media (pointer: coarse) {
