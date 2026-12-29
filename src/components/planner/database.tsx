@@ -34,12 +34,15 @@ import { parseRoll, rollLink } from "@/lib/planner/roll-link";
 import {
   ALL,
   artPath,
+  copyHas,
   countOwned,
+  countText,
   isTheoretical,
   noFilters,
   ownedText,
   rarities,
   SIZES,
+  seasonMark,
   sourceNote,
   toggled,
   types,
@@ -157,7 +160,6 @@ const Entry = memo(function Entry({
   count,
   active,
   owned,
-  sample,
   places,
   twin,
 }: {
@@ -167,13 +169,13 @@ const Entry = memo(function Entry({
   first: number;
   count: number;
   active: boolean;
-  // Such as "2", or "2+" when a sync is not complete.
+  // Such as "2 owned", or "2+ owned" when a sync is not complete.
   owned: string;
-  sample?: boolean;
   places?: string;
   // The entry beside it has the same name.
   twin: boolean;
 }) {
+  const mark = seasonMark(row.watermark);
   return (
     <li {...place(at, first, count)}>
       <button
@@ -192,13 +194,13 @@ const Entry = memo(function Entry({
             {row.type}
             {twin && (
               <span className="entry-hash">
-                {row.watermark && (
+                {mark && (
                   <span className="season-mark">
-                    <GameImage path={row.watermark} lazy />
+                    <GameImage path={mark} lazy />
                   </span>
                 )}
                 #{row.hash}
-                {!row.watermark && " · No season mark"}
+                {!mark && " · No season mark"}
               </span>
             )}
           </small>
@@ -207,7 +209,7 @@ const Entry = memo(function Entry({
           <span className="entry-owned">
             <span>
               <OwnedMark />
-              {owned} {sample ? "sample" : "owned"}
+              {owned}
             </span>
             {places && <small>{places}</small>}
           </span>
@@ -550,7 +552,7 @@ function Versions({
                   <small>
                     {row.hash === here
                       ? "Open now"
-                      : !row.watermark
+                      : !seasonMark(row.watermark)
                         ? "No season mark"
                         : row.watermark === all[0].watermark
                           ? "Same season mark as the open version"
@@ -575,12 +577,15 @@ function Versions({
 function PageKind({
   detail,
   theoretical,
+  match,
   owned,
   complete,
   open,
 }: {
   detail: Detail;
   theoretical: boolean;
+  // A loaded copy has the player's picks.
+  match: boolean;
   owned: Map<number, Owned>;
   complete?: boolean;
   open: (hash: number) => void;
@@ -590,6 +595,9 @@ function PageKind({
   const here = detail.item.itemHash;
   const mine = owned.get(here);
   const count = versionsOf(detail).length + 1;
+  // `items` can leave out armor of other classes until a caller says otherwise.
+  const unsure =
+    !mine && complete === undefined && detail.item.kind === "armor";
   return (
     <div
       className="page-kind"
@@ -611,17 +619,23 @@ function PageKind({
       <div>
         <span role="status">
           <Kind theoretical={theoretical} />
+          <small className="kind-hint" data-match={match || undefined}>
+            {match
+              ? mine?.sample
+                ? "Your picks. A sample copy has these perks."
+                : "Your picks. A copy you own has these perks."
+              : theoretical
+                ? "Your picks. It may not be obtainable."
+                : detail.item.kind === "weapon"
+                  ? "Not every roll shown can drop."
+                  : "From the game data, not a copy."}
+          </small>
         </span>
-        <small className="kind-hint">
-          {theoretical
-            ? "Your picks. It may not be obtainable."
-            : detail.item.kind === "weapon"
-              ? "Not every roll shown can drop."
-              : "From the game data, not a copy."}
-        </small>
-        <small className="kind-owned">
-          {mine && <OwnedMark />} {ownedText(mine, complete)}
-        </small>
+        {!unsure && (
+          <small className="kind-owned">
+            {mine && <OwnedMark />} {ownedText(mine, complete)}
+          </small>
+        )}
       </div>
       {count > 1 && (
         <button
@@ -761,6 +775,8 @@ export function Database({
     picked ? rows.findIndex((r) => r?.hash === picked) : 0,
   );
   const active = rows[at];
+  const picks = made ?? roll ?? [];
+  const theoretical = !!data && isTheoretical(data.item, picks);
   const copies = useMemo(() => countOwned(items, identify), [items, identify]);
 
   const arrive = useCallback((next: URLSearchParams) => {
@@ -1414,13 +1430,7 @@ export function Database({
                       first={page * size}
                       count={result.count}
                       active={row === active}
-                      owned={
-                        mine
-                          ? mine.count +
-                            (complete === false && !mine.sample ? "+" : "")
-                          : ""
-                      }
-                      sample={mine?.sample}
+                      owned={mine ? countText(mine, complete) : ""}
                       places={mine?.places.join(", ")}
                       twin={
                         row.name === rows[i - 1]?.name ||
@@ -1562,7 +1572,10 @@ export function Database({
                 {topBar(close)}
                 <PageKind
                   detail={data}
-                  theoretical={isTheoretical(data.item, made ?? roll)}
+                  theoretical={theoretical}
+                  match={
+                    theoretical && copyHas(items, data.item.itemHash, picks)
+                  }
                   owned={copies}
                   complete={complete}
                   open={open}

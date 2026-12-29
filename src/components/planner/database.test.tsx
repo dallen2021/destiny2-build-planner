@@ -15,6 +15,7 @@ import { choice } from "@/lib/planner/gear";
 import { rollLink } from "@/lib/planner/roll-link";
 import {
   ALL,
+  copyHas,
   countOwned,
   details,
   dropIndex,
@@ -28,6 +29,7 @@ import {
   read,
   request,
   searches,
+  seasonMark,
   sourceNote,
   Store,
   toggled,
@@ -1216,9 +1218,11 @@ describe("Database versions", () => {
 
   it("says a version is not identified instead of guessing its season", () => {
     expect(sourceNote(detail(OTHER))).toBe(detail(OTHER).source);
-    expect(sourceNote(detail(JOXER))).toMatch(/^Version not identified\./);
+    expect(sourceNote(detail(JOXER))).toMatch(
+      /^Version not identified: no source, and another/,
+    );
     expect(sourceNote(detail(BLANK))).toBe(
-      "Version not identified. The data has no season mark or source.",
+      "Version not identified: no season mark or source.",
     );
     // Trust has a mark no other version has.
     expect(sourceNote(detail(TRUST))).toBe(
@@ -1229,14 +1233,47 @@ describe("Database versions", () => {
   it("identifies a version only by a mark and source of its own", () => {
     const all = [JOXER, TWIN, OTHER].map(detail);
     expect(all.map((d) => unidentified(d, all))).toEqual([
-      "same season mark as another version",
-      "same season mark as another version",
+      "no source, and another version has the same season mark",
+      "no source, and another version has the same season mark",
       undefined,
     ]);
-    expect(unidentified(detail(BLANK), [])).toBe("no season mark");
+    expect(unidentified(detail(BLANK), [])).toBe("no season mark or source");
     const same = { ...all[2], item: { ...all[2].item, itemHash: 1 } };
     expect(unidentified(all[2], [all[2], same])).toBe(
       "same season mark and source as another version",
+    );
+  });
+
+  it("says the same of a version on its page and in the list", async () => {
+    // Terminus Horizon has no source, and another has its season mark.
+    const horizon = 4267192886;
+    // All Dead Man's Tales have one season mark and one source.
+    const tale = 2188764214;
+    expect(sourceNote(detail(tale))).toBe(
+      detail(tale).source + " · Another version has the same season mark.",
+    );
+    for (const [hash, why] of [
+      [horizon, "no source, and another version has the same season mark"],
+      [tale, "same season mark and source as another version"],
+    ] as const) {
+      await open("&item=" + hash);
+      await until(() => document.querySelector(".page-kind"));
+      await press(/^\d versions/);
+      await until(() => line(0).includes("Version not identified: " + why));
+      if (hash === horizon) expect(text(".item-screen .source")).toContain(why);
+      act(() => root.unmount());
+      root = createRoot(
+        document.body.appendChild(document.createElement("div")),
+      );
+    }
+  });
+
+  it("does not take an empty watermark for a season mark", async () => {
+    const star = 3159160837;
+    expect(detail(star).item.iconLayers.watermark).toBeTruthy();
+    expect(seasonMark(detail(star).item.iconLayers.watermark)).toBeUndefined();
+    expect(sourceNote(detail(star))).toBe(
+      "Version not identified: no season mark or source.",
     );
   });
 
@@ -1300,8 +1337,9 @@ describe("Database versions", () => {
     offline = true;
     await press(/^3 versions/);
     await until(() => line(2).includes("Couldn’t load the source"));
-    // Without every source, no version is called a copy of another.
-    expect(line(0)).not.toContain("not identified");
+    // This one has no source, which its own details already say.
+    expect(line(0)).toContain("Version not identified: no source");
+    expect(line(2)).not.toContain("not identified");
     expect(line(2)).not.toContain("Source not listed");
   });
 
@@ -1337,8 +1375,11 @@ describe("Database copies and rolls", () => {
       id,
       location: "vault",
     }) as Item;
+  const on = (id: string, characterId: string, rest: Partial<Item> = {}) =>
+    ({ ...copy(id), characterId, location: "carried", ...rest }) as Item;
   // The place comes with a copy number, as in the planner.
-  const where = (i: Item) => (i.id === "b" ? "Hunter" : "Vault") + " · Copy 1";
+  const where = (i: Item) =>
+    (i.characterId?.replace(/\d/, "") ?? "Vault") + " · Copy 1";
   async function page(items: Item[], complete?: boolean, search = "") {
     history.replaceState(null, "", "/?view=catalog" + search);
     await act(async () =>
@@ -1361,7 +1402,7 @@ describe("Database copies and rolls", () => {
   const entry = () => text(`[data-hash="${TRUST}"]`);
 
   it("counts copies and names each place once", () => {
-    const owned = countOwned([copy("a"), copy("b"), copy("c")], where);
+    const owned = countOwned([copy("a"), on("b", "Hunter1"), copy("c")], where);
     expect(owned.get(TRUST)).toEqual({
       count: 3,
       sample: false,
@@ -1371,8 +1412,35 @@ describe("Database copies and rolls", () => {
     expect(ownedText(owned.get(TRUST), false)).toBe(
       "You own 3+ · Vault, Hunter",
     );
+    // Nobody said whether the sync is complete, so this claims no total.
+    expect(ownedText(owned.get(TRUST))).toBe("3 loaded · Vault, Hunter");
     const sample = countOwned([copy("sample-1")], where).get(TRUST);
     expect(ownedText(sample)).toBe("1 in the sample gear");
+  });
+
+  it("tells the Postmaster, equipped copies and two Guardians apart", () => {
+    const places = (...items: Item[]) =>
+      countOwned(items, where).get(TRUST)!.places;
+    expect(
+      places(
+        on("a", "Hunter1", { location: "postmaster" }),
+        on("b", "Hunter1"),
+        on("c", "Hunter2"),
+      ),
+    ).toEqual(["Hunter Postmaster", "2 Hunters"]);
+    const worn = { location: "equipped", isEquipped: true } as const;
+    expect(
+      places(on("a", "Hunter1", worn), on("b", "Hunter1"), on("c", "Titan1")),
+    ).toEqual(["Hunter (1 equipped)", "Titan"]);
+    expect(places(on("a", "Titan1", worn))).toEqual(["Titan (equipped)"]);
+  });
+
+  it("does not say armor is missing when other classes may be left out", async () => {
+    const mark = catalogDetail(3159160837)!.item.itemHash!;
+    await page([], undefined, "&item=" + mark);
+    expect(document.querySelector(".kind-owned")).toBeNull();
+    await page([], false, "&item=" + mark);
+    expect(text(".kind-owned")).toContain("No copy loaded");
   });
 
   it("says a copy is not owned only after a complete sync", async () => {
@@ -1394,10 +1462,13 @@ describe("Database copies and rolls", () => {
   });
 
   it("shows in the list how many copies there are and where", async () => {
-    await page([copy("a"), copy("b")]);
-    expect(entry()).toContain("2 owned");
+    const two = [copy("a"), on("b", "Hunter1")];
+    await page(two);
+    expect(entry()).toContain("2 loaded");
     expect(entry()).toContain("Vault, Hunter");
-    await page([copy("a"), copy("b")], false);
+    await page(two, true);
+    expect(entry()).toContain("2 owned");
+    await page(two, false);
     expect(entry()).toContain("2+ owned");
     await page([copy("sample-1")]);
     expect(entry()).toContain("1 sample");
@@ -1415,7 +1486,11 @@ describe("Database copies and rolls", () => {
     ).toBe(false);
     expect(isTheoretical(item, mods)).toBe(true);
 
-    await page([copy("a")], true, "&item=" + TRUST);
+    // A copy with other perks, which can't select these.
+    const plain = copy("a");
+    plain.sockets = plain.sockets.map((s) => ({ ...s, reusablePlugs: [] }));
+    expect(copyHas([plain], TRUST, mods)).toBe(false);
+    await page([plain], true, "&item=" + TRUST);
     expect(text(".item-stage .roll-kind")).toBe("Catalog version");
     expect(text(".page-kind .roll-kind")).toBe("Catalog version");
     await act(async () =>
@@ -1426,7 +1501,23 @@ describe("Database copies and rolls", () => {
     expect(
       document.querySelector(".page-kind .lucide-pencil-ruler"),
     ).toBeTruthy();
+    expect(text(".kind-hint")).toBe("Your picks. It may not be obtainable.");
     expect(text(".kind-owned")).toContain("You own 1 · Vault");
+    // The footer offers a copy with these perks, so the bar says so too.
+    const able = copy("b");
+    able.sockets = able.sockets.map((s) => ({
+      ...s,
+      reusablePlugs: s.reusablePlugs.map((p) => ({
+        ...p,
+        canInsert: true,
+        isEnabled: true,
+      })),
+    }));
+    await page([plain, able], true, "&item=" + TRUST);
+    expect(text(".kind-hint")).toBe(
+      "Your picks. A copy you own has these perks.",
+    );
+    expect(text(".foot-main")).toContain("Inspect your copy (1)");
     await press(/^Reset roll/);
     expect(text(".page-kind .roll-kind")).toBe("Catalog version");
 

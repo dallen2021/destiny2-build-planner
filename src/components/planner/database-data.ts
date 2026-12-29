@@ -445,36 +445,51 @@ export const versionsOf = ({ item, versions }: Detail) =>
       item.kind === "weapon" ||
       (v.slot === item.slotName && v.classType === item.classType),
   );
+// This watermark is an empty image, so its icon shows no season mark.
+const blankMark =
+  "/common/destiny2_content/icons/3543d23d9063fbf7332c7f129a74ada2.png";
+export const seasonMark = (watermark?: string | null) =>
+  watermark && watermark !== blankMark ? watermark : undefined;
+const markOf = ({ item }: Detail) => seasonMark(item.iconLayers.watermark);
+const sharesMark = (one: Detail) =>
+  versionsOf(one).some((v) => seasonMark(v.watermark) === markOf(one));
+// Why a version can't be told from the others. Only two versions with a source
+// need `others`, because a summary has the mark but not the source.
+export function unidentified(
+  one: Detail,
+  others: (Detail | undefined)[] = [],
+): string | undefined {
+  const mark = markOf(one);
+  if (!one.source) {
+    if (!mark) return "no season mark or source";
+    return sharesMark(one)
+      ? "no source, and another version has the same season mark"
+      : undefined;
+  }
+  return others.some(
+    (o) =>
+      o &&
+      o.item.itemHash !== one.item.itemHash &&
+      markOf(o) === mark &&
+      o.source === one.source,
+  )
+    ? "same season mark and source as another version"
+    : undefined;
+}
 // The data has a season mark for nearly every item but no season name, and a
 // source for about half. Nothing here is worked out from order, hash or icon.
 export function sourceNote(detail: Detail) {
-  if (detail.source) return detail.source;
-  const mark = detail.item.iconLayers.watermark;
-  if (!mark)
-    return "Version not identified. The data has no season mark or source.";
-  return versionsOf(detail).some((v) => v.watermark === mark)
-    ? "Version not identified. The data has no source, and another version has the same season mark."
-    : "Source not listed. The icon shows the season mark.";
-}
-// Why a version can't be told from the others, once every source is known.
-export function unidentified(
-  one: Detail,
-  others: (Detail | undefined)[],
-): string | undefined {
-  const mark = one.item.iconLayers.watermark;
-  if (!mark && !one.source) return "no season mark";
-  if (
-    others.some(
-      (o) =>
-        o &&
-        o.item.itemHash !== one.item.itemHash &&
-        o.item.iconLayers.watermark === mark &&
-        o.source === one.source,
-    )
-  )
-    return one.source
-      ? "same season mark and source as another version"
-      : "same season mark as another version";
+  const why = unidentified(detail);
+  if (why) return "Version not identified: " + why + ".";
+  if (!detail.source)
+    return "Source not listed. The icon shows the season mark.";
+  if (!sharesMark(detail)) return detail.source;
+  return (
+    detail.source +
+    (markOf(detail)
+      ? " · Another version has the same season mark."
+      : " · Another version has no season mark either.")
+  );
 }
 // Several details at once. The request for one that is on hand is not repeated.
 export function useDetails(hashes: number[]) {
@@ -495,27 +510,76 @@ export const isTheoretical = (item: Item, mods: Mod[]) =>
   mods.some((m) =>
     item.sockets.some((s) => s.index === m.index && s.plugHash !== m.hash),
   );
+// True when a loaded copy has these picks or can select them. The inspector's
+// footer uses the same rule for "Inspect your copy".
+export const copyHas = (items: Item[], hash: number | null, mods: Mod[]) =>
+  items.some(
+    (i) =>
+      i.itemHash === hash &&
+      mods.every((m) =>
+        i.sockets.some(
+          (s) =>
+            s.index === m.index &&
+            (s.plugHash === m.hash ||
+              s.reusablePlugs.some(
+                (p) => p.plugHash === m.hash && p.canInsert && p.isEnabled,
+              )),
+        ),
+      ),
+  );
 export type Owned = { count: number; sample: boolean; places: string[] };
+// "Hunter Postmaster" for one Guardian, "2 Hunters" for two of the same class.
+function placeText(place: string, copies: Item[]) {
+  const owners = new Set(copies.map((i) => i.characterId)).size;
+  const worn = copies.filter((i) => i.isEquipped).length;
+  return (
+    (owners > 1 ? owners + " " + place + "s" : place) +
+    (worn ? " (" + (worn < copies.length ? worn + " " : "") + "equipped)" : "")
+  );
+}
 // What the loaded gear holds of each item, and where.
 export function countOwned(items: Item[], identify: (i: Item) => string) {
+  const found = new Map<number, Item[]>();
+  for (const i of items)
+    if (i.itemHash)
+      found.set(i.itemHash, [...(found.get(i.itemHash) ?? []), i]);
   const owned = new Map<number, Owned>();
-  for (const i of items) {
-    if (!i.itemHash) continue;
-    const sample = i.id.startsWith("sample-");
-    const old = owned.get(i.itemHash) ?? { count: 0, sample, places: [] };
-    old.count++;
-    const place = identify(i).split(" · ")[0];
-    if (!sample && place && !old.places.includes(place)) old.places.push(place);
-    owned.set(i.itemHash, old);
+  for (const [hash, copies] of found) {
+    const sample = copies[0].id.startsWith("sample-");
+    const places = new Map<string, Item[]>();
+    for (const i of sample ? [] : copies) {
+      // Without a Guardian, identify() gives the item's class. That is no place.
+      const place = [
+        (i.characterId || i.location === "vault") &&
+          identify(i).split(" · ")[0],
+        i.location === "postmaster" && "Postmaster",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      if (place) places.set(place, [...(places.get(place) ?? []), i]);
+    }
+    owned.set(hash, {
+      count: copies.length,
+      sample,
+      places: Array.from(places, ([place, all]) => placeText(place, all)),
+    });
   }
   return owned;
 }
 // Only a complete sync proves that a copy is missing or that the count is all.
+// While `complete` is unknown, this says only what is loaded.
+export function countText({ count, sample }: Owned, complete?: boolean) {
+  if (sample) return count + " sample";
+  if (complete === undefined) return count + " loaded";
+  return count + (complete ? "" : "+") + " owned";
+}
 export function ownedText(owned: Owned | undefined, complete?: boolean) {
   if (!owned) return complete ? "You don’t own this" : "No copy loaded";
   if (owned.sample) return owned.count + " in the sample gear";
   return [
-    "You own " + owned.count + (complete === false ? "+" : ""),
+    complete === undefined
+      ? countText(owned)
+      : "You own " + owned.count + (complete ? "" : "+"),
     owned.places.join(", "),
   ]
     .filter(Boolean)

@@ -127,7 +127,7 @@
   min-width: 0;
 }
 .planner .page-kind [role="status"] {
-  display: flex;
+  display: contents;
 }
 .planner .page-kind small {
   color: var(--soft);
@@ -513,12 +513,13 @@
   gap: 4px;
 }
 .planner .entry-owned small {
-  display: block;
+  display: -webkit-box;
   max-width: 100%;
   overflow: hidden;
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.2;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .planner .entry:hover {
   background: #ffffff0d;
@@ -1036,7 +1037,11 @@
     justify-items: start;
   }
   /* The page itself says it further down. */
-  .planner .kind-hint {
+  .planner .kind-hint:not([data-match]) {
+    display: none;
+  }
+  /* The footer has the count, and there is room for one of the two. */
+  .planner [role="status"]:has([data-match]) + .kind-owned {
     display: none;
   }
   .planner .item-screen .no-proof {
@@ -1155,7 +1160,7 @@
   .planner .page-kind {
     margin-left: calc(var(--edge) + 84px);
   }
-  .planner .page-kind .kind-owned {
+  .planner .page-kind small {
     font-size: 12px;
     line-height: 1.15;
   }
@@ -1187,6 +1192,20 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .planner .show-art img:not(:last-child) {
+    display: none;
+  }
+}
+/* Room for three short lines beside the buttons. */
+@media (max-width: 360px) {
+  .planner .page-kind,
+  .planner .item-screen:has(> .page-kind) .inspect-top {
+    height: 66px;
+  }
+  /* The type and the hash need the rest of the row. */
+  .planner .entry-owned {
+    max-width: 74px;
+  }
+  .planner .entry-text:has(+ .entry-owned) .type-icon {
     display: none;
   }
 }
