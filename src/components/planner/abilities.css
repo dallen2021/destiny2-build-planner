@@ -364,6 +364,10 @@
   white-space: nowrap;
 }
 
+.planner .artifact-link {
+  display: none;
+}
+
 /* Inside the subclass tile. */
 .planner .kit-group {
   display: grid;
@@ -395,6 +399,9 @@
 
 /* On a phone the tile has one row of icons: Super, aspects and fragments. */
 @media (max-width: 720px) {
+  .planner .artifact-link {
+    display: inline-flex;
+  }
   .planner .kit-group {
     display: block;
     min-width: 0;

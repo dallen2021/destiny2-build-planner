@@ -23,7 +23,8 @@ export const shownStat = (n: number, rows: StatRows | undefined, i: number) =>
   rows?.[i].unverifiedDraftSlots?.length === SLOTS.length
     ? "—"
     : (unproven(rows, i) ? "~" : "") + n;
-// A target is only met or missed by a proven number.
+// A target is only met or missed by a proven number. An estimate has a number
+// to look at, an unknown one has none.
 export const targetState = (
   n: number,
   target: number,
@@ -33,7 +34,9 @@ export const targetState = (
   !target
     ? undefined
     : unproven(rows, i)
-      ? "unknown"
+      ? shownStat(n, rows, i) === "—"
+        ? "unknown"
+        : "estimate"
       : n < target
         ? "missed"
         : "met";
@@ -83,7 +86,11 @@ export const namedStats = (names: string[]) =>
   names.length === STATS.length ? "all six stats" : listed(names);
 
 export function estimateNote(rows: StatRows) {
-  return rows.some(
+  const shown = rows.filter(
+    (_, i) => unproven(rows, i) && shownStat(0, rows, i) !== "—",
+  );
+  if (!shown.length) return "A dash means no reading for this armor.";
+  return shown.some(
     (row) => row.unverifiedDraftSlots?.length && row.adjustment !== null,
   )
     ? "Numbers marked ~ use only the available readings."

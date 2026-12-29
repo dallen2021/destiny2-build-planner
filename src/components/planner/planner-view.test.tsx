@@ -7,7 +7,7 @@ import { SAMPLE } from "@/lib/planner/sample";
 import { weaponIcons } from "./game-icons";
 import { GearSlot, StatBar, Subclass } from "./parts";
 import { MoreMenu, QuickStats, SlotGlyph } from "./planner-view";
-import type { StatRows } from "./stat-check";
+import { estimateNote, type StatRows } from "./stat-check";
 
 let root: Root;
 beforeEach(() => {
@@ -86,6 +86,9 @@ it("gives both rails the same cues, each with words", async () => {
     await show(slot(item, { status: "Draft", worn: false }));
     expect(marks()).toEqual(["Locked", "Changed in draft", "Masterwork"]);
     expect(said()).toContain("Equipped on another Guardian");
+    expect(one(".slot-art .tile-icon").title).toContain(
+      "Equipped on another Guardian",
+    );
   }
 });
 
@@ -129,19 +132,39 @@ it("tells met, missed, unproven and missing targets apart without color", async 
   expect(row(STATS[2])).toMatchObject({ value: "57", state: undefined });
   expect(row(STATS[3])).toMatchObject({
     value: "~60 / 50",
-    state: "unknown",
-    mark: "?",
+    state: "estimate",
+    mark: "~",
   });
-  expect(row(STATS[3]).label).toContain("not verified");
+  expect(row(STATS[3]).label).toContain("not verified. Estimate");
   // Below its target, but nobody can say so.
   expect(row(STATS[4])).toMatchObject({
     value: "— / 90",
     state: "unknown",
+    mark: "?",
     short: undefined,
   });
   expect(row(STATS[4]).label).toMatch(/ unknown, not verified/);
   expect(row(STATS[4]).label).not.toContain("20");
-  expect(new Set([0, 1, 3].map((i) => row(STATS[i]).mark)).size).toBe(3);
+  expect(row(STATS[4]).label).not.toContain("Estimate");
+  expect(new Set([0, 1, 3, 4].map((i) => row(STATS[i]).mark)).size).toBe(4);
+});
+
+it("explains ~ only while a number has one", () => {
+  const rows = (adjustment: number | null, late: string[]): StatRows =>
+    STATS.map((name) => ({
+      name,
+      armor: 60,
+      reported: 60,
+      adjustment,
+      unverifiedSlots: [],
+      unverifiedDraftSlots: late,
+    }));
+  expect(estimateNote(rows(null, []))).toContain("~ count armor only");
+  expect(estimateNote(rows(0, ["Legs"]))).toContain("~ use only the available");
+  for (const adjustment of [0, null])
+    expect(estimateNote(rows(adjustment, [...SLOTS]))).toBe(
+      "A dash means no reading for this armor.",
+    );
 });
 
 it("keeps the subclass and its contents in one button", async () => {
@@ -198,7 +221,7 @@ it("names the state of all six stats in the short row", async () => {
     { said: "57", mark: undefined, value: "57" },
     {
       said: "estimate, about 60, target 50, not verified",
-      mark: "unknown",
+      mark: "estimate",
       value: "~60",
     },
     {
@@ -248,6 +271,16 @@ it("closes the More menu on Escape, a press outside and a choice", async () => {
   await escape(one(".more-panel input"));
   expect(panel()).not.toBeNull();
   await escape(choice);
+  expect(panel()).toBeNull();
+  expect(document.activeElement).toBe(toggle);
+
+  // Not every press on the menu puts focus into it.
+  await open();
+  // A press on plain text in it does.
+  await act(async () => (panel() as HTMLElement).focus());
+  expect(document.activeElement).toBe(panel());
+  await act(async () => (document.activeElement as HTMLElement).blur());
+  await escape(document.body);
   expect(panel()).toBeNull();
   expect(document.activeElement).toBe(toggle);
 

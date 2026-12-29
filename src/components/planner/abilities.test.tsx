@@ -1119,6 +1119,11 @@ describe("a plan next to the rest of the planner", () => {
       ),
     ).toHaveLength(1);
   });
+  it("names the artifact in the advice header, for phones", async () => {
+    await planned();
+    await press(/^Artifact · 0 picks/);
+    expect(button(/^Artifact/).getAttribute("aria-selected")).toBe("true");
+  });
   it("keeps one plan per Guardian", async () => {
     await planned();
     await press(new RegExp("^" + titan.className));

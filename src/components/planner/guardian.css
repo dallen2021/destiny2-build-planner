@@ -380,7 +380,7 @@
 .planner .stat-state[data-state="missed"] {
   color: var(--bad);
 }
-.planner .stat-state[data-state="unknown"] {
+.planner .stat-state:is([data-state="unknown"], [data-state="estimate"]) {
   color: var(--gold);
 }
 .planner .stat-lines[data-targets] .stat-row {

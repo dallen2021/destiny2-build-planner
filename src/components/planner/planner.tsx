@@ -1790,8 +1790,9 @@ function Workbench({
     </header>
   );
   // On a phone the title keeps two lines. The rest waits in one menu, and the
-  // sync comes back out when something is wrong with it.
+  // sync comes back out when something is wrong that no notice says.
   const syncTone = sample ? "sample" : stale || data.partial ? "warn" : "good";
+  const syncOut = sample || stale || (data.partial && (problem || !!warning));
   const sync = (
     <span className="sync" data-tone={syncTone}>
       {sample
@@ -1860,7 +1861,7 @@ function Workbench({
                 {changeBadge}
               </button>
               <Themes {...background} />
-              {syncTone === "good" && sync}
+              {sync}
             </>
           )}
         </MoreMenu>
@@ -1971,7 +1972,7 @@ function Workbench({
                             ? "Incomplete gear"
                             : "Equipped gear"}
                   </span>
-                  {phone && syncTone !== "good" && sync}
+                  {phone && syncOut && sync}
                   {power !== null && (
                     <span
                       className="total-power"

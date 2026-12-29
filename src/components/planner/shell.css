@@ -429,7 +429,9 @@ body:has(.planner) main {
     height: var(--tabs);
     padding-bottom: env(safe-area-inset-bottom);
     border-top: 1px solid var(--line-strong);
-    background: #070b11;
+    /* Not fully opaque: Chrome cuts the Guardian's head off when an opaque bar
+       covers the end of the canvas. */
+    background: #070b11fe;
   }
   .planner .planner-top nav button {
     flex-direction: column;
@@ -474,6 +476,10 @@ body:has(.planner) main {
   .planner .title-actions {
     flex-wrap: wrap;
   }
+  /* The text beside its icon, the buttons under both. */
+  .planner .notice > svg + span {
+    flex: 1 1 80%;
+  }
   .planner .title-actions .long {
     display: none;
   }
@@ -495,23 +501,20 @@ body:has(.planner) main {
   .planner .observatory .title-actions .ghost {
     padding: 0 12px;
   }
-  /* Two lines: the name beside the status, then the Power. */
+  /* Two lines: the name beside the status, then the sync and the Power. */
   .planner .observatory .build-title {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     justify-items: end;
-    gap: 0 10px;
+    gap: 0;
+  }
+  .planner .observatory .build-title > :not(.project-name) {
+    margin-left: 10px;
   }
   .planner .observatory .project-name {
     grid-row: span 2;
     justify-self: start;
     gap: 6px;
-  }
-  .planner .observatory .build-title:has(.sync) .project-name {
-    grid-row: auto;
-  }
-  .planner .observatory .build-title .sync {
-    justify-self: start;
   }
   .planner .observatory .project-name h1 {
     display: -webkit-box;
@@ -525,8 +528,18 @@ body:has(.planner) main {
     font-size: 19px;
   }
   .planner .observatory .draft-state {
+    grid-column: 2 / -1;
     padding-block: 0;
   }
+  .planner .observatory .build-title .sync {
+    grid-column: 2;
+  }
+  .planner .observatory .total-power {
+    grid-column: 3;
+  }
+  /* Only a real change of Power is worth the room. */
+  .planner .total-power small:not(:first-child, [data-change]),
+  .planner .sync + .total-power small:first-child,
   .planner .total-power .long {
     position: absolute;
     width: 1px;
@@ -628,6 +641,10 @@ body:has(.planner) main {
   .planner .player {
     display: none;
   }
+  /* The menu still has the time. */
+  .planner .build-title .sync span {
+    display: none;
+  }
 }
 @media (min-width: 351px) and (max-width: 380px) {
   .planner .observatory .title-actions .ghost svg {
@@ -635,7 +652,7 @@ body:has(.planner) main {
   }
 }
 @media (max-width: 350px) {
-  .planner .total-power small:first-child:not(:last-child),
+  .planner .total-power small:first-child:has(+ [data-change]),
   .planner .observatory .guardians button span {
     position: absolute;
     width: 1px;

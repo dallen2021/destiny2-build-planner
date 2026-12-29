@@ -76,6 +76,12 @@ export function statesBeyond(item: Item, place: string) {
     .filter((state) => state.toLowerCase() !== said)
     .join(" · ");
 }
+// Another Guardian can have a piece equipped.
+const wornStates = (item: Item, worn = item.isEquipped) =>
+  itemStates(item).replace(
+    /^Equipped/,
+    worn ? "Equipped" : "Equipped on another Guardian",
+  );
 export function Icon({
   item,
   small,
@@ -95,7 +101,7 @@ export function Icon({
       className={"tile-icon" + (small ? " small" : "")}
       data-rarity={item.rarity?.toLowerCase()}
       data-masterwork={masterworked || undefined}
-      title={[item.rarity, itemStates(item)].filter(Boolean).join(" · ")}
+      title={[item.rarity, wornStates(item, worn)].filter(Boolean).join(" · ")}
     >
       <GameImage
         path={item.icon}
@@ -262,6 +268,8 @@ export const StateMark = ({
     <Check size={14} strokeWidth={3} />
   ) : state === "missed" ? (
     <Triangle size={12} strokeWidth={3} />
+  ) : state === "estimate" ? (
+    "~"
   ) : (
     state && "?"
   );
@@ -297,7 +305,11 @@ export function StatBar({
         const unknown = unproven(rows, i);
         const state = targetState(n, target, rows, i);
         const value = shownStat(n, rows, i);
-        const why = unknown && "Armor only: " + whyUnproven(rows[i]) + ".";
+        const why =
+          unknown &&
+          (value === "—" ? "No total: " : "Estimate, armor only: ") +
+            whyUnproven(rows[i]) +
+            ".";
         return (
           <button
             key={name}
@@ -396,12 +408,7 @@ export function GearSlot({
   const element = item?.damageType.name && item.damageType.name + " damage";
   // The group already says these are weapons. Their type tells more.
   const kind = item?.kind === "weapon" && item.family;
-  const states =
-    item &&
-    itemStates(item).replace(
-      /^Equipped/,
-      worn ? "Equipped" : "Equipped on another Guardian",
-    );
+  const states = item && wornStates(item, worn);
   return (
     <div className="slot" data-active={active || undefined}>
       <button

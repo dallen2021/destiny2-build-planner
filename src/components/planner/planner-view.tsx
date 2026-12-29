@@ -115,16 +115,24 @@ export function MoreMenu({
   const box = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const leave = useEffectEvent((e: Event) => {
-    if (!box.current?.contains(e.target as Node)) show(false);
+    if (e instanceof KeyboardEvent) {
+      // The theme list inside closes first.
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      close();
+    } else if (!box.current?.contains(e.target as Node)) show(false);
   });
   useEffect(() => {
     if (!open) return;
     const out = (e: Event) => leave(e);
     document.addEventListener("pointerdown", out);
     document.addEventListener("focusin", out);
+    // The press that opened the menu may not have moved focus into it.
+    document.addEventListener("keydown", out);
     return () => {
       document.removeEventListener("pointerdown", out);
       document.removeEventListener("focusin", out);
+      document.removeEventListener("keydown", out);
     };
   }, [open]);
   function close() {
@@ -132,16 +140,7 @@ export function MoreMenu({
     toggle.current?.focus({ preventScroll: true });
   }
   return (
-    <div
-      ref={box}
-      className="more-menu"
-      onKeyDown={(e) => {
-        // The theme list inside closes first.
-        if (e.key !== "Escape" || !open || e.defaultPrevented) return;
-        e.preventDefault();
-        close();
-      }}
-    >
+    <div ref={box} className="more-menu">
       <button
         ref={toggle}
         className="ghost"
@@ -157,6 +156,8 @@ export function MoreMenu({
           className="more-panel"
           id={panel}
           role="group"
+          // Else a press on its text focuses the page, which closes this.
+          tabIndex={-1}
           aria-label="More build actions"
         >
           {children((run) => () => {

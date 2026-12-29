@@ -2004,8 +2004,20 @@ it("moves the title actions into one menu on a phone and keeps Save out", async 
   expect(text("dialog")).toContain("Reset build?");
   await press("Close");
   expect(document.activeElement).toBe(button("More"));
-  // A sync with a problem is not left to the menu.
+  // The notice already says what a partial sync means.
   await refresh(items, true);
+  expect(text(".notice")).toContain("Partial inventory");
+  expect(document.querySelector(".build-title .sync")).toBeNull();
+  await press("More");
+  expect(text(".more-panel .sync")).toContain("Partial sync");
+  await press("More");
+  // Another notice in its place does not.
+  const helmet = draft.selected.Helmet;
+  await refresh(
+    items.filter((i) => i.id !== helmet),
+    true,
+  );
+  expect(text(".notice")).not.toContain("Partial inventory");
   expect(text(".build-title .sync")).toContain("Partial sync");
 });
 

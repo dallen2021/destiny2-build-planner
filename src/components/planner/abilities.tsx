@@ -356,6 +356,16 @@ export function Abilities({
               Undo<span className="sr"> ability change</span>
             </button>
           )}
+          {/* A phone's subclass tile has no room to name the artifact. */}
+          {evaluation.artifact && artifact && (
+            <button
+              className="text-link artifact-link"
+              onClick={() => open("artifact")}
+            >
+              Artifact · {pointsText(evaluation.artifact)}
+              <ChevronRight size={15} aria-hidden="true" />
+            </button>
+          )}
           <button className="text-link" onClick={() => open("advice")}>
             All advice
             <ChevronRight size={15} aria-hidden="true" />
