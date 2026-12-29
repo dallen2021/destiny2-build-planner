@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { abilityCatalog as catalog } from "./catalog";
 import type {
   AbilityContext,
