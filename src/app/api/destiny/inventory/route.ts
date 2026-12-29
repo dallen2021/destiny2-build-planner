@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { itemActionsState } from "@/lib/bungie/item-actions";
 import { itemSpace } from "@/lib/destiny/item-space";
-import { BungieApiError, getDestinyProfile } from "@/lib/bungie/client";
+import { getDestinyProfile } from "@/lib/bungie/client";
+import { readFailure, type ReadSource } from "@/lib/bungie/read-errors";
 import { getOptionalBungieConfig } from "@/lib/bungie/config";
 import { readWorld } from "@/lib/bungie/world";
 import {
@@ -31,44 +32,65 @@ export async function GET(request: NextRequest) {
   if (!stored) return fail("Please reconnect Bungie.", 401);
   const config = getOptionalBungieConfig();
   if (!config) return fail("Bungie is unavailable.", 503);
-  const session = await freshSession(stored, config).catch(() => null);
-  if (!session)
-    return fail(
-      "Your session expired. Reconnect Bungie to refresh your inventory.",
-      401,
-    );
+  // Reject a stale selection before a refresh could rotate credentials.
   const account = request.nextUrl.searchParams.get("membership");
   const membership =
-    !account || session.destinyMembership?.membershipId === account
-      ? session.destinyMembership
-      : session.memberships?.find((m) => m.membershipId === account);
+    !account || stored.destinyMembership?.membershipId === account
+      ? stored.destinyMembership
+      : stored.memberships?.find((m) => m.membershipId === account);
   if (!membership) return fail("Select a linked Destiny account.", 409);
-  const renewed =
-    session !== stored || membership !== session.destinyMembership
-      ? await sealSession({ ...session, destinyMembership: membership })
-      : null;
+  function upstream(error: unknown, source: ReadSource) {
+    const failure = readFailure(error, source);
+    if (failure.status === 429) {
+      headers.set("Retry-After", String(failure.retryAfter));
+      return fail("Bungie is busy. Please try again shortly.", 429);
+    }
+    if (failure.status === 401)
+      return fail("Reconnect Bungie to refresh your inventory.", 401);
+    if (failure.status === 403)
+      return fail("Bungie did not grant access to your inventory.", 403);
+    return fail(
+      "Could not load your Bungie inventory. Retry or use the sample.",
+      502,
+    );
+  }
+  let session;
+  try {
+    session = await freshSession(stored, config);
+  } catch (error) {
+    return upstream(error, "refresh");
+  }
 
-  async function inventory() {
-    if (!membership || !session || !config)
-      return fail("No membership selected.", 409);
+  const inventory = async () => {
     try {
       const profile = await getDestinyProfile<DestinyProfileResponse>({
         accessToken: session.accessToken,
         apiKey: config.apiKey,
         ...membership,
       });
-      if (!profile.characters?.data || !profile.characterEquipment?.data) {
+      const roster = enabledData(profile.characters);
+      if (!roster || !enabledData(profile.characterEquipment)) {
         return fail(
           "Bungie did not return equipped gear. Check inventory permissions.",
           403,
         );
       }
+      const ids = Object.keys(roster);
+      if (!ids.length) return fail("No Guardians found on this account.", 409);
+      if (ids.some((id) => !id || roster[id]?.characterId !== id))
+        return fail(
+          "Could not verify the Guardian roster. Retry the inventory refresh.",
+          502,
+        );
       const hashes = collectInventoryDefinitionHashes(profile);
-      const { definitions, version, stale } = await readWorld(
-        config.apiKey,
-        hashes,
-      );
-      const data = normalizeDestinyInventory(profile, definitions);
+      let world;
+      try {
+        world = await readWorld(config.apiKey, hashes);
+      } catch (error) {
+        return upstream(error, "manifest");
+      }
+      const { definitions, version, stale } = world;
+      const data = normalizeDestinyInventory(profile, definitions, "planner");
       // Progress is optional, private and scoped to this response. Never
       // attach a sibling Guardian's choices or forward either component.
       if (!stale && version === abilityCatalog.version) {
@@ -76,32 +98,14 @@ export async function GET(request: NextRequest) {
           profile.profileProgression,
         )?.seasonalArtifact;
         const byId = enabledData(profile.characterProgressions);
-        const roster = enabledData(profile.characters);
         for (const character of data.characters) {
           const { id } = character;
-          if (!id || roster?.[id]?.characterId !== id) continue;
+          if (!id || roster[id]?.characterId !== id) continue;
           const progress = readArtifactProgress(
             account,
             byId?.[id]?.seasonalArtifact,
           );
           if (progress) character.artifactProgress = progress;
-        }
-      }
-      // Only ship the alternatives used by the planner. Cosmetic libraries
-      // can repeat thousands of irrelevant choices on every copy.
-      for (const item of data.items) {
-        for (const socket of item.sockets) {
-          if (
-            !socket.isVisible ||
-            /shader|ornament|skin|tracker|memento/i.test(
-              socket.category ?? "",
-            ) ||
-            (item.kind === "armor" &&
-              !socket.category?.match(/tuning.mods|v2_general/))
-          ) {
-            socket.reusablePlugs = [];
-            socket.reusablePlugHashes = [];
-          }
         }
       }
       headers.set("Content-Type", "application/json");
@@ -124,27 +128,25 @@ export async function GET(request: NextRequest) {
         membershipType: membership.membershipType,
         membershipDisplayName: membership.displayName,
         itemActions: itemActionsState(session),
-        mintedAt: z.iso.datetime({ offset: true }).safeParse(
-          profile.responseMintedTimestamp,
-        ).data ?? null,
+        mintedAt:
+          z.iso
+            .datetime({ offset: true })
+            .safeParse(profile.responseMintedTimestamp).data ?? null,
         itemSpace: itemSpace(profile, definitions.buckets),
       });
       return new NextResponse(new Blob([payload]).stream(), { headers });
     } catch (error) {
-      if (
-        error instanceof BungieApiError &&
-        (error.retryAfter || error.status === 429)
-      ) {
-        headers.set("Retry-After", String(error.retryAfter || 30));
-        return fail("Bungie is busy. Please try again shortly.", 429);
-      }
-      return fail(
-        "Could not load your Bungie inventory. Retry or use the sample.",
-        502,
-      );
+      return upstream(error, "profile");
     }
-  }
+  };
   const response = await inventory();
-  if (renewed) setSessionCookie(response, renewed, session.expiresAt);
+  // A failed load leaves the previous inventory on screen. Preserve its
+  // membership for subsequent requests, but keep any rotated credentials.
+  const selected =
+    response.ok && membership !== session.destinyMembership
+      ? { ...session, destinyMembership: membership }
+      : session;
+  if (selected !== stored)
+    setSessionCookie(response, await sealSession(selected), selected.expiresAt);
   return response;
 }

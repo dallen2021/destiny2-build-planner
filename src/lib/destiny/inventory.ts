@@ -603,7 +603,7 @@ function getByHash<T>(
     return null;
   }
 
-  return definitions?.[String(hash)] ?? null;
+  return definitions?.[hash] ?? null;
 }
 
 function getInventoryDefinition(
@@ -927,16 +927,19 @@ function normalizePlug(
 ): NormalizedPlug {
   const plugDefinition = getInventoryDefinition(definitions, plugHash);
 
-  const changes: Record<string,number> = {};
-  const investments:Record<number,number>={};
+  let changes: NormalizedPlug["changes"];
+  let investments: NormalizedPlug["investments"];
   for (const stat of plugDefinition?.investmentStats ?? []) {
-    if(stat.statTypeHash && !stat.isConditionallyActive && stat.value && stat.statTypeHash!==3578062600) investments[stat.statTypeHash] = stat.value;
-    const name = ARMOR_3_STAT_NAME_BY_HASH[String(stat.statTypeHash)];
-    if (name && !stat.isConditionallyActive && stat.value != null) changes[name] = stat.value;
+    if (stat.isConditionallyActive || !stat.statTypeHash || stat.value == null)
+      continue;
+    if (stat.value && stat.statTypeHash !== 3578062600)
+      (investments ??= {})[stat.statTypeHash] = stat.value;
+    const name = ARMOR_3_STAT_NAME_BY_HASH[stat.statTypeHash];
+    if (name) (changes ??= {})[name] = stat.value;
   }
   return {
-    ...(Object.keys(changes).length ? {changes} : {}),
-    ...(Object.keys(investments).length ? {investments} : {}),
+    ...(changes && { changes }),
+    ...(investments && { investments }),
     enhanced: plugDefinition?.itemTypeDisplayName?.startsWith("Enhanced") || undefined,
     cost: plugDefinition?.plug?.energyCost?.energyCost,
     category: plugDefinition?.plug?.plugCategoryIdentifier ?? null,
@@ -952,16 +955,28 @@ function normalizePlug(
   };
 }
 
+// The planner never sends these alternatives. Skip expansion before walking
+// the often large cosmetic pools. Installed plugs always stay on the item.
+function plannerNeedsAlternatives(kind: ItemKind, active: NormalizedPlug) {
+  return (
+    active.isVisible &&
+    !/shader|ornament|skin|tracker|memento/i.test(active.category ?? "") &&
+    (kind !== "armor" || /tuning.mods|v2_general/.test(active.category ?? ""))
+  );
+}
+
 function normalizeSockets({
   definitions,
   itemInstanceId,
   profile,
   isSubclass,
+  plannerKind,
 }: {
   definitions: DestinyDefinitionBundle;
   itemInstanceId: string | undefined;
   profile: DestinyProfileResponse;
   isSubclass: boolean;
+  plannerKind?: ItemKind;
 }): NormalizedSocket[] {
   if (!itemInstanceId) {
     return [];
@@ -973,28 +988,35 @@ function normalizeSockets({
   const reusablePlugGroups =
     profile.itemComponents?.reusablePlugs?.data?.[itemInstanceId]?.plugs ?? {};
 
-  return socketComponent.flatMap((socket, index) => {
-    if (socket.plugHash == null && !socket.isVisible) {
-      return [];
+  const result: NormalizedSocket[] = [];
+  for (let index = 0; index < socketComponent.length; index++) {
+    const socket = socketComponent[index];
+    if (!socket) continue;
+    if (socket.plugHash == null && !socket.isVisible) continue;
+    const active = normalizePlug(definitions, socket.plugHash ?? 0, index, socket);
+    const reusablePlugHashes: number[] = [];
+    const reusablePlugs: NormalizedPlug[] = [];
+    if (!plannerKind || plannerNeedsAlternatives(plannerKind, active)) {
+      for (const plug of reusablePlugGroups[index] ?? []) {
+        if (plug?.plugItemHash == null) continue;
+        const alternative = normalizePlug(definitions, plug.plugItemHash, index, {
+          isEnabled: plug.enabled,
+        });
+        alternative.canInsert = plug.canInsert === true && plug.enabled !== false;
+        reusablePlugHashes.push(plug.plugItemHash);
+        reusablePlugs.push(alternative);
+      }
     }
-
-    const candidates = reusablePlugGroups[String(index)] ?? [];
-    const reusablePlugHashes = candidates
-      .map((plug) => plug.plugItemHash)
-      .filter((plugHash): plugHash is number => plugHash != null);
-
-    return {
-      ...normalizePlug(definitions, socket.plugHash ?? 0, index, socket),
+    result.push({
+      ...active,
       // Only an explicit enabled flag proves an equipped fragment is active.
       ...(isSubclass ? { isEnabled: socket.isEnabled === true } : {}),
       ...(socket.plugHash == null ? {name:"Empty socket"} : {}),
       reusablePlugHashes,
-      reusablePlugs: candidates.flatMap(plug => plug.plugItemHash == null ? [] : [{
-        ...normalizePlug(definitions, plug.plugItemHash, index, {isEnabled:plug.enabled}),
-        canInsert: plug.canInsert === true && plug.enabled !== false,
-      }]),
-    };
-  });
+      reusablePlugs,
+    });
+  }
+  return result;
 }
 
 function categoryIncludes(plug: NormalizedPlug, pattern: RegExp): boolean {
@@ -1266,6 +1288,7 @@ function normalizeItem({
   isEquipped,
   item,
   profile,
+  plannerOnly,
   source,
 }: {
   characterId: string | null;
@@ -1273,6 +1296,7 @@ function normalizeItem({
   isEquipped: boolean;
   item: DestinyInventoryItem;
   profile: DestinyProfileResponse;
+  plannerOnly: boolean;
   source: "character" | "profile";
 }): NormalizedDestinyItem | null {
   const definition = getInventoryDefinition(definitions, item.itemHash);
@@ -1293,7 +1317,11 @@ function normalizeItem({
     ? profile.itemComponents?.instances?.data?.[itemInstanceId]
     : undefined;
   const sockets = normalizeSockets({
-    definitions, itemInstanceId, profile, isSubclass: bucketHash === 3284755031,
+    definitions,
+    itemInstanceId,
+    profile,
+    isSubclass: bucketHash === 3284755031,
+    plannerKind: plannerOnly ? kind : undefined,
   });
   const stats = normalizeItemStats({
     definitions,
@@ -1507,8 +1535,10 @@ function applySetBonuses(
 export function normalizeDestinyInventory(
   profile: DestinyProfileResponse,
   inputDefinitions: Record<string, DestinyItemDefinition> | DestinyDefinitionBundle,
+  alternatives: "all" | "planner" = "all",
 ): NormalizedDestinyInventory {
   const definitions = normalizeDefinitions(inputDefinitions);
+  const plannerOnly = alternatives === "planner";
   const characters = Object.values(profile.characters?.data ?? {}).map(
     (character): CharacterSummary => {
       const classType = character.classType ?? null;
@@ -1535,6 +1565,7 @@ export function normalizeDestinyInventory(
         definitions,
         isEquipped: true,
         item,
+        plannerOnly,
         profile,
         source: "character",
       });
@@ -1553,6 +1584,7 @@ export function normalizeDestinyInventory(
         definitions,
         isEquipped: false,
         item,
+        plannerOnly,
         profile,
         source: "character",
       });
@@ -1568,6 +1600,7 @@ export function normalizeDestinyInventory(
       definitions,
       isEquipped: false,
       item,
+      plannerOnly,
       profile,
       source: "profile",
     });

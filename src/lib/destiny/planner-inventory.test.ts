@@ -1,0 +1,124 @@
+import { expect, it } from "vitest";
+import {
+  normalizeDestinyInventory,
+  type DestinyItemDefinition,
+  type DestinyProfileResponse,
+} from "./inventory";
+
+const categories = [
+  "shader",
+  "armor_skins",
+  "Weapon_Ornament",
+  "trackers",
+  "memento",
+  "core.gear_systems.armor_tiering.plugs.tuning.mods",
+  "enhancements.v2_general",
+  "enhancements.v2_arms",
+  "weapon_perks",
+  undefined,
+];
+const definitions: Record<number, DestinyItemDefinition> = {
+  1: { itemType: 2, inventory: { bucketTypeHash: 3448274439 } },
+  2: { itemType: 3, inventory: { bucketTypeHash: 1498876634 } },
+  3: { itemType: 16, inventory: { bucketTypeHash: 3284755031 } },
+  4: {
+    itemTypeDisplayName: "Enhanced Trait",
+    investmentStats: [
+      { statTypeHash: 392767087, value: 0 },
+      { statTypeHash: 1943323491, value: -5 },
+      { statTypeHash: 1735777505, value: 5, isConditionallyActive: true },
+      { statTypeHash: 3578062600, value: 8 },
+    ],
+  },
+};
+categories.forEach((plugCategoryIdentifier, i) => {
+  definitions[10 + i] = { plug: { plugCategoryIdentifier } };
+});
+function makeProfile(): DestinyProfileResponse {
+  const sockets = [
+    ...categories.map((_, i) => ({ plugHash: 10 + i, isVisible: true })),
+    { plugHash: 16, isVisible: false },
+    { isVisible: false },
+    { isVisible: true },
+  ];
+  const plugs = Object.fromEntries(
+    sockets.map((_, i) => [
+      i,
+      [
+        { plugItemHash: 4, enabled: false, canInsert: true },
+        {},
+        { plugItemHash: 4, canInsert: true },
+        { plugItemHash: 55 },
+      ],
+    ]),
+  );
+  const components = <T>(v: T) =>
+    Object.fromEntries(["a", "b", "c"].map((id) => [id, v]));
+  return {
+    characterEquipment: {
+      data: { guardian: { items: [{ itemInstanceId: "a", itemHash: 1 }] } },
+    },
+    profileInventory: {
+      data: { items: [{ itemInstanceId: "b", itemHash: 2 }] },
+    },
+    characterInventories: {
+      data: { guardian: { items: [{ itemInstanceId: "c", itemHash: 3 }] } },
+    },
+    itemComponents: {
+      sockets: { data: components({ sockets }) },
+      reusablePlugs: { data: components({ plugs }) },
+    },
+  };
+}
+
+it("matches the former inventory response, including order, empty sockets and installed plugs", () => {
+  const profile = makeProfile();
+  const full = normalizeDestinyInventory(profile, definitions);
+  const expected = structuredClone(full);
+  for (const item of expected.items)
+    for (const s of item.sockets)
+      if (
+        !s.isVisible ||
+        /shader|ornament|skin|tracker|memento/i.test(s.category ?? "") ||
+        (item.kind === "armor" && !s.category?.match(/tuning.mods|v2_general/))
+      ) {
+        s.reusablePlugs = [];
+        s.reusablePlugHashes = [];
+      }
+  const actual = normalizeDestinyInventory(profile, definitions, "planner");
+  expect(actual).toStrictEqual(expected);
+  expect(JSON.stringify(actual) === JSON.stringify(expected)).toBe(true);
+  expect(full.items[0].sockets[0].reusablePlugHashes).toEqual([4, 4, 55]);
+  const kept = actual.items[0].sockets[6];
+  expect(kept.reusablePlugHashes).toEqual([4, 4, 55]);
+  expect(kept.reusablePlugs[0]).toMatchObject({
+    isEnabled: false,
+    canInsert: false,
+    enhanced: true,
+    changes: { Health: 0, Class: -5 },
+    investments: { 1943323491: -5 },
+  });
+  expect(kept.reusablePlugs[1].canInsert).toBe(true);
+  expect(kept.reusablePlugs[2].name).toBe("Plug 55");
+  expect(actual.items.find((i) => i.id === "c")?.sockets[0].isEnabled).toBe(
+    false,
+  );
+});
+
+it("never looks up unused cosmetic alternatives in a planner response", () => {
+  const profile = makeProfile();
+  const plugs = profile.itemComponents!.reusablePlugs!.data!.a.plugs!;
+  plugs["0"] = Array.from({ length: 500 }, () => ({ plugItemHash: 100 }));
+  let reads = 0;
+  const defs = {
+    ...definitions,
+    get 100() {
+      reads++;
+      return {};
+    },
+  };
+  normalizeDestinyInventory(profile, defs, "planner");
+  expect(reads).toBe(0);
+  normalizeDestinyInventory(profile, defs);
+  expect(reads).toBeGreaterThanOrEqual(500);
+});

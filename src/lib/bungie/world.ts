@@ -3,13 +3,20 @@ import { mkdtemp, rmdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { unzipSync } from "fflate";
-import type { DestinyDefinitionBundle } from "../destiny/inventory";
+import type {
+  DestinyDefinitionBundle,
+  DestinyItemDefinition,
+} from "../destiny/inventory";
 import { toSignedHash } from "./hash";
 import { getDestinyManifest } from "./manifest";
 
 // The published database is indexed by signed hash. Opening the index once per
 // warm process avoids materializing the entire item JSON for every profile.
-type Index = { version: string; db: DatabaseSync };
+type Index = {
+  version: string;
+  db: DatabaseSync;
+  read: ReturnType<typeof createBundleReader>;
+};
 let current: Index | undefined;
 let loading: Promise<Index> | undefined;
 
@@ -53,8 +60,9 @@ async function openIndex(apiKey: string): Promise<Index> {
         throw new Error("Incomplete manifest");
       }
     }
+    const read = createBundleReader(db);
     current?.db.close();
-    return (current = { version, db });
+    return (current = { version, db, read });
   } catch (error) {
     db?.close();
     throw error;
@@ -67,7 +75,60 @@ async function openIndex(apiKey: string): Promise<Index> {
   }
 }
 
+// Reuse only public definitions from this exact, read-only manifest. A new
+// database starts empty, even if it contains the same hashes. Bound both
+// the source JSON size and the number of entries retained by a warm worker.
+const maxBytes = 32 * 1024 * 1024;
+const maxEntries = 8192;
+export function createBundleReader(db: DatabaseSync) {
+  const lookup = db.prepare(
+    "SELECT json FROM DestinyInventoryItemDefinition WHERE id = ?",
+  );
+  const cache = new Map<
+    number,
+    { value: DestinyItemDefinition; bytes: number }
+  >();
+  let used = 0;
+  return (hashes: number[]) => {
+    const items: Record<string, DestinyItemDefinition> = {};
+    for (const hash of hashes) {
+      const id = toSignedHash(hash);
+      let entry = cache.get(id);
+      if (entry) {
+        cache.delete(id);
+      } else {
+        const row = lookup.get(id);
+        if (!row) continue;
+        const json = String(row.json);
+        const bytes = Buffer.byteLength(json);
+        const value: DestinyItemDefinition = JSON.parse(json);
+        if (bytes > maxBytes) {
+          items[id >>> 0] = value;
+          continue;
+        }
+        while (used + bytes > maxBytes || cache.size >= maxEntries) {
+          const oldest = cache.keys().next().value!;
+          used -= cache.get(oldest)!.bytes;
+          cache.delete(oldest);
+        }
+        entry = { value, bytes };
+        used += bytes;
+      }
+      cache.set(id, entry);
+      items[id >>> 0] = entry.value;
+    }
+    return assembleBundle(db, items);
+  };
+}
+
 export function lookupBundle(db: DatabaseSync, hashes: number[]) {
+  return createBundleReader(db)(hashes);
+}
+
+function assembleBundle(
+  db: DatabaseSync,
+  inventoryItems: DestinyDefinitionBundle["inventoryItems"],
+) {
   function rows<T>(table: string, keys?: number[]) {
     const query = db.prepare(
       "SELECT id,json FROM Destiny" +
@@ -84,7 +145,7 @@ export function lookupBundle(db: DatabaseSync, hashes: number[]) {
     return defs;
   }
   const definitions: DestinyDefinitionBundle = {
-    inventoryItems: rows("InventoryItem", hashes),
+    inventoryItems,
     equipableItemSets: rows("EquipableItemSet"),
     stats: rows("Stat"),
     buckets: rows("InventoryBucket"),
@@ -130,7 +191,7 @@ export async function readWorld(apiKey: string, hashes: number[]) {
     return current;
   });
   return {
-    definitions: lookupBundle(index.db, hashes),
+    definitions: index.read(hashes),
     version: index.version,
     stale,
   };

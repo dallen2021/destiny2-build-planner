@@ -104,15 +104,13 @@ describe("Whole armor sets", () => {
     const item = piece(1, 22, 17);
     const active = item.sockets[0];
     const tuning = "core.gear_systems.armor_tiering.plugs.tuning.mods";
-    const choices = active.reusablePlugs
-      .slice(0, 3)
-      .map((p, i) => ({
-        ...p,
-        category: tuning,
-        changes: { Health: -5, Grenade: 5 },
-        cost: i === 2 ? 4 : 1,
-        canInsert: i !== 1,
-      }));
+    const choices = active.reusablePlugs.slice(0, 3).map((p, i) => ({
+      ...p,
+      category: tuning,
+      changes: { Health: -5, Grenade: 5 },
+      cost: i === 2 ? 4 : 1,
+      canInsert: i !== 1,
+    }));
     item.inspector = { energy: { capacity: 10, used: 10 } };
     item.sockets = [
       {
@@ -394,6 +392,93 @@ describe("Whole armor sets", () => {
     r.draft.allowMods = true;
     r.draft.targets = [199, 199, 199, 199, 199, 199];
     expect(solve(r, 0).complete).toBe(false);
+  });
+  it.each(["legacy", "tied", "separate"])(
+    "agrees with enumeration across multiple 32-bit words and a short final word (%s)",
+    (mode) => {
+      let seed = 102;
+      const next = () => (seed = (seed * 48271) % 2147483647) % 54;
+      for (let trial = 0; trial < 6; trial++) {
+        const slots = SLOTS.map((_, s) =>
+          Array.from({ length: s === 4 ? 69 : 2 }, (_, n) =>
+            piece(s, next(), next(), s + "-" + n),
+          ),
+        );
+        const r = req(slots.flat().reverse());
+        r.offset = [0, -10, 0, 5, 0, 0];
+        r.draft.priority = 3;
+        const h = 100 + next(),
+          g = trial % 2 ? 0 : 115 + next();
+        r.draft.targets = [0, h, 0, g, 0, 0];
+        if (mode !== "legacy")
+          r.draft.priorities = [0, 1, 0, mode === "tied" ? 1 : 2, 0, 0];
+        const expected = [];
+        for (let mask = 0; mask < 16; mask++)
+          for (const last of slots[4]) {
+            const gear = slots.map((slot, i) =>
+              i === 4 ? last : slot[(mask >> i) & 1],
+            );
+            const health = gear.reduce((sum, p) => sum + p.stats[1].value, -10);
+            const grenade = gear.reduce((sum, p) => sum + p.stats[3].value, 5);
+            const a = Math.max(0, h - health),
+              b = Math.max(0, (g || 200) - grenade);
+            const score =
+              mode === "legacy"
+                ? [a + (g ? b : 0), -Math.min(200, grenade)]
+                : mode === "tied"
+                  ? [Math.max(a, b), Math.min(a, b)]
+                  : [a, b];
+            score.push(Math.max(0, health - 200) + Math.max(0, grenade - 200));
+            expected.push({ score, ids: gear.map((i) => i.id) });
+          }
+        expected.sort(
+          (a, b) =>
+            a.score[0] - b.score[0] ||
+            a.score[1] - b.score[1] ||
+            a.score[2] - b.score[2] ||
+            a.ids.join(",").localeCompare(b.ids.join(",")),
+        );
+        const result = solve(r);
+        expect(result.complete).toBe(true);
+        expect(result.matches.map((m) => m.ids)).toEqual(
+          expected.slice(0, 3).map((m) => m.ids),
+        );
+      }
+    },
+  );
+
+  it("resolves an entire vault of score ties in item ID order without visiting every loadout", () => {
+    const slots = SLOTS.map((_, s) =>
+      Array.from({ length: 120 }, (_, k) =>
+        piece(s, 21, 25, String(6917529450000000000n + BigInt(120 * s + k))),
+      ),
+    );
+    const r = req(slots.flat().reverse());
+    r.draft.priorities = [0, 1, 0, 1, 0, 0];
+    const result = solve(r);
+    expect(result.complete).toBe(true);
+    expect(result.visited).toBeLessThan(2000);
+    expect(result.matches.map((m) => m.ids)).toEqual(
+      [0, 1, 2].map((i) => slots.map((slot, j) => slot[j === 4 ? i : 0].id)),
+    );
+  });
+
+  it("keeps an edit that improves an earlier rank, even when cheaper builds hit every minimum", () => {
+    const items = pieces.map((_, i) => ({
+      ...piece(i, 20, 20),
+      inspector: { energy: { capacity: 10, used: 0 } },
+    }));
+    const r = req(items);
+    r.draft.allowMods = true;
+    r.draft.targets = [0, 85, 0, 90, 0, 0];
+    r.draft.priorities = [0, 2, 0, 1, 0, 0];
+    r.draft.ranking = "edits";
+    r.draft.selected = Object.fromEntries(items.map((i) => [i.slotName, i.id]));
+    expect(solve(r).matches[0].edits).toBe(0);
+    r.draft.targets[3] = 0;
+    const best = solve(r).matches[0];
+    expect(best.stats[3]).toBeGreaterThan(100);
+    expect(best.edits).toBeGreaterThan(0);
   });
   it("reconciles the equipped baseline across classes", () => {
     for (const hero of SAMPLE.characters) {

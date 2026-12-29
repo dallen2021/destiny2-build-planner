@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
-import { catalogSearch, catalogVersion } from "@/lib/planner/catalog";
+import {
+  catalogIndex,
+  catalogSearch,
+  catalogVersion,
+} from "@/lib/planner/catalog";
 import {
   createCatalogSearch,
   type CatalogIndex,
@@ -12,6 +16,19 @@ const request = (query: string) =>
 const version = encodeURIComponent(catalogVersion);
 const cache = (res: Response) => res.headers.get("cache-control");
 describe("public catalog route", () => {
+  it("serves independent streams and headers from the pinned index", async () => {
+    const first = request("index=" + version);
+    const second = request("index=" + version);
+    first.headers.set("x-request-test", "only here");
+    expect(second.headers.has("x-request-test")).toBe(false);
+    expect(second.headers.get("content-type")).toBe("application/json");
+    const [one, two] = await Promise.all([first.text(), second.text()]);
+    expect(one === two).toBe(true);
+    expect(one === JSON.stringify(catalogIndex())).toBe(true);
+    expect(request("index=stale").status).toBe(409);
+    expect((await request("index=" + version).text()) === one).toBe(true);
+  });
+
   it("serves only searchable definitions and a shared pool dictionary at the pinned version", async () => {
     const res = request("index=" + version);
     expect(res.status).toBe(200);
