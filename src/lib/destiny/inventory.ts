@@ -920,15 +920,7 @@ function normalizeRawStats({
     .sort((first, second) => first.sortOrder - second.sortOrder);
 }
 
-function normalizePlug(
-  definitions: DestinyDefinitionBundle,
-  plugHash: number,
-  index: number,
-  state: {
-    isEnabled?: boolean;
-    isVisible?: boolean;
-  } = {},
-): NormalizedPlug {
+function plugTemplate(definitions: DestinyDefinitionBundle, plugHash: number) {
   const plugDefinition = getInventoryDefinition(definitions, plugHash);
 
   let changes: NormalizedPlug["changes"];
@@ -942,20 +934,42 @@ function normalizePlug(
     if (name) (changes ??= {})[name] = stat.value;
   }
   return {
-    ...(changes && { changes }),
-    ...(investments && { investments }),
-    enhanced: plugDefinition?.itemTypeDisplayName?.startsWith("Enhanced") || undefined,
-    cost: plugDefinition?.plug?.energyCost?.energyCost,
-    category: plugDefinition?.plug?.plugCategoryIdentifier ?? null,
-    description: plugDefinition?.displayProperties?.description ?? null,
-    icon: plugDefinition?.displayProperties?.icon ?? null,
-    index,
-    isEnabled: state.isEnabled ?? true,
-    isVisible: state.isVisible ?? true,
-    name:
-      plugDefinition?.displayProperties?.name?.trim() ||
-      `Plug ${plugHash}`,
-    plugHash,
+    fields: {
+      ...(changes && { changes: Object.freeze(changes) }),
+      ...(investments && { investments: Object.freeze(investments) }),
+      enhanced:
+        plugDefinition?.itemTypeDisplayName?.startsWith("Enhanced") || undefined,
+      cost: plugDefinition?.plug?.energyCost?.energyCost,
+      category: plugDefinition?.plug?.plugCategoryIdentifier ?? null,
+      description: plugDefinition?.displayProperties?.description ?? null,
+      icon: plugDefinition?.displayProperties?.icon ?? null,
+    },
+    name: plugDefinition?.displayProperties?.name?.trim() || `Plug ${plugHash}`,
+  };
+}
+
+// One manifest per normalization. Never cache socket flags, insertion rights
+// or instance overrides alongside the definition's stat and display data.
+function createPlugReader(definitions: DestinyDefinitionBundle) {
+  const templates = new Map<number, ReturnType<typeof plugTemplate>>();
+  return (
+    plugHash: number,
+    index: number,
+    state: { isEnabled?: boolean; isVisible?: boolean },
+  ): NormalizedPlug => {
+    let template = templates.get(plugHash);
+    if (!template) {
+      template = plugTemplate(definitions, plugHash);
+      templates.set(plugHash, template);
+    }
+    return {
+      ...template.fields,
+      index,
+      isEnabled: state.isEnabled ?? true,
+      isVisible: state.isVisible ?? true,
+      name: template.name,
+      plugHash,
+    };
   };
 }
 
@@ -970,13 +984,13 @@ function plannerNeedsAlternatives(kind: ItemKind, active: NormalizedPlug) {
 }
 
 function normalizeSockets({
-  definitions,
+  readPlug,
   itemInstanceId,
   profile,
   isSubclass,
   plannerKind,
 }: {
-  definitions: DestinyDefinitionBundle;
+  readPlug: ReturnType<typeof createPlugReader>;
   itemInstanceId: string | undefined;
   profile: DestinyProfileResponse;
   isSubclass: boolean;
@@ -997,13 +1011,13 @@ function normalizeSockets({
     const socket = socketComponent[index];
     if (!socket) continue;
     if (socket.plugHash == null && !socket.isVisible) continue;
-    const active = normalizePlug(definitions, socket.plugHash ?? 0, index, socket);
+    const active = readPlug(socket.plugHash ?? 0, index, socket);
     const reusablePlugHashes: number[] = [];
     const reusablePlugs: NormalizedPlug[] = [];
     if (!plannerKind || plannerNeedsAlternatives(plannerKind, active)) {
       for (const plug of reusablePlugGroups[index] ?? []) {
         if (plug?.plugItemHash == null) continue;
-        const alternative = normalizePlug(definitions, plug.plugItemHash, index, {
+        const alternative = readPlug(plug.plugItemHash, index, {
           isEnabled: plug.enabled,
         });
         alternative.canInsert = plug.canInsert === true && plug.enabled !== false;
@@ -1295,6 +1309,7 @@ function buildInspectorExtras({
 function normalizeItem({
   characterId,
   definitions,
+  readPlug,
   isEquipped,
   item,
   profile,
@@ -1303,6 +1318,7 @@ function normalizeItem({
 }: {
   characterId: string | null;
   definitions: DestinyDefinitionBundle;
+  readPlug: ReturnType<typeof createPlugReader>;
   isEquipped: boolean;
   item: DestinyInventoryItem;
   profile: DestinyProfileResponse;
@@ -1327,7 +1343,7 @@ function normalizeItem({
     ? profile.itemComponents?.instances?.data?.[itemInstanceId]
     : undefined;
   const sockets = normalizeSockets({
-    definitions,
+    readPlug,
     itemInstanceId,
     profile,
     isSubclass: bucketHash === 3284755031,
@@ -1548,6 +1564,7 @@ export function normalizeDestinyInventory(
   alternatives: "all" | "planner" = "all",
 ): NormalizedDestinyInventory {
   const definitions = normalizeDefinitions(inputDefinitions);
+  const readPlug = createPlugReader(definitions);
   const plannerOnly = alternatives === "planner";
   const characters = Object.values(profile.characters?.data ?? {}).map(
     (character): CharacterSummary => {
@@ -1573,6 +1590,7 @@ export function normalizeDestinyInventory(
       const normalized = normalizeItem({
         characterId,
         definitions,
+        readPlug,
         isEquipped: true,
         item,
         plannerOnly,
@@ -1592,6 +1610,7 @@ export function normalizeDestinyInventory(
       const normalized = normalizeItem({
         characterId,
         definitions,
+        readPlug,
         isEquipped: false,
         item,
         plannerOnly,
@@ -1608,6 +1627,7 @@ export function normalizeDestinyInventory(
     const normalized = normalizeItem({
       characterId: null,
       definitions,
+      readPlug,
       isEquipped: false,
       item,
       plannerOnly,

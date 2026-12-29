@@ -28,13 +28,19 @@ type EncodedInventory = Omit<Inventory, "items"> & {
   plugTable: NormalizedPlug[];
 };
 
+function installedPlug(socket: NormalizedSocket) {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- omit the per-instance arrays
+  const { reusablePlugs, reusablePlugHashes, ...installed } = socket;
+  return installed;
+}
+
 // Only use on a fresh normalization against ONE manifest. Name, icon, cost,
 // stat investments and descriptions come from that manifest. Socket index,
 // visibility, enablement and insertion rights belong to each instance.
 export function encodeInventory(data: Inventory): EncodedInventory {
   const plugTable: NormalizedPlug[] = [];
   const byHash = new Map<number, number[]>();
-  function intern(plug: NormalizedPlug) {
+  function intern(plug: NormalizedPlug | NormalizedSocket) {
     const variants = byHash.get(plug.plugHash);
     if (variants) {
       for (const id of variants) {
@@ -49,7 +55,9 @@ export function encodeInventory(data: Inventory): EncodedInventory {
           return id;
       }
     }
-    const id = plugTable.push(plug) - 1;
+    // Only strip the socket arrays when the installed variant is new.
+    const id = plugTable.length;
+    plugTable.push("reusablePlugs" in plug ? installedPlug(plug) : plug);
     if (variants) variants.push(id);
     else byHash.set(plug.plugHash, [id]);
     return id;
@@ -65,9 +73,9 @@ export function encodeInventory(data: Inventory): EncodedInventory {
     return {
       ...item,
       sockets: item.sockets.map((socket) => {
-        const { reusablePlugs, reusablePlugHashes, ...installed } = socket;
-        const refs = new Array<number>(reusablePlugHashes.length + 1);
-        refs[0] = intern(installed);
+        const { reusablePlugs } = socket;
+        const refs = new Array<number>(reusablePlugs.length + 1);
+        refs[0] = intern(socket);
         for (let i = 0; i < reusablePlugs.length; i++)
           refs[i + 1] = intern(reusablePlugs[i]);
         return refs;

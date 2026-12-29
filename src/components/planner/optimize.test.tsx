@@ -1,0 +1,363 @@
+// @vitest-environment jsdom
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  armorBaseline,
+  armorProjection,
+  baseDraft,
+  STATS,
+  totals,
+  type Draft,
+  type Item,
+} from "@/lib/planner/model";
+import { SAMPLE } from "@/lib/planner/sample";
+import { search, type Match, type Request } from "@/lib/planner/search";
+import { BuildDiff, Goals, Results } from "./optimize";
+
+const [hero] = SAMPLE.characters;
+const { items } = SAMPLE;
+const armor = items.filter((i) => i.kind === "armor");
+const worn = armor.filter((i) => i.isEquipped && i.characterId === hero.id);
+const baseline = armorBaseline(hero, items);
+const rows = armorProjection(baseline, worn).rows;
+const draft: Draft = { ...baseDraft(items, hero), priority: 3 };
+const current = totals(worn, draft, baseline.offset);
+const ask = (d: Draft): Request => ({
+  items: armor,
+  draft: d,
+  cls: hero.classType,
+  character: hero.id,
+  offset: baseline.offset,
+  excluded: [],
+});
+let root: Root;
+const text = (selector: string) =>
+  document.querySelector(selector)?.textContent?.replace(/\s+/g, " ");
+const show = (node: ReactNode) => act(async () => root.render(node));
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+});
+afterEach(() => {
+  act(() => root.unmount());
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+});
+
+describe("the targets form", () => {
+  const form = (
+    start: Partial<Draft> = {},
+    onSave = vi.fn(),
+    partial = false,
+  ) =>
+    show(
+      <Goals
+        draft={{ ...draft, ...start }}
+        plan={draft}
+        current={current}
+        draftRows={rows}
+        items={items}
+        baseline={baseline}
+        recheck={null}
+        ask={ask}
+        identify={() => ""}
+        partial={partial}
+        abilities={{ view: undefined }}
+        editAbilities={() => {}}
+        collections={null}
+        onSave={onSave}
+      />,
+    );
+  const rank = (stat: string) =>
+    document.querySelectorAll<HTMLElement>(`[aria-label="${stat} rank"]`);
+
+  it("keeps the diamonds without matchMedia", async () => {
+    vi.stubGlobal("matchMedia", undefined);
+    await form();
+    expect(rank("Health")).toHaveLength(1);
+    expect(rank("Health")[0].getAttribute("role")).toBe("radiogroup");
+  });
+
+  it("has one list per stat on small screens, and can clear a rank", async () => {
+    vi.stubGlobal("matchMedia", (query: string) =>
+      Object.assign(new EventTarget(), { matches: /640px/.test(query) }),
+    );
+    const onSave = vi.fn();
+    await form({}, onSave);
+    expect(document.querySelector(".ranks")).toBeNull();
+    const pick = (stat: string, value: string) =>
+      act(async () => {
+        const list = rank(stat)[0] as HTMLSelectElement;
+        list.value = value;
+        list.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    await pick("Health", "2");
+    await pick("Weapons", "2");
+    const health = rank("Health")[0] as HTMLSelectElement;
+    expect(rank("Health")).toHaveLength(1);
+    expect(health.selectedOptions[0].textContent).toBe("2nd, shared");
+    const about = document.getElementById(
+      health.getAttribute("aria-describedby")!,
+    );
+    expect(about!.textContent).toContain("Equal with Weapons.");
+    await pick("Weapons", "0");
+    expect(health.selectedOptions[0].textContent).toBe("2nd");
+    await pick("Health", "0");
+    await act(async () =>
+      document.querySelector<HTMLElement>(".buttons .ghost")!.click(),
+    );
+    expect(onSave.mock.calls[0][0].priorities).toBeUndefined();
+  });
+
+  it("calls a pin unknown, not gone, when the inventory is incomplete", async () => {
+    const weapon = items.find((i) => i.kind === "weapon")!;
+    await form({ pins: ["gone", weapon.id] }, undefined, true);
+    const pinned = text('[aria-label="Pinned armor"]');
+    expect(pinned).toContain("1 not found in this sync");
+    expect(pinned).not.toContain("inventory");
+  });
+
+  it("closes the Exotic list once the player leaves it", async () => {
+    await form();
+    const toggle = document.querySelector<HTMLElement>(".exotic-now button")!;
+    const list = () => document.querySelector(".exotic-list");
+    const outside = document.querySelector<HTMLElement>(
+      ".goal-abilities button",
+    )!;
+    const step = (run: () => void) => act(async () => run());
+    await step(() => toggle.click());
+    await step(() => list()!.querySelector("button")!.focus());
+    expect(list()).not.toBeNull();
+    await step(() => outside.focus());
+    expect(list()).toBeNull();
+    expect(document.activeElement).toBe(outside);
+    await step(() => toggle.click());
+    await step(() =>
+      list()!.dispatchEvent(new Event("pointerdown", { bubbles: true })),
+    );
+    expect(list()).not.toBeNull();
+    await step(() =>
+      outside.dispatchEvent(new Event("pointerdown", { bubbles: true })),
+    );
+    expect(list()).toBeNull();
+  });
+
+  it("puts what limits the search before the stats", async () => {
+    const [helmet, other] = armor;
+    await form({ pins: [helmet.id, "gone"], excluded: [other.id] });
+    const pinned = document.querySelector('[aria-label="Pinned armor"]')!;
+    expect(pinned.textContent).toContain(helmet.name);
+    expect(pinned.textContent).toContain("1 not in your inventory");
+    expect(text('[aria-label="Excluded armor"]')).toContain(other.name);
+    const table = document.querySelector(".goal-table")!;
+    for (const limit of document.querySelectorAll(
+      ".exotic-pick, .goal-pieces, .goal-abilities",
+    ))
+      expect(
+        limit.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+  });
+});
+
+describe("results", () => {
+  // Shows these matches, or what a real search finds.
+  const results = (
+    change: Partial<Parameters<typeof Results>[0]> = {},
+    matches?: Match[],
+  ) => {
+    vi.stubGlobal(
+      "Worker",
+      class {
+        onmessage?: (e: { data: unknown }) => void;
+        postMessage(request: Request) {
+          const { withItem } = search(request);
+          this.onmessage?.({
+            data: { withItem: matches ? { ...withItem, matches } : withItem },
+          });
+        }
+        terminate() {}
+      },
+    );
+    return show(
+      <Results
+        request={ask(draft)}
+        equipped={current}
+        current={current}
+        draft={draft}
+        selected={worn}
+        verified={worn}
+        baseline={baseline}
+        issues={[]}
+        identify={() => ""}
+        partial={false}
+        again={() => {}}
+        apply={() => {}}
+        edit={() => {}}
+        close={() => {}}
+        {...change}
+      />,
+    );
+  };
+  const match = (pieces: Item[], change: Partial<Match> = {}): Match => ({
+    ids: pieces.map((i) => i.id),
+    stats: current,
+    missing: 0,
+    overflow: 0,
+    edits: 0,
+    moves: 0,
+    energy: 0,
+    mods: {},
+    ...change,
+  });
+  const copyOf = (item: Item, change: Partial<Item> = {}): Item => ({
+    ...item,
+    id: item.id + "-copy",
+    itemInstanceId: item.id + "-copy",
+    isEquipped: false,
+    ...change,
+  });
+  // The worn gear with one piece changed for its copy.
+  const swapped = (old: Item, copy: Item) => ({
+    request: { ...ask(draft), items: [...armor, copy] },
+    pieces: worn.map((i) => (i === old ? copy : i)),
+  });
+  const row = (kind: string) => text(`.trade [data-kind="${kind}"]`);
+
+  it("tells options apart and sums up the trade before the table", async () => {
+    await results();
+    const cards = [...document.querySelectorAll(".option-cards button")];
+    const names = cards.map((c) => c.querySelector("strong")!.textContent);
+    expect(cards.length).toBeGreaterThan(1);
+    expect(new Set(names).size).toBe(cards.length);
+    cards.forEach((c, i) =>
+      expect(c.textContent).toContain("Option " + (i + 1)),
+    );
+    const trade = document.querySelector(".trade")!;
+    expect(trade.textContent).toMatch(/You (lose|gain)/);
+    for (const after of [".stat-diff", ".buttons .primary"])
+      expect(
+        trade.compareDocumentPosition(document.querySelector(after)!) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+  });
+
+  it("says when another copy of an Exotic has different perks", async () => {
+    const exotic = worn.find((i) => i.rarity === "Exotic")!;
+    const same = swapped(exotic, copyOf(exotic));
+    await results({ request: same.request }, [match(same.pieces)]);
+    expect(text(".trade")).toContain("You lose nothing from your draft.");
+    const sockets = exotic.sockets.map((s) => ({ ...s, name: "Other spirit" }));
+    const other = swapped(exotic, copyOf(exotic, { sockets }));
+    act(() => root.unmount());
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await results({ request: other.request }, [match(other.pieces)]);
+    expect(text(".trade")).not.toContain("lose nothing");
+    expect(row("loss")).toContain("Your copy of " + exotic.name);
+    expect(row("loss")).toContain("Other spirit");
+  });
+
+  it("warns when only the perks of another Exotic copy are unknown", async () => {
+    const exotic = worn.find((i) => i.rarity === "Exotic")!;
+    const sockets = exotic.sockets.map((s) => ({ ...s, plugHash: 0 }));
+    const { request, pieces } = swapped(exotic, copyOf(exotic, { sockets }));
+    await results({ request }, [match(pieces)]);
+    expect(text(".trade")).not.toContain("lose nothing");
+    expect(row("unknown")).toContain("another copy of the same Exotic");
+    expect(row("unknown")).not.toContain("Change to");
+  });
+
+  it("doesn't say a set is added when the draft's own sets aren't known", async () => {
+    const setPiece = armor.find((i) => i.inspector?.setBonus)!;
+    const { setBonus } = setPiece.inspector!;
+    const [a, b] = worn.filter((i) => i.rarity !== "Exotic");
+    const inSet = (item: Item, on: boolean): Item => ({
+      ...item,
+      inspector: { ...item.inspector!, setBonus: on ? setBonus : null },
+    });
+    const gear = worn.map((i) => inSet(i, i === a || i === b));
+    const second = gear.find((i) => i.id === b.id)!;
+    const plain = inSet(copyOf(b), false);
+    const request = { ...ask(draft), items: [...gear, plain] };
+    await results(
+      {
+        request,
+        selected: gear,
+        verified: gear.filter((i) => i !== second),
+      },
+      [match(gear), match(gear.map((i) => (i === second ? plain : i)))],
+    );
+    const cards = text(".option-cards")!;
+    expect(cards).toContain("Has " + setBonus!.name);
+    expect(cards).toContain("No " + setBonus!.name);
+    expect(cards).not.toMatch(/Adds|Without/);
+    expect(row("unknown")).toContain("Some set bonus changes");
+  });
+
+  it("counts discarded mods, and lists them with a lost pin as losses", async () => {
+    const legs = worn.find((i) => i.slotName === "Legs")!;
+    const socket = legs.sockets.find((s) => s.reusablePlugs.length)!;
+    const plan = {
+      ...draft,
+      pins: [legs.id],
+      mods: { [legs.id]: [{ index: socket.index, hash: 1 }] },
+    };
+    const { request, pieces } = swapped(legs, copyOf(legs));
+    await results({ request, draft: plan }, [
+      match(pieces),
+      match(worn, { mods: plan.mods }),
+    ]);
+    const cards = document.querySelectorAll(".option-cards button");
+    expect(cards[0].textContent).toContain("1 mod change");
+    expect(cards[1].textContent).toContain("No mod changes");
+    expect(row("loss")).toContain("changes or removes 1 mod you chose");
+    expect(row("loss")).toContain("unpins " + legs.name);
+  });
+
+  it("fills an empty slot instead of replacing a piece", async () => {
+    const gear = worn.filter((i) => i.slotName !== "Legs");
+    const selected = { ...draft.selected };
+    delete selected.Legs;
+    await results(
+      { draft: { ...draft, selected }, selected: gear, verified: gear },
+      [match(worn)],
+    );
+    expect(text(".trade")).toContain("Fills 1 empty slot");
+    expect(text(".trade")).not.toMatch(/Replaces|set bonus changes/);
+  });
+});
+
+it("shows a gain, a loss, no change, an unknown and a gap as different shapes", async () => {
+  const before = STATS.map(() => 100);
+  const after = [120, 80, 100, 100, 90, 100];
+  await show(
+    <BuildDiff
+      columns={[
+        ["Equipped", before],
+        ["Draft", after],
+      ]}
+      targets={[0, 0, 0, 0, 150, 0]}
+      rows={rows}
+      known={STATS.map((_, i) => i !== 3)}
+    />,
+  );
+  const row = (stat: string) =>
+    [...document.querySelectorAll("tbody tr")].find(
+      (r) => r.querySelector("th")!.textContent === stat,
+    )!;
+  const parts = (stat: string) =>
+    [...row(stat).querySelectorAll<HTMLElement>("[data-part]")].map(
+      (p) => p.dataset.part,
+    );
+  expect(parts("Weapons")).toEqual(["kept", "gained"]);
+  expect(parts("Health")).toEqual(["kept", "lost"]);
+  expect(parts("Class")).toEqual(["kept"]);
+  expect(parts("Grenade")).toEqual(["unverified"]);
+  expect(parts("Super")).toEqual(["kept", "lost", "gap", "target"]);
+  expect(row("Weapons").textContent).toContain("+20");
+  expect(row("Super").textContent).toContain("60 short");
+  expect(
+    row("Grenade").querySelector('[aria-label="Change unknown"]'),
+  ).not.toBeNull();
+});

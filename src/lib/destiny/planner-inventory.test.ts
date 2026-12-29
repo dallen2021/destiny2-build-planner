@@ -119,6 +119,43 @@ it("never looks up unused cosmetic alternatives in a planner response", () => {
   };
   normalizeDestinyInventory(profile, defs, "planner");
   expect(reads).toBe(0);
-  normalizeDestinyInventory(profile, defs);
-  expect(reads).toBeGreaterThanOrEqual(500);
+  const full = normalizeDestinyInventory(profile, defs);
+  expect(full.items[0].sockets[0].reusablePlugs).toHaveLength(500);
+  expect(reads).toBe(1);
+});
+
+it("reads each reusable definition once per sync and keeps placement state per copy", () => {
+  const profile = makeProfile();
+  let reads = 0;
+  let name = "Original";
+  const defs = {
+    ...definitions,
+    get 4() {
+      reads++;
+      return { ...definitions[4], displayProperties: { name } };
+    },
+  };
+  const sync = () => normalizeDestinyInventory(profile, defs, "planner").items;
+  const first = sync();
+  expect(reads).toBe(1);
+  const [disabled, enabled] = first[0].sockets[6].reusablePlugs;
+  expect(disabled).toMatchObject({
+    index: 6,
+    isEnabled: false,
+    canInsert: false,
+  });
+  expect(enabled).toMatchObject({ index: 6, isEnabled: true, canInsert: true });
+  expect(Object.isFrozen(enabled.changes)).toBe(true);
+  expect(Object.isFrozen(enabled.investments)).toBe(true);
+  expect(first[1].sockets[5].reusablePlugs[1]).toMatchObject({
+    index: 5,
+    canInsert: true,
+  });
+  expect(first[0].sockets[5].reusablePlugs[1]).not.toBe(
+    first[1].sockets[5].reusablePlugs[1],
+  );
+  name = "Updated";
+  expect(sync()[0].sockets[6].reusablePlugs[1].name).toBe("Updated");
+  expect(reads).toBe(2);
+  expect(enabled.name).toBe("Original");
 });

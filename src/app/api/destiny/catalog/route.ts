@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   catalogSearch,
   catalogDetail,
-  catalogIndex,
+  catalogIndexBody,
   catalogVersion,
 } from "@/lib/planner/catalog";
 import { catalogQuery } from "@/lib/planner/catalog-search";
@@ -52,7 +52,7 @@ export function GET(request: NextRequest) {
     return error("Catalog version changed", 409);
 
   if (index !== null) {
-    indexBody ??= new Blob([JSON.stringify(catalogIndex())], {
+    indexBody ??= new Blob([catalogIndexBody()], {
       type: "application/json",
     });
     return new NextResponse(indexBody, {
