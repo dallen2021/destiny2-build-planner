@@ -1,9 +1,8 @@
 import { selectBody, type GearContent } from "./skin";
-import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import zlib from "node:zlib";
 
-import { unzipSync } from "fflate";
-import initSqlJs, { type Database } from "sql.js";
+import { openManifestDatabase } from "../bungie/manifest-database";
 
 /**
  * Reads Bungie's gear-asset SQLite DB (the `mobileGearAssetDataBases`).
@@ -38,9 +37,10 @@ const signedId = (hash: number) => (hash > 0x7fffffff ? hash - 0x100000000 : has
 const GEAR_CDN = (file: string) =>
   `https://www.bungie.net/common/destiny2_content/geometry/gear/${file}`;
 
-let dbPromise: Promise<Database | null> | null = null;
+type GearIndex = { db: DatabaseSync; lookup: ReturnType<DatabaseSync["prepare"]> };
+let dbPromise: Promise<GearIndex | null> | null = null;
 
-async function loadDb(): Promise<Database | null> {
+async function loadDb(): Promise<GearIndex | null> {
   const key = process.env.BUNGIE_API_KEY;
   const manifest = await fetch("https://www.bungie.net/Platform/Destiny2/Manifest/", {
     headers: key ? { "X-API-Key": key } : {},
@@ -56,19 +56,17 @@ async function loadDb(): Promise<Database | null> {
 
   const archive = await fetch(`https://www.bungie.net${dbPath}`, { cache: "no-store" });
   if (!archive.ok) return null;
-  const files = unzipSync(new Uint8Array(await archive.arrayBuffer()));
-  const sqliteBytes = files[Object.keys(files)[0]];
-  if (!sqliteBytes) return null;
-
-  // locateFile + outputFileTracingIncludes (next.config) ships the wasm with the
-  // serverless function. Static `require.resolve` of the .wasm trips Turbopack.
-  const SQL = await initSqlJs({
-    locateFile: (file) => path.join(process.cwd(), "node_modules/sql.js/dist", file),
-  });
-  return new SQL.Database(sqliteBytes);
+  const db = await openManifestDatabase(archive);
+  try {
+    const lookup = db.prepare("SELECT json FROM DestinyGearAssetsDefinition WHERE id = ?");
+    return { db, lookup };
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 }
 
-function getDb(): Promise<Database | null> {
+function getDb(): Promise<GearIndex | null> {
   if (!dbPromise) {
     dbPromise = loadDb()
       .catch(() => null)
@@ -82,11 +80,8 @@ function getDb(): Promise<Database | null> {
 
 function decodeBlob(value: unknown): string {
   const bytes = value instanceof Uint8Array ? Buffer.from(value) : Buffer.from(String(value));
-  try {
-    return zlib.gunzipSync(bytes).toString();
-  } catch {
-    return bytes.toString().replace(/\0+$/, "");
-  }
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) return zlib.gunzipSync(bytes).toString();
+  return bytes.toString().replace(/\0+$/, "");
 }
 
 export async function getGearAsset(
@@ -95,24 +90,18 @@ export async function getGearAsset(
 ): Promise<GearAssetEntry | null> {
   const db = await getDb();
   if (!db) return null;
-  const stmt = db.prepare("SELECT json FROM DestinyGearAssetsDefinition WHERE id = ?");
-  try {
-    stmt.bind([signedId(itemHash)]);
-    if (!stmt.step()) return null;
-    const row = stmt.getAsObject() as { json?: unknown };
-    const parsed = JSON.parse(decodeBlob(row.json)) as {
-      gear?: string[];
-      content?: GearContent[];
-    };
-    const content =
-      parsed.content?.find((c) => /mobile/i.test(c.platform ?? "")) ?? parsed.content?.[0] ?? {};
-    return {
-      ...selectBody(content, female),
-      gear: parsed.gear ?? [],
-    };
-  } finally {
-    stmt.free();
-  }
+  const row = db.lookup.get(signedId(itemHash));
+  if (!row) return null;
+  const parsed = JSON.parse(decodeBlob(row.json)) as {
+    gear?: string[];
+    content?: GearContent[];
+  };
+  const content =
+    parsed.content?.find((c) => /mobile/i.test(c.platform ?? "")) ?? parsed.content?.[0] ?? {};
+  return {
+    ...selectBody(content, female),
+    gear: parsed.gear ?? [],
+  };
 }
 
 const rgb3 = (value: unknown): [number, number, number] => {

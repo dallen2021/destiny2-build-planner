@@ -40,9 +40,13 @@ it("reuses only requested public definitions and isolates different manifest han
       `INSERT INTO DestinyStatGroupDefinition VALUES (22,'{"scaledStats":[]}')`,
     );
     const read = createBundleReader(first);
+    first.exec("INSERT INTO DestinyStatDefinition VALUES (33,'{}')");
     const cold = read([hash, 1001]);
     const warm = read([hash, hash]);
     expect(warm).toEqual(cold);
+    expect(warm.stats).toBe(cold.stats);
+    expect(warm.stats?.[33]).toBeUndefined();
+    expect(createBundleReader(first)([]).stats?.[33]).toEqual({});
     expect(warm.inventoryItems[hash]).toBe(cold.inventoryItems[hash]);
     expect(warm.statGroups?.[22]).toEqual({ scaledStats: [] });
     delete cold.inventoryItems[hash];
