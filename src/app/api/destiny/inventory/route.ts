@@ -86,7 +86,7 @@ export async function GET(request: NextRequest) {
           "Could not verify the Guardian roster. Retry the inventory refresh.",
           502,
         );
-      const hashes = collectInventoryDefinitionHashes(profile);
+      const hashes = collectInventoryDefinitionHashes(profile, "planner");
       let world;
       try {
         world = await readWorld(config.apiKey, hashes);
@@ -137,7 +137,7 @@ export async function GET(request: NextRequest) {
         manifestMissingDefinitionCount: hashes.filter(
           (h) => !definitions.inventoryItems[h],
         ).length,
-        partial: stale || !hasInventoryCoverage(profile, data.items),
+        partial: stale || !hasInventoryCoverage(profile, data.items, definitions),
         membershipId: membership.membershipId,
         membershipType: membership.membershipType,
         membershipDisplayName: membership.displayName,

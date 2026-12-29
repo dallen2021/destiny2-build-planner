@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  bodyOf,
   borrowEngine,
   colorTable,
   frameView,
@@ -20,6 +21,7 @@ const view: View = {
   focus: 24,
   place: [1, 0],
   phone: false,
+  body: [48, 40, 40],
   dim: 1,
 };
 
@@ -174,6 +176,27 @@ it("sizes blocks to whole screen pixels", () => {
     expect(cols * pixel).toBeGreaterThanOrEqual(1440);
   }
   expect(frameView(390, 844).phone).toBe(true);
+});
+
+it("calms the scene and its motes where the page puts the Guardian", () => {
+  // Measured on the page: the middle of the figure and half its height.
+  for (const [width, height, x, y, half] of [
+    [1440, 900, 523, 468, 278],
+    [1280, 720, 465, 427, 255],
+    [1920, 1080, 746, 516, 324],
+    [768, 1024, 384, 460, 206],
+    [390, 844, 79, 453, 226],
+  ]) {
+    const body = bodyOf(width, height);
+    expect(Math.abs(body[0] - x)).toBeLessThan(5);
+    expect(Math.abs(body[1] - y)).toBeLessThan(70);
+    expect(body[2]).toBeGreaterThanOrEqual(half - 2);
+  }
+  const { gl, calls } = fakeGl();
+  offer(gl);
+  borrow()!.draw("europa", view, 1);
+  const sent = calls.filter(([n]) => n === "uniform3f");
+  expect(sent.map((c) => c.slice(2))).toEqual([view.body, view.body]);
 });
 
 it("fades between themes only when asked to", () => {

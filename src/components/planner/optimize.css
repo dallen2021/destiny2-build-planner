@@ -188,9 +188,16 @@
   letter-spacing: 0;
   text-transform: none;
 }
+/* Closed, it stays under the buttons. Its open list goes over them. */
 .planner .exotic-pick {
   position: relative;
+  z-index: 2;
+}
+.planner .exotic-pick:has(.exotic-list) {
   z-index: 3;
+}
+.planner .planner-modal:has(.exotic-list) .modal-header {
+  z-index: 4;
 }
 .planner .exotic-pick[data-chosen] {
   position: sticky;
@@ -256,11 +263,81 @@
 .planner .goal:not(.goal-head) {
   padding-top: 8px;
 }
-.planner .goal-means {
+.planner .goal-notes {
   grid-column: 2 / -1;
-  padding-bottom: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  padding: 5px 0 8px;
   color: var(--soft);
   font-size: 13px;
+}
+.planner .goal-notes b {
+  color: var(--paper);
+  font-weight: 560;
+}
+/* What a search would look at. */
+.planner .scope {
+  display: grid;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  background: #ffffff0a;
+}
+.planner .scope h3 {
+  font-size: 16px;
+}
+.planner .scope dl {
+  display: grid;
+  gap: 7px;
+}
+.planner .scope dl > div {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 12px;
+}
+.planner .scope dt {
+  color: var(--soft);
+}
+.planner .scope ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+}
+.planner .scope .check-again {
+  display: block;
+}
+/* Beside the buttons, always in view: what stops or limits a search, and the
+   chosen result with its changes. */
+.planner .buttons.sticky > div {
+  flex: 1 1 200px;
+  align-self: center;
+}
+/* Room for these buttons below what gets the focus. They are always in view
+   themselves, so focusing one must not scroll the list. */
+.planner .planner-modal:has(.buttons.sticky > :is(p, div)) {
+  --foot: 80px;
+  scroll-padding-bottom: var(--foot);
+}
+.planner .buttons.sticky > :is(p, div) > button,
+.planner .buttons.sticky > :is(p, div) ~ button,
+.planner .in-reach > button {
+  scroll-margin: var(--foot) 0 calc(-1 * var(--foot));
+}
+.planner .in-reach {
+  color: var(--soft);
+  font-size: 13px;
+}
+.planner .buttons.sticky :is(p, div) > .text-link {
+  text-align: left;
+  white-space: normal;
+}
+@media (pointer: fine) {
+  .planner .buttons.sticky :is(p, div) > .text-link {
+    min-height: 28px;
+  }
+}
+.planner :is(.goal-pieces, .scope, .result-note):focus-visible {
+  outline-offset: 4px;
 }
 .planner .goal[data-ranked] .goal-means {
   color: var(--gold);
@@ -287,9 +364,19 @@
   .planner .goal > .planner-select {
     grid-column: 2 / 4;
   }
-  .planner .goal > .goal-means {
+  .planner .goal > .goal-notes {
     grid-column: 2 / -1;
-    padding: 4px 0;
+  }
+  .planner .planner-modal:has(.buttons.sticky > :is(p, div)) {
+    --foot: 150px;
+  }
+  .planner .buttons.sticky > div {
+    display: flex;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 12px;
   }
 }
 /* On a phone held sideways the list ends above the buttons. */

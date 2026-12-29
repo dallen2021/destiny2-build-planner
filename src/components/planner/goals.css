@@ -30,16 +30,63 @@
   line-height: 1.2;
   font-weight: 560;
 }
-.planner .goal-name small {
-  display: block;
-  color: var(--soft);
-  font-size: 12.5px;
-  font-weight: 420;
-}
 .planner .goal input[type="range"] {
   width: 100%;
   min-width: 0;
   height: var(--control);
+}
+/* The numbers sit under the points of the track they name. The thumb is 16px
+   wide, so its middle stops 8px before the end. */
+.planner .goal-slider {
+  position: relative;
+  min-width: 0;
+}
+.planner .goal-slider input {
+  display: block;
+  scroll-margin-top: 76px;
+}
+.planner .goal-marks i {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  color: var(--soft);
+  font: 500 12px/1 var(--display);
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+.planner .goal-marks i::before {
+  content: "";
+  position: absolute;
+  bottom: 12px;
+  left: calc(50% - 1px);
+  width: 2px;
+  height: 4px;
+  background: currentColor;
+}
+.planner .goal-marks i:last-child {
+  left: calc(100% - 8px);
+}
+.planner .goal-tip {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% - 6px);
+  z-index: 2;
+  display: none;
+  gap: 2px;
+  width: 262px;
+  padding: 8px 11px;
+  border: 1px solid var(--line-strong);
+  background: #0b1018;
+  box-shadow: 0 10px 26px #000c;
+  font-size: 13px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+.planner .goal-tip b {
+  color: var(--gold);
+}
+.planner .goal-slider:is(:hover, :focus-within) .goal-tip {
+  display: grid;
 }
 .planner .goal-target {
   position: relative;
@@ -477,6 +524,10 @@
   .planner .goal .ranks {
     grid-column: 1 / -1;
   }
+  /* As far as the row goes, so it fits the narrowest phone. */
+  .planner .goal-tip {
+    right: -95px;
+  }
   .planner .ranks label > span {
     width: 24px;
     height: 24px;
@@ -497,5 +548,22 @@
   }
   .planner .total-power b {
     font-size: 21px;
+  }
+}
+/* Held sideways there is little height, so the line goes beside the buttons. */
+@media (max-height: 480px) and (min-width: 481px) {
+  .planner .planner-modal:has(.buttons.sticky > :is(p, div)) {
+    --foot: 80px;
+  }
+  .planner .buttons.sticky {
+    flex-wrap: nowrap;
+    align-items: center;
+    padding-block: 6px calc(6px + env(safe-area-inset-bottom));
+  }
+  .planner .buttons.sticky > :is(p, div) {
+    flex: 1 1 0;
+  }
+  .planner .buttons.sticky > button {
+    flex: none;
   }
 }

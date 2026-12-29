@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import type { ArmorCandidate, armorPool } from "@/lib/planner/armor-pool";
 import { SLOTS, type Item } from "@/lib/planner/model";
 import { Face } from "./exotic-picker";
@@ -50,6 +50,97 @@ const reasons: [Reason, string, string][] = [
 ];
 const pieces = (n: number) => n + (n === 1 ? " piece" : " pieces");
 
+const said: Record<Source, string> = {
+  equipped: "equipped",
+  carried: "carried",
+  vault: "in the Vault",
+  otherGuardian: "on other Guardians",
+  postmaster: "in the Postmaster",
+  collections: "previewed from Collections",
+};
+// Slots without a single usable piece. No search can fill those.
+export const emptySlots = ({ rows }: Pool) =>
+  SLOTS.filter(
+    (slot) => !rows.some((r) => !r.reason && r.item.slotName === slot),
+  );
+
+// What a search would look at right now, in words.
+export function SearchScope({
+  pool,
+  partial,
+  sample,
+  syncedAt,
+  blocked,
+  children,
+}: {
+  pool: Pool;
+  partial: boolean;
+  sample: boolean;
+  syncedAt?: string;
+  // Something stops the search, so nothing would be looked at.
+  blocked: boolean;
+  children?: ReactNode;
+}) {
+  const { rows } = pool;
+  const usable = rows.filter((r) => !r.reason);
+  const from = columns.flatMap(([source]) => {
+    const n = usable.filter((r) => r.source === source).length;
+    return n ? [n + " " + said[source]] : [];
+  });
+  const left = reasons.flatMap(([reason, name]) => {
+    const n = rows.filter((r) => r.reason === reason).length;
+    return n ? [name + " (" + n + ")"] : [];
+  });
+  if (!rows.some((r) => r.roll)) left.push("Collections");
+  return (
+    <section className="scope" aria-label="Search scope" tabIndex={-1}>
+      <h3>What gets searched</h3>
+      <dl>
+        <div>
+          <dt>Searched</dt>
+          <dd>
+            {blocked
+              ? "Nothing yet. The note by Optimize says why."
+              : from.length
+                ? pieces(usable.length) + ": " + listed(from)
+                : "No armor"}
+          </dd>
+        </div>
+        {left.length > 0 && (
+          <div>
+            <dt>Left out</dt>
+            <dd>
+              <ul role="list">
+                {left.map((text) => (
+                  <li key={text}>{text}</li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt>Inventory</dt>
+          <dd className={partial ? "gold" : undefined}>
+            {sample
+              ? "Sample data, not your account"
+              : partial
+                ? "Partial sync, so some armor can be missing"
+                : "Full sync"}
+            {!sample &&
+              syncedAt &&
+              " · " +
+                new Date(syncedAt).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+            {children}
+          </dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
 export function PoolView({
   pool,
   identify,
@@ -74,9 +165,7 @@ export function PoolView({
   const single = SLOTS.filter(
     (slot) => usable.filter((r) => r.item.slotName === slot).length === 1,
   );
-  const none = SLOTS.filter(
-    (slot) => !usable.some((r) => r.item.slotName === slot),
-  );
+  const none = emptySlots(pool);
   const why = reasons.flatMap(([reason, name, note]) => {
     const list = rows.filter((r) => r.reason === reason);
     return list.length ? [{ reason, name, note, list }] : [];
@@ -101,9 +190,15 @@ export function PoolView({
       <summary>
         Armor searched{" "}
         <small>
-          {used} of {pieces(owned.length - others)} you own
-          {usable.length > used &&
-            " · " + (usable.length - used) + " from Collections"}
+          {pool.error ? (
+            "Can’t search yet"
+          ) : (
+            <>
+              {used} of {pieces(owned.length - others)} you own
+              {usable.length > used &&
+                " · " + (usable.length - used) + " from Collections"}
+            </>
+          )}
         </small>
       </summary>
       <p className="quiet">

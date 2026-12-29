@@ -1,5 +1,13 @@
 import { order } from "@/lib/planner/gear";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import {
   ArrowRight,
   Check,
@@ -44,7 +52,7 @@ import "./optimize.css";
 import { ExoticPicker, Face } from "./exotic-picker";
 import { Icon, Select, StatIcon } from "./parts";
 import { RankSelect, useCompact } from "./rank-select";
-import { PoolView } from "./pool-view";
+import { emptySlots, PoolView, SearchScope } from "./pool-view";
 import {
   comparable,
   listed,
@@ -55,6 +63,7 @@ import {
   type StatRows,
 } from "./stat-check";
 import {
+  above100,
   goalMeaning,
   goalSentence,
   hasRanks,
@@ -279,6 +288,28 @@ export type FormView = { scroll: number; folds: boolean[] };
 const foldsIn = (dialog: Element) =>
   Array.from(dialog.querySelectorAll("details"));
 
+// Pins that stop a search, by name where the piece can still be found.
+function blockingPins(
+  pool: ReturnType<typeof armorPool>,
+  ids: string[],
+  exotic?: number,
+) {
+  const rows = ids.map((id) => pool.rows.find((r) => r.id === id));
+  const need = pool.exotics.find((e) => e.itemHash === exotic);
+  const bad = rows.some((r) => !r || r.reason)
+    ? rows.filter((r) => !r || r.reason)
+    : need
+      ? rows.filter(
+          (r) =>
+            r!.item.itemHash !== exotic &&
+            (r!.item.rarity === "Exotic" || r!.item.slotName === need.slotName),
+        )
+      : rows;
+  return (bad.length ? bad : rows).map(
+    (r) => r?.item.name ?? "a missing piece",
+  );
+}
+
 export function Goals({
   draft,
   start = draft,
@@ -292,6 +323,7 @@ export function Goals({
   ask,
   identify,
   partial,
+  syncedAt,
   abilities,
   editAbilities,
   collections,
@@ -314,6 +346,8 @@ export function Goals({
   ask: (d: Draft) => Request;
   identify: (i: Item) => string;
   partial: boolean;
+  // When this inventory came from Bungie.
+  syncedAt?: string;
   // The planned abilities, and why a search can't count them.
   abilities: { view: ReactNode; problem?: string };
   editAbilities: (d: Draft, view: FormView) => void;
@@ -378,12 +412,109 @@ export function Goals({
   // Weapons can be pinned or excluded too, but don't limit an armor search.
   const armorId = (id: string) =>
     !items.some((i) => i.id === id && i.kind === "weapon");
+  const sample = !recheck;
+  const empty = emptySlots(pool);
+  const weapons = items
+    .filter((i) => i.kind === "weapon" && search.draft.pins.includes(i.id))
+    .map((i) => i.name);
+  // The first thing that stops the search, and the field to fix it in.
+  const wrong = goal.targets.findIndex(
+    (n) => !(Number.isInteger(n) && n >= 0 && n <= 200),
+  );
+  const unread = status.unverifiedTargets[0] ?? status.unverifiedPriority;
+  // A weapon has no field in this form, so its reason says where to go.
+  const blocker: { text: string; go?: string; field?: string } | undefined =
+    wrong >= 0
+      ? {
+          text: "Enter a whole number from 0 to 200.",
+          go: STATS[wrong] + " minimum",
+          field: `[aria-label="${STATS[wrong]} minimum"]`,
+        }
+      : unread
+        ? {
+            text: "Can’t verify " + unread + " yet.",
+            ...(status.unverifiedTargets.length
+              ? {
+                  go: unread + " minimum",
+                  field: `[aria-label="${unread} minimum"]`,
+                }
+              : ranked
+                ? {
+                    go: unread + " rank",
+                    field: `select[aria-label="${unread} rank"], [aria-label="${unread} rank"] :checked`,
+                  }
+                : {
+                    go: "Stat priority",
+                    field: '[aria-label="Stat priority"]',
+                  }),
+          }
+        : problem
+          ? {
+              text: "Your planned abilities can’t be counted yet.",
+              go: "Abilities",
+              field: ".goal-abilities button",
+            }
+          : pool.error
+            ? /^No verified/.test(pool.error)
+              ? {
+                  text: pool.error,
+                  go: "Required Exotic",
+                  field: ".exotic-now button",
+                }
+              : /Collections/.test(pool.error)
+                ? {
+                    text: pool.error,
+                    go: "Collections",
+                    field: ".collections-part input",
+                  }
+                : weapons.length
+                  ? {
+                      text:
+                        "Armor can’t be searched while " +
+                        listed(weapons) +
+                        (weapons.length > 1
+                          ? " are pinned. Unpin them in their details."
+                          : " is pinned. Unpin it in its details."),
+                    }
+                  : {
+                      text:
+                        pool.error +
+                        " Check " +
+                        listed(
+                          blockingPins(
+                            pool,
+                            search.draft.pins,
+                            search.draft.exoticHash,
+                          ),
+                        ) +
+                        ".",
+                      go: "Pinned armor",
+                      field: '[aria-label="Pinned armor"]',
+                    }
+            : empty.length
+              ? {
+                  text: "No usable armor for " + listed(empty) + ".",
+                  go: "Armor searched",
+                  field: ".pool summary",
+                }
+              : undefined;
+  const jump = (e: MouseEvent<HTMLElement>, field: string) => {
+    const node = e.currentTarget
+      .closest("dialog, body")!
+      .querySelector<HTMLElement>(field);
+    node?.scrollIntoView?.({ block: "center" });
+    node?.focus({ preventScroll: true });
+  };
+  const usable = pool.rows.filter((r) => !r.reason).length;
+  const left = pool.rows.filter((r) => r.reason && r.reason !== "class").length;
   return (
     <>
       {refused && reason}
       <p className="quiet">
-        Minimum points per stat, up to 200. A second benefit starts above 100.
-        Rank the stats you care about. Stats can share a rank.
+        Minimum points per stat, up to 200. Points above 100 add a second
+        benefit. Rank the stats you care about. Stats can share a rank. Equipped
+        is {sample ? "the sample’s total" : "Bungie’s own total"}. Draft is
+        estimated from its armor.
       </p>
       <ExoticPicker
         exotics={pool.exotics}
@@ -437,7 +568,7 @@ export function Goals({
           <span />
           <span>Stat</span>
           <span />
-          <span>Target</span>
+          <span>Minimum</span>
           <RankHeads />
         </div>
         {order.map((i) => {
@@ -452,19 +583,39 @@ export function Goals({
           return (
             <div className="goal" key={s} data-ranked={rank || undefined}>
               <StatIcon index={i} />
-              <span className="goal-name">
-                {s}
-                <small>Draft {shownStat(current[i], draftRows, i)}</small>
+              <span className="goal-name">{s}</span>
+              <span className="goal-slider">
+                <input
+                  type="range"
+                  min={0}
+                  max={200}
+                  step={1}
+                  aria-label={s + " slider"}
+                  aria-describedby={`goal-totals-${i} goal-marks-${i}`}
+                  value={value || 0}
+                  // Touch doesn't focus a slider, and the tip needs focus.
+                  onPointerDown={(e) =>
+                    e.currentTarget.focus({ preventScroll: true })
+                  }
+                  onChange={(e) => update(e.target.valueAsNumber)}
+                />
+                <span className="goal-marks" aria-hidden="true">
+                  <i>100</i>
+                  <i>200</i>
+                </span>
+                <span
+                  className="goal-tip"
+                  role="tooltip"
+                  id={"goal-marks-" + i}
+                >
+                  <span>
+                    <b>Above 100:</b> {above100[i]}.
+                  </span>
+                  <span>
+                    <b>200:</b> the most that counts.
+                  </span>
+                </span>
               </span>
-              <input
-                type="range"
-                min={0}
-                max={200}
-                step={1}
-                aria-label={s + " slider"}
-                value={value || 0}
-                onChange={(e) => update(e.target.valueAsNumber)}
-              />
               <span className="goal-target">
                 <input
                   type="number"
@@ -505,11 +656,17 @@ export function Goals({
                   describedBy={"goal-means-" + i}
                 />
               )}
-              <p className="goal-means" id={"goal-means-" + i}>
-                {Number.isInteger(value) && value >= 0 && value <= 200
-                  ? goalMeaning(goal, i)
-                  : "Enter a whole number from 0 to 200."}
-              </p>
+              <div className="goal-notes">
+                <p id={"goal-totals-" + i}>
+                  Equipped <b>{baseline.rows[i].reported ?? "—"}</b> · Draft
+                  est. <b>{shownStat(current[i], draftRows, i)}</b>
+                </p>
+                <p className="goal-means" id={"goal-means-" + i}>
+                  {Number.isInteger(value) && value >= 0 && value <= 200
+                    ? goalMeaning(goal, i)
+                    : "Enter a whole number from 0 to 200."}
+                </p>
+              </div>
             </div>
           );
         })}
@@ -596,12 +753,6 @@ export function Goals({
           ))}
         </details>
       )}
-      <PoolView pool={pool} identify={identify} partial={partial} />
-      {pool.error && (
-        <p className="negative" role="status">
-          {pool.error}
-        </p>
-      )}
       <label className="check-row">
         <input
           type="checkbox"
@@ -623,14 +774,42 @@ export function Goals({
         </p>
       )}
       {collections}
+      <SearchScope
+        pool={pool}
+        partial={partial}
+        sample={sample}
+        syncedAt={syncedAt}
+        blocked={!!blocker}
+      >
+        {/* Without a search the reason has this button. */}
+        {status.canOptimize && recheck}
+      </SearchScope>
+      <PoolView pool={pool} identify={identify} partial={partial} />
       {!refused && reason}
       {status.canOptimize && <StatReasons rows={draftRows} />}
       <div className="buttons sticky">
-        {problem && (
-          <p className="negative" id="no-abilities">
-            Your planned abilities can’t be counted yet. See Abilities.
-          </p>
-        )}
+        <p>
+          <span className="negative" id="search-blocker" role="status">
+            {blocker?.text}
+          </span>{" "}
+          {(!blocker || blocker.go) && (
+            <button
+              type="button"
+              className="text-link"
+              onClick={(e) => jump(e, blocker?.field ?? ".scope")}
+            >
+              {blocker
+                ? "Go to " + blocker.go
+                : [
+                    "Searches " + plural(usable, "piece"),
+                    left > 0 && left + " left out",
+                    partial && "Partial sync",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+            </button>
+          )}
+        </p>
         <button
           className="ghost"
           disabled={!valid}
@@ -644,8 +823,8 @@ export function Goals({
           aria-describedby={
             !status.canOptimize
               ? "no-search"
-              : problem
-                ? "no-abilities"
+              : blocker
+                ? "search-blocker"
                 : undefined
           }
           onClick={() => onSave(goal, true)}
@@ -677,7 +856,7 @@ function PieceLimit({
   const rest = found.length - 5;
   const gone = ids.length - found.length;
   return (
-    <section className="goal-pieces" aria-label={name + " armor"}>
+    <section className="goal-pieces" aria-label={name + " armor"} tabIndex={-1}>
       <h4>{name}</h4>
       <div>
         <ul role="list">
@@ -950,6 +1129,84 @@ function TradeSummary({
   );
 }
 
+// How many changed pieces the list has out of view, and a way to the next one.
+function ChangesInReach({ total }: { total: number }) {
+  const line = useRef<HTMLParagraphElement>(null);
+  const [above, setAbove] = useState(0);
+  const [below, setBelow] = useState(0);
+  const hidden = () => {
+    const bar = line.current!.closest(".buttons")!;
+    const top =
+      bar
+        .closest("dialog")
+        ?.querySelector(".modal-header")
+        ?.getBoundingClientRect().bottom ?? 0;
+    const bottom = bar.getBoundingClientRect().top;
+    const rows = [
+      ...bar.parentElement!.querySelectorAll<HTMLElement>("li[data-changed]"),
+    ].map((row) => {
+      const box = row.getBoundingClientRect();
+      return { row, middle: (box.top + box.bottom) / 2 };
+    });
+    return {
+      rows,
+      above: rows.filter((r) => r.middle < top),
+      below: rows.filter((r) => r.middle > bottom),
+    };
+  };
+  const measure = useEffectEvent(() => {
+    const now = hidden();
+    setAbove(now.above.length);
+    setBelow(now.below.length);
+  });
+  useEffect(() => {
+    const dialog = line.current!.closest("dialog") ?? document;
+    const look = () => measure();
+    const first = requestAnimationFrame(look);
+    // Opening a fold moves the list too.
+    const size = window.ResizeObserver && new ResizeObserver(look);
+    size?.observe(line.current!.closest("section")!);
+    dialog.addEventListener("scroll", look, { passive: true });
+    window.addEventListener("resize", look);
+    return () => {
+      cancelAnimationFrame(first);
+      size?.disconnect();
+      dialog.removeEventListener("scroll", look);
+      window.removeEventListener("resize", look);
+    };
+  }, []);
+  return (
+    <p ref={line} className="in-reach">
+      {/* One button throughout, so scrolling never takes the focus away. */}
+      {total ? (
+        <button
+          type="button"
+          className="text-link"
+          onClick={() => {
+            const now = hidden();
+            const next = (now.below[0] ?? now.above.at(-1) ?? now.rows[0])?.row;
+            next?.scrollIntoView({ block: "center" });
+            next?.focus({ preventScroll: true });
+          }}
+        >
+          {plural(above + below || total, "armor change")}
+          {!above && !below
+            ? total > 1
+              ? ", all shown"
+              : ", shown"
+            : !above
+              ? " below"
+              : !below
+                ? " above"
+                : ` off screen, ${above} above and ${below} below`}
+        </button>
+      ) : (
+        "No armor changes"
+      )}
+    </p>
+  );
+}
+
 function SearchedPool({
   request,
   ...props
@@ -1009,6 +1266,15 @@ export function Results({
     worker.postMessage(solverInput(request));
     return () => worker.terminate();
   }, [request]);
+  // The search replaced what had the focus. Hand it to the best result.
+  const note = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!output) return;
+    const best = note.current?.parentElement?.querySelector<HTMLElement>(
+      '.option-cards [aria-pressed="true"]',
+    );
+    (best ?? note.current)?.focus({ preventScroll: true });
+  }, [output]);
   if (error)
     return (
       <>
@@ -1073,6 +1339,12 @@ export function Results({
         ...pieceChanges(whole, match, piece),
       }))
     : [];
+  const changes = (
+    piece: Item,
+    mods: Pick<(typeof plan)[number], "inserts" | "replaces" | "removes">,
+  ) =>
+    whole.selected[piece.slotName] !== piece.id ||
+    mods.inserts.length + mods.replaces.length + mods.removes.length > 0;
   const modsLost = plan.reduce(
     (n, p) => n + p.replaces.length + p.removes.length + p.discards.length,
     0,
@@ -1154,7 +1426,7 @@ export function Results({
           })}
         </div>
       )}
-      <div className="result-note">
+      <div className="result-note" ref={note} tabIndex={-1}>
         <p role="status">
           {result.error ? (
             <span className="negative">{result.error}</span>
@@ -1323,13 +1595,9 @@ export function Results({
               return (
                 <li
                   key={i.id}
-                  data-same={
-                    (!swap &&
-                      !inserts.length &&
-                      !replaces.length &&
-                      !removes.length) ||
-                    undefined
-                  }
+                  tabIndex={-1}
+                  data-same={!changes(i, mods) || undefined}
+                  data-changed={changes(i, mods) || undefined}
                 >
                   <Icon item={i} small />
                   <div>
@@ -1375,7 +1643,7 @@ export function Results({
               );
             })}
             {acquire.map((roll) => (
-              <li key={roll.itemHash} data-preview>
+              <li key={roll.itemHash} tabIndex={-1} data-preview data-changed>
                 <Face icon={roll.icon} rarity={roll.rarity} />
                 <div>
                   <strong>{roll.name}</strong>
@@ -1395,6 +1663,24 @@ export function Results({
           )}
           {searched}
           <div className="buttons sticky">
+            <div>
+              <strong>
+                {[
+                  matches.length > 1 &&
+                    "Option " + (matches.indexOf(match) + 1),
+                  outcome(match),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </strong>
+              <ChangesInReach
+                key={match.ids.join()}
+                total={
+                  plan.filter(({ piece, ...mods }) => changes(piece, mods))
+                    .length + acquire.length
+                }
+              />
+            </div>
             <button className="ghost" onClick={close}>
               Cancel
             </button>

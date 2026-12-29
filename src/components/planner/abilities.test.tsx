@@ -1156,7 +1156,7 @@ describe("a plan next to the rest of the planner", () => {
     await planned();
     await press(/^Inventory/);
     expect(document.querySelector(".intel")).toBeNull();
-    await press("PlannerPlanner");
+    await press("Planner");
     await press(/^Save build/);
     expect(text("dialog")).toContain("are saved with it");
     await act(async () => {
@@ -1350,8 +1350,9 @@ describe("a plan next to the rest of the planner", () => {
 describe("socketed artifact budgets", () => {
   const worn = () => wearing(subclass(gunslinger, hunter, fiveFragments));
   it("defaults to equipped Tablet of Ruin, enforces the slot groups and offers explicit future planning", async () => {
-    const { socketLayout } =
-      await import("@/lib/planner/abilities/socket-artifacts");
+    const { socketLayout } = await import(
+      "@/lib/planner/abilities/socket-artifacts"
+    );
     const d = socketLayout(3821685388)!;
     const [a, b, c] = d.tiers.map((t) => t.perks);
     const picks = [a[0], a[1], b[0], b[1], b[2], c[0], c[1]];
@@ -1380,6 +1381,56 @@ describe("socketed artifact budgets", () => {
     expect(screen()).toContain("7 / 7 planned");
     expect(kept().simulateArtifact).toBeUndefined();
   });
+  it.each(["same", "legacy"])(
+    "shows equipped sockets beside a %s draft without replacing it",
+    async (which) => {
+      const { socketLayout } = await import(
+        "@/lib/planner/abilities/socket-artifacts"
+      );
+      const d = socketLayout(3821685388)!;
+      const [a, b, c] = d.tiers.map((t) => t.perks);
+      const picks = [a[0], a[1], b[0], b[1], b[2], c[0], c[1]];
+      progress = {
+        artifactPoints: 7,
+        active: { artifactHash: d.hash, perkHashes: picks.map((p) => p.hash) },
+        visible: d.tiers.flatMap((t) => t.perks.map((p) => p.hash)),
+        enabled: [0, 1, 2, 3, 4, 5, 6],
+      };
+      const artifact =
+        which === "same"
+          ? { artifactHash: d.hash, perkHashes: [a[0].hash] }
+          : { artifactHash: definition.hash, perkHashes: [firstPerk.hash] };
+      const stored = JSON.stringify({
+        plan: { ...createPlan(gunslinger), artifact },
+      });
+      localStorage.setItem(legacyKey, stored);
+      await start(worn(), false);
+      await until(() => find(/^Subclass · .* · Planned/));
+      await press(/^Subclass · /);
+      await tab("Artifact");
+      const synced = document.querySelector(".synced-artifact")!;
+      expect(synced.textContent).toContain(
+        "Equipped artifact · Tablet of Ruin",
+      );
+      expect(synced.textContent).toContain("7 / 7 slots filled");
+      expect(
+        Array.from(synced.querySelectorAll("li"), (li) => li.textContent),
+      ).toEqual(picks.map((p) => p.name));
+      expect(synced.querySelectorAll("li .glyph")).toHaveLength(7);
+      expect(synced.querySelector("button")).toBeNull();
+      if (which === "same") {
+        expect(text(".artifact-mode")).toContain("Artifact draft");
+        expect(text(".artifact-points")).toBe("Slots7Planned1Left6");
+        expect(document.querySelectorAll(".tier li[data-picked]")).toHaveLength(
+          1,
+        );
+      } else {
+        expect(find("Use my current artifact")).toBeDefined();
+      }
+      expect(localStorage.getItem(legacyKey)).toBe(stored);
+      expect(kept()).toBeNull();
+    },
+  );
   it("holds additions when unknown, enables manual planning, and never permits one more", async () => {
     await start(worn());
     await tab("Artifact");
@@ -1403,6 +1454,7 @@ describe("socketed artifact budgets", () => {
     await start(worn());
     await tab("Artifact");
     expect(screen()).toContain("Incomplete inventory");
+    expect(document.querySelector(".synced-artifact")).toBeNull();
     expect(screen()).toContain("Budget unknown");
     expect(document.querySelectorAll(".tier li[data-picked]")).toHaveLength(0);
   });
@@ -1413,7 +1465,18 @@ describe("socketed artifact budgets", () => {
     await tab("Artifact");
     await press("Pick " + secondPerk.name);
     await back();
+    mintedAt = "2026-10-20T11:10:50.0000000+01:00";
     await refresh(worn());
+    expect(text(".sync")).toContain("Repeated snapshot");
+    expect(document.querySelector(".sync")?.getAttribute("data-tone")).toBe(
+      "warn",
+    );
+    expect(text(".sync")).toContain(
+      new Date(mintedAt).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+    );
     await press(/^Subclass · /);
     await tab("Artifact");
     expect(screen()).toContain("repeated this snapshot");
@@ -1422,6 +1485,10 @@ describe("socketed artifact budgets", () => {
     mintedAt = "2026-10-20T10:10:49Z";
     progress = reportedArtifact(1);
     await refresh(worn());
+    expect(text(".sync")).toContain("Older snapshot");
+    expect(document.querySelector(".sync")?.getAttribute("title")).toContain(
+      "ignored",
+    );
     await press(/^Subclass · /);
     await tab("Artifact");
     expect(screen()).toContain("older snapshot");

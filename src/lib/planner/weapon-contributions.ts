@@ -1,6 +1,7 @@
 import type {
   DestinyDefinitionBundle,
   DestinyItemDefinition,
+  NormalizedItemState,
   NormalizedSocket,
   NormalizedStat,
 } from "../destiny/inventory";
@@ -44,7 +45,7 @@ export function weaponContributions(
   definition: DestinyItemDefinition,
   defs: DestinyDefinitionBundle,
   sockets: NormalizedSocket[],
-  masterworked: boolean,
+  state: NormalizedItemState,
   tier: number | null,
 ) {
   const scales =
@@ -55,54 +56,86 @@ export function weaponContributions(
     .map((s) => ({ socket: s, def: defs.inventoryItems[s.plugHash] }));
   if (active.some((p) => !p.def)) return;
   const mw = active.filter((p) => tiered(p.def));
-  const eligible =
-    masterworked &&
-    mw.length === 1 &&
-    tier != null &&
-    Number.isInteger(tier) &&
-    tier >= 1 &&
-    tier <= 5
-      ? tier
-      : 0;
+  const validTier =
+    tier != null && Number.isInteger(tier) && tier >= 1 && tier <= 5 ? tier : 0;
+  const eligible = state.masterworked && mw.length === 1 ? validTier : 0;
+  // A crafted tiered frame can carry the bonus itself. Enhanced Adepts
+  // depend on separate enhancement progress. Never infer that progress
+  // from the tier or overwrite an uncorroborated crafted reading.
+  const frames = active.filter(
+    ({ def }) => def.plug?.plugCategoryIdentifier === "intrinsics",
+  );
+  const frame = frames.length === 1 ? frames[0] : undefined;
+  const crafted =
+    validTier &&
+    state.crafted &&
+    !state.adept &&
+    !mw.length &&
+    frame?.def.itemTypeDisplayName === "Enhanced Intrinsic" &&
+    frame.def.investmentStats?.some(
+      (s) => !s.isConditionallyActive && s.value === 10,
+    ) &&
+    frame.def.investmentStats.some(
+      (s) => s.isConditionallyActive && s.value === 2,
+    );
+  // Index investments once per weapon. A plug can list a stat more than
+  // once, and a conditional entry invalidates only that stat's breakdown.
+  const base = new Map<number, number>();
+  const unknown = new Set<number>();
+  const deltas = new Map<number, Map<number, number>>();
+  const boosted = new Set<number>();
+  for (const {
+    statTypeHash: hash,
+    value,
+    isConditionallyActive,
+  } of definition.investmentStats) {
+    if (hash == null) continue;
+    if (isConditionallyActive || value == null) unknown.add(hash);
+    else base.set(hash, (base.get(hash) ?? 0) + value);
+  }
+  for (const plug of active) {
+    const target = eligible && mw[0] === plug;
+    const intrinsic = crafted && frame === plug;
+    for (const { statTypeHash: hash, value, isConditionallyActive } of plug.def
+      .investmentStats ?? []) {
+      if (hash == null) continue;
+      if (
+        value == null ||
+        (isConditionallyActive &&
+          !(target && value === 0) &&
+          !(intrinsic && value === 2))
+      ) {
+        unknown.add(hash);
+        continue;
+      }
+      if (!value && !target) continue;
+      const plugs = deltas.get(hash) ?? new Map<number, number>();
+      const index = plug.socket.index;
+      // Tier replaces the conditional secondary +2. The primary +10 remains.
+      const investment = intrinsic && isConditionallyActive ? 0 : value;
+      let delta = (plugs.get(index) ?? 0) + investment;
+      if (intrinsic && !plugs.has(index)) delta += validTier;
+      if (target && !boosted.has(hash)) {
+        delta += eligible;
+        boosted.add(hash);
+      }
+      plugs.set(index, delta);
+      deltas.set(hash, plugs);
+    }
+  }
   for (const stat of stats) {
+    const plugs = deltas.get(stat.hash);
+    if (!plugs || unknown.has(stat.hash)) continue;
+    // A conditional masterwork lists stats from other weapon families too.
+    if (stat.value === 0 && !base.has(stat.hash)) continue;
     const scale = scales.find((s) => s.statHash === stat.hash);
     if (!scale) continue;
-    const initial = definition.investmentStats.filter(
-      (s) => s.statTypeHash === stat.hash,
-    );
-    if (initial.some((s) => s.isConditionallyActive || s.value == null))
-      continue;
-    let raw = initial.reduce((n, s) => n + s.value!, 0);
-    const plugs = new Map<number, number>();
-    let bonus = 0,
-      unknown = false;
-    for (const p of active) {
-      const entries = p.def.investmentStats?.filter(
-        (s) => s.statTypeHash === stat.hash,
-      );
-      if (!entries?.length) continue;
-      const target = mw[0] === p && eligible;
-      if (
-        entries.some(
-          (s) =>
-            s.value == null ||
-            (s.isConditionallyActive && !(target && s.value === 0)),
-        )
-      ) {
-        unknown = true;
-        break;
-      }
-      const delta = entries.reduce((n, s) => n + s.value!, 0);
-      raw += delta;
-      if (target) bonus = eligible;
-      if (delta || target)
-        plugs.set(p.socket.index, delta + (target ? eligible : 0));
-    }
-    if (unknown || !plugs.size) continue;
+    const bonus = boosted.has(stat.hash) ? eligible : 0;
+    let raw = base.get(stat.hash) ?? 0;
+    for (const delta of plugs.values()) raw += delta;
     // Correct only a reading which exactly matches the independently rebuilt
     // pre-tier value. If Bungie includes it already we still explain the result.
-    const before = displayed(scale, raw);
-    raw += bonus;
+    const before = bonus ? displayed(scale, raw - bonus) : undefined;
     const total = displayed(scale, raw);
     if (
       total == null ||
@@ -119,12 +152,12 @@ export function weaponContributions(
       // Marginal change at the cap, matching DIM's per-plug comparison.
       const without = displayed(scale, raw - delta);
       if (without == null) {
-        unknown = true;
+        sources.length = 0;
         break;
       }
       if (total !== without) sources.push([index, total - without]);
     }
-    if (!unknown && sources.length) {
+    if (sources.length) {
       stat.sources = sources;
       if (raw > scale.maximumValue || raw < 0) stat.capped = true;
     }
