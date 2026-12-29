@@ -98,6 +98,12 @@ of the picker's own in `guardian.css`.
 - An import never changes a saved build by default. Builds already saved are recognized by their plan, and a different version is skipped unless the user keeps both or replaces it. `reviewBuilds` in `library-file.ts` offers only what the library accepts, because it refuses a whole write over one bad build.
 - Replacing a saved build detaches any open draft of it, so Update build cannot undo the import.
 - When the browser's storage is full, the write is refused, the library stays as it was and saving stays on.
+- The whole unsaved draft is kept on the device, one copy per account and Guardian (`draft-copies.ts`, `draft-record.ts`), in the shape of a saved build. It comes back after a reload or a switch to that Guardian, with a note that offers Reset, and its gear is checked like the gear of a saved build. The build it edits stays open only while the library still has it unchanged. If other Guardians have such a draft, the note names them and offers to switch.
+- Only an edit by the player changes that copy. A visit, a sync or a restore never writes. The copy goes when nothing is unsaved: after saving, a reset, undoing every edit or opening a saved build. Opening one asks first.
+- Because a sync never writes, a build that was equipped in game keeps its copy until the next edit. While it is worn, the planner says "Equipped gear" and shows no note. If other gear is worn later, it is an unsaved build again.
+- Deleting the open saved build, or replacing it with an import, turns its draft into an unsaved one, so it is kept too. When another tab does that, this tab only detaches its draft and keeps it from the next edit on.
+- If another tab changed the copy, or an old one can't be read, the player chooses which build to keep. That choice is one write, so the stored build survives when it fails, and a newer edit from another tab is asked about again instead of being written over. A tab without edits of its own neither warns nor writes. A tab with edits is also told when another tab removed the copy.
+- Abilities kept by an earlier version join the draft when it opens. Their old copy is removed after the next edit is stored.
 - Reset closes the saved build and Undo opens it again, unless it was changed or deleted elsewhere.
 - A draft or saved build with an empty weapon or armor slot is called incomplete. It never reads as matching your equipped gear.
 - A preview says "Ready" only when every piece is found and usable and nothing around the build changed. `eligible` in `src/lib/planner/model.ts` decides what is usable.
@@ -107,7 +113,7 @@ of the picker's own in `guardian.css`.
 The rules come from the engine in [ability planning](ability-planning.md). `ability-view.ts` turns its results into words, and nothing in the interface repeats a rule.
 
 - `abilities.tsx` and the catalog load as one separate chunk after the page. If the download fails, the band asks for a page reload, because the bundler keeps a failed chunk. "What's missing" still opens the stat evidence.
-- The draft holds the plan, and saving the build saves it. An unsaved plan is also kept on the device for each Guardian and comes back after a reload. If another tab changed it, or an old copy can't be read, the player chooses which plan to keep. That choice is one write, so the stored plan survives when it fails, and a newer edit from another tab is asked about again instead of being written over. The setups of other subclasses a player looked at stay in memory until the plan is reset.
+- The draft holds the plan, and saving the build saves it. The setups of other subclasses a player looked at stay in memory until the plan is reset.
 - With no edit, the plan follows the equipped subclass through each sync. After the first edit it stays as planned.
 - Every socket is marked Equipped, Planned, Default or Fixed in text. Default means that Bungie did not report the equipped plug.
 - Every choice shows its effect before it is applied: slots, stats, fragment points, links gained or lost and new problems. Undo covers each step, and typing a point total counts as one.

@@ -1,0 +1,195 @@
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  withAbilityDraft,
+  type AbilityDraftFailure,
+} from "@/lib/planner/abilities/records";
+import { sameDraft } from "@/lib/planner/library";
+import type { LibraryEntry } from "@/lib/planner/model";
+import {
+  copyFailure,
+  openCopy,
+  openLegacy,
+  type Account,
+  type Working,
+} from "./draft-record";
+
+type Copy = ReturnType<typeof openCopy>;
+type Legacy = ReturnType<typeof openLegacy>;
+export type Trouble = {
+  kind: AbilityDraftFailure;
+  // What is stored in place of this tab's draft, if anything.
+  other?: "changed" | "unreadable";
+};
+
+const same = (a?: Working | null, b?: Working | null) =>
+  a && b
+    ? sameDraft(a.entry.draft, b.entry.draft) &&
+      JSON.stringify(a.build) === JSON.stringify(b.build)
+    : !a === !b;
+
+// The draft that isn't in a saved build yet, one copy per Guardian on this
+// device. Only an edit writes. Opening a page or a sync never does.
+export function useDraftCopies(
+  account: Account,
+  guardian: string,
+  // The draft on screen, or null when it has nothing unsaved.
+  current: Working | null,
+) {
+  // The copy each Guardian writes to, and the draft this tab last knew in it.
+  const held = useRef(
+    new Map<string, { copy: Copy; legacy?: Legacy; value?: Working | null }>(),
+  );
+  // Guardians with unsaved edits made in this tab. A tab that only shows a draft
+  // has nothing to lose to another one, so it isn't warned.
+  const edited = useRef(new Set<string>());
+  // What was stored when the player was told about a problem. Replacing it
+  // fails if something newer has arrived since, so that is never lost unseen.
+  const noticed = useRef(new Map<string, Copy>());
+  const [trouble, report] = useState<Trouble & { id: string }>();
+  const fresh = (id: string) => openCopy(localStorage, account, id);
+  function hold(id: string, copy: Copy, value?: Working | null) {
+    held.current.set(id, { ...held.current.get(id), copy, value });
+  }
+  function settle(id: string) {
+    noticed.current.delete(id);
+    report((now) => (now?.id === id ? undefined : now));
+  }
+  function notice(id: string, kind: Trouble["kind"]) {
+    try {
+      const now = fresh(id);
+      noticed.current.set(id, now);
+      report({
+        id,
+        kind,
+        other: now.unreadable
+          ? "unreadable"
+          : now.value && !same(now.value, held.current.get(id)?.value)
+            ? "changed"
+            : undefined,
+      });
+    } catch {
+      // Storage can't even be read. What the player was told still holds.
+      report((now) => ({
+        id,
+        kind: "unavailable",
+        other: now?.id === id ? now.other : undefined,
+      }));
+    }
+  }
+  const fail = (id: string, error: unknown) => notice(id, copyFailure(error));
+  // What is stored for a Guardian. Planned abilities from an earlier version are
+  // added to the draft they start with.
+  function read(id: string, start: LibraryEntry) {
+    const copy = fresh(id);
+    const legacy = openLegacy(localStorage, account, id);
+    const left: Working | undefined =
+      copy.value ??
+      (legacy.abilities && {
+        entry: {
+          ...start,
+          draft: withAbilityDraft(start.draft, legacy.abilities),
+        },
+      });
+    return { copy, legacy, left };
+  }
+  // Call it once for each Guardian, before their first edit.
+  function recall(id: string, start: LibraryEntry) {
+    try {
+      const { copy, legacy, left } = read(id, start);
+      held.current.set(id, { copy, legacy, value: copy.value });
+      return left;
+    } catch {
+      // Storage is blocked. The first edit says so.
+    }
+  }
+  function keep(id: string, next: Working | null) {
+    if (next) edited.current.add(id);
+    else edited.current.delete(id);
+    const old = held.current.get(id);
+    try {
+      let copy = old?.copy;
+      if (!copy) {
+        if (!next) return settle(id);
+        // Storage was blocked before. Don't write over a draft nobody has seen.
+        copy = fresh(id);
+        if (copy.value && !same(copy.value, next)) return notice(id, "changed");
+      }
+      if (next) copy.save(next);
+      // Bytes nobody could read stay until the player replaces them.
+      else if (old?.value || !copy.unreadable) copy.clear();
+      hold(id, copy, next);
+      old?.legacy?.clear();
+      settle(id);
+    } catch (error) {
+      // Nothing is unsaved here, so another tab's draft just stays.
+      if (!next && copyFailure(error) === "changed") settle(id);
+      else fail(id, error);
+    }
+  }
+  const changed = useEffectEvent((e: StorageEvent) => {
+    const old = held.current.get(guardian);
+    if (!old || (e.key && e.key !== old.copy.key)) return;
+    try {
+      const now = fresh(guardian);
+      if (now.value && same(now.value, current)) {
+        hold(guardian, now, now.value);
+        settle(guardian);
+      } else if (!now.value && !now.unreadable) {
+        hold(guardian, now, null);
+        // Another tab was done with the draft. Edits made here are not.
+        if (current && edited.current.has(guardian))
+          notice(guardian, "changed");
+        else if (trouble?.id === guardian) notice(guardian, trouble.kind);
+      } else if (edited.current.has(guardian)) notice(guardian, "changed");
+    } catch {
+      // Nothing was written, so nothing is lost. The next edit reports it.
+    }
+  });
+  useEffect(() => {
+    const listen = (e: StorageEvent) => changed(e);
+    window.addEventListener("storage", listen);
+    return () => window.removeEventListener("storage", listen);
+  }, []);
+  return {
+    recall,
+    // Follows the draft after an edit. With nothing unsaved the copy goes.
+    keep,
+    // What was left for another Guardian, only to look at.
+    left(id: string, start: LibraryEntry) {
+      try {
+        return read(id, start).left;
+      } catch {
+        // Storage is blocked, so there are none.
+      }
+    },
+    trouble: trouble?.id === guardian ? trouble : undefined,
+    // Puts this tab's draft in place of the one the player was told about. It is
+    // a single write, so what is stored survives when that fails.
+    replace() {
+      const copy = noticed.current.get(guardian);
+      if (!copy) return keep(guardian, current);
+      try {
+        if (current) copy.replace(current);
+        else copy.clear();
+        hold(guardian, copy, current);
+        held.current.get(guardian)?.legacy?.clear();
+        settle(guardian);
+      } catch (error) {
+        fail(guardian, error);
+      }
+    },
+    // The stored draft, for this tab to use from now on.
+    take() {
+      try {
+        const copy = fresh(guardian);
+        if (!copy.value) return notice(guardian, "changed");
+        hold(guardian, copy, copy.value);
+        settle(guardian);
+        return copy.value;
+      } catch (error) {
+        fail(guardian, error);
+      }
+    },
+    dismiss: () => report(undefined),
+  };
+}

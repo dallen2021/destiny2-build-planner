@@ -251,6 +251,11 @@ body:has(.planner) main {
   background: #33221b;
   color: #ffe3d2;
 }
+.planner .notice[data-tone="good"] {
+  border-color: var(--good);
+  background: var(--surface);
+  color: var(--paper);
+}
 .planner .notice > svg {
   flex: none;
 }
