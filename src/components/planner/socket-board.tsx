@@ -683,6 +683,7 @@ export function useSocketBoard({
     const all = single ? faces(item, single, mods) : [];
     const picked = single && choice(single, mods).plugHash;
     const long = all.length > SHORT + 1;
+    const noun = name === "Mods" ? "mods" : name.toLowerCase() + " choices";
     const shown = long ? all.slice(0, SHORT) : all;
     if (!shown.some((p) => p.plugHash === picked))
       shown.splice(-1, 1, ...all.filter((p) => p.plugHash === picked));
@@ -713,8 +714,8 @@ export function useSocketBoard({
                   aria-expanded={expanded === single.index}
                   aria-label={
                     expanded === single.index
-                      ? "Close " + name.toLowerCase() + " list"
-                      : "Show all " + name.toLowerCase() + " choices"
+                      ? "Less, close the list of " + noun
+                      : all.length - shown.length + " more " + noun
                   }
                   onClick={() => expand(single)}
                 >
@@ -736,6 +737,18 @@ export function useSocketBoard({
   }
   const frames = inArea("frame");
   const columns = perkColumns(item, mods, enhanced);
+  // Beside short columns there is room to say what the main perks do.
+  const effects =
+    item.kind === "weapon" &&
+    !catalog &&
+    columns.every((c) => c.plugs.length <= 5)
+      ? [
+          ...(item.rarity === "Exotic" ? frames : []),
+          ...columns
+            .filter((c) => /^(Intrinsic|Trait)/.test(c.label))
+            .map((c) => choice(c.slot, mods)),
+        ].filter((p) => !blank(p) && p.description?.trim())
+      : [];
   const lifts = columns.filter((c) => enhance && enhanceable(item, c.slot));
   const more = inArea("more");
   const frameButton = (slot: Socket, className: string) => (
@@ -823,6 +836,23 @@ export function useSocketBoard({
                 </div>
               ))}
             </div>
+            {effects.length > 0 && (
+              <ul
+                className="perk-effects"
+                role="list"
+                aria-label="Perk effects"
+              >
+                {effects.map((p) => (
+                  <li key={p.plugHash}>
+                    <PerkIcon plug={p} />
+                    <div>
+                      <strong>{title(p)}</strong>
+                      <p>{p.description?.trim()}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
         {columns.some((c) => !blank(choice(c.slot, mods))) && (

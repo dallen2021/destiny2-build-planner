@@ -35,13 +35,18 @@ import { ITEM_TAGS, type ItemTag } from "@/lib/destiny/tags";
 import { choice, replaceChoice } from "@/lib/planner/gear";
 import { selectedOption, type Item, type Mod } from "@/lib/planner/model";
 import { addPicks, overlay, sameMods, touched } from "./draft-changes";
-import { energyOf, Speed, StatSummary, StatTable } from "./item-stats";
+import {
+  energyOf,
+  nameOwners,
+  Speed,
+  StatSummary,
+  StatTable,
+} from "./item-stats";
 import {
   champion,
   ChampionIcon,
   ElementIcon,
   isGear,
-  Season,
   TagIcon,
   Tier,
   whereabouts,
@@ -188,7 +193,7 @@ export function ItemPopup({
   inDraft,
   standing,
   buildName,
-  identify,
+  identify: placed,
   actions,
   data,
   moves,
@@ -228,6 +233,7 @@ export function ItemPopup({
   inspect: (picks: Mod[]) => void;
   show: (item: Item) => void;
 }) {
+  const identify = nameOwners(placed, characters);
   const box = useRef<HTMLDialogElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const heading = useId();
@@ -423,10 +429,10 @@ export function ItemPopup({
     };
   }
   // A plug on the copy, one only planned here, or one it could hold.
-  const stateOf = (s: Socket, p: Plug) =>
+  const stateOf = (s: Socket, p: Plug, planned = mods) =>
     p.plugHash === s.plugHash
       ? "Installed"
-      : choice(s, mods).plugHash !== p.plugHash
+      : choice(s, planned).plugHash !== p.plugHash
         ? "Available"
         : choice(s, roll).plugHash === p.plugHash
           ? "Planned in draft"
@@ -460,7 +466,13 @@ export function ItemPopup({
         {...hints(p, role, state, why)}
         onClick={(e) => {
           // A tap has no hover, so it also explains the perk.
-          showTip({ plug: p, role, state, why, at: rect(e.currentTarget) });
+          showTip({
+            plug: p,
+            role,
+            state: why ? undefined : stateOf(s, p, next),
+            why,
+            at: rect(e.currentTarget),
+          });
           if (!why && !on)
             setPicks(addPicks(picks, touched(mods, next, item), roll, item));
         }}
@@ -563,9 +575,7 @@ export function ItemPopup({
     >
       <div className="pop-body" ref={body} tabIndex={-1}>
         <header>
-          <span className="pop-season" aria-hidden="true">
-            <Season item={item} />
-          </span>
+          <Icon item={item} small />
           <div>
             <h2 id={heading}>{item.name}</h2>
             <p>
@@ -582,6 +592,15 @@ export function ItemPopup({
           <button className="pop-close" aria-label="Close" onClick={close}>
             <X size={18} />
           </button>
+          <p className="pop-place">
+            <Tier item={item} />
+            {!!item.gearTier && <b>Tier {item.gearTier}</b>}
+            <span>
+              {[whereabouts(item, identify), standing]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          </p>
         </header>
         {asSheet && <StatSummary item={item} mods={mods} />}
         <div className="pop-columns">
@@ -623,7 +642,15 @@ export function ItemPopup({
                 {changed ? (
                   <small className="pop-preview" role="status">
                     Preview only.
-                    <button onClick={() => setPicks([])}>Reset</button>
+                    <button
+                      onClick={() => {
+                        // This button goes with the preview.
+                        body.current?.focus({ preventScroll: true });
+                        setPicks([]);
+                      }}
+                    >
+                      Reset
+                    </button>
                   </small>
                 ) : (
                   <small>{blocked ?? buildName}</small>
@@ -698,9 +725,7 @@ export function ItemPopup({
                         { location, characterId: c.id },
                         <>
                           <ClassIcon cls={c.classType} />
-                          {name !== c.className && (
-                            <small>{name.slice(c.className.length + 1)}</small>
-                          )}
+                          <small>{name}</small>
                         </>,
                       );
                     })}
@@ -779,15 +804,6 @@ export function ItemPopup({
                 {fuel.length > 8 && <small>{fuel.length - 8} more</small>}
               </div>
             )}
-            <p className="pop-place">
-              <Tier item={item} />
-              {!!item.gearTier && <b>Tier {item.gearTier}</b>}
-              <span>
-                {[whereabouts(item, identify), standing]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
-            </p>
             {!gear && item.stackLimit && (
               <p>
                 Stack · {item.quantity.toLocaleString("en")} /{" "}

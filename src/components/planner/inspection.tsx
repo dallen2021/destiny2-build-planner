@@ -2,9 +2,11 @@ import { Tier } from "./marks";
 import {
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 import {
@@ -16,7 +18,6 @@ import {
   Link2,
   Pin,
   RotateCcw,
-  Sparkles,
   Tags,
   Undo2,
   X,
@@ -284,6 +285,23 @@ function Details({
   );
 }
 
+// A footer button that also says what pressing it leads to.
+function FootAction({
+  note,
+  children,
+  ...button
+}: ComponentProps<"button"> & { note: string }) {
+  const id = useId();
+  return (
+    <button {...button} aria-describedby={id}>
+      <span>
+        {children}
+        <small id={id}>{note}</small>
+      </span>
+    </button>
+  );
+}
+
 export function Inspector({
   item,
   all,
@@ -342,6 +360,8 @@ export function Inspector({
   const name = item.family ?? item.slotName;
   // A sync can also start or end a preview.
   const previewing = !sameMods(roll, mods);
+  // In the database the roll stays in the link, so leaving loses nothing.
+  const discards = previewing && !catalog;
   const report = useEffectEvent((on: boolean) => onPreview?.(on));
   useEffect(() => report(previewing), [previewing]);
   function show(next: Mod[], better: boolean) {
@@ -435,11 +455,11 @@ export function Inspector({
           <button
             ref={back}
             className="back"
-            aria-label="Close item details"
+            aria-label={discards ? "Discard preview" : "Close item details"}
             onClick={close}
           >
             <ArrowLeft size={19} />
-            <span>Back</span>
+            <span>{discards ? "Discard preview" : "Back"}</span>
           </button>
           <div className="inspect-mode">
             {catalog
@@ -711,7 +731,11 @@ export function Inspector({
               </>
             )}
             {!comparing && (
-              <>
+              <div
+                className="foot-history"
+                role="group"
+                aria-label="Preview changes"
+              >
                 <button
                   className="ghost"
                   aria-disabled={!undo.length}
@@ -728,23 +752,27 @@ export function Inspector({
                 >
                   <RotateCcw size={16} /> Reset
                 </button>
-              </>
-            )}
-            {!catalog && !weapon && !issue && (
-              <button
-                className="ghost"
-                title="Optimize with and without this piece"
-                aria-label={"Try this piece" + suffix}
-                onClick={tryPiece}
-              >
-                <Sparkles size={16} /> Try
-              </button>
+              </div>
             )}
           </div>
           <div className="foot-main">
             <span className="foot-note" role="status">
               {message}
             </span>
+            {comparing && inDraft && !changed && !issue && (
+              <span className="in-use">{letter} is in your draft</span>
+            )}
+            {!catalog && !weapon && !issue && (
+              <FootAction
+                className="ghost"
+                title="Optimize with and without this piece"
+                aria-label={"Try this piece" + suffix}
+                note="Opens the optimizer"
+                onClick={tryPiece}
+              >
+                Try this piece
+              </FootAction>
+            )}
             {catalog ? (
               matching.length > 0 ? (
                 <button
@@ -759,17 +787,18 @@ export function Inspector({
             ) : issue ? (
               <span>{issue}</span>
             ) : inDraft && !changed ? (
-              <>
-                {comparing && (
-                  <span className="in-use">{letter} is in your draft</span>
-                )}
-                <button className="primary" onClick={close}>
-                  Done
-                </button>
-              </>
-            ) : (
-              <button
+              <FootAction
                 className="primary"
+                aria-label="Done"
+                note="No changes to apply"
+                onClick={close}
+              >
+                Done
+              </FootAction>
+            ) : (
+              <FootAction
+                className="primary"
+                note="Goes to the Planner"
                 aria-label={
                   comparing
                     ? (inDraft
@@ -777,7 +806,9 @@ export function Inspector({
                         : "Use " + letter + " in draft") +
                       " · " +
                       acting.name
-                    : undefined
+                    : inDraft
+                      ? "Apply preview"
+                      : "Use in draft"
                 }
                 disabled={!selectedOption(acting, actingMods)}
                 onClick={() => swap?.(acting === item ? picks : [])}
@@ -785,7 +816,7 @@ export function Inspector({
                 {inDraft
                   ? "Apply preview" + (comparing ? " to " + letter : "")
                   : "Use " + (comparing ? letter + " " : "") + "in draft"}
-              </button>
+              </FootAction>
             )}
           </div>
         </div>

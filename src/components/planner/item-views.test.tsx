@@ -314,6 +314,148 @@ it("tells two Guardians of one class apart", async () => {
   ]);
 });
 
+it("names the Guardian in the popup, its Infuse list and its moves", async () => {
+  const [one, two] = SAMPLE.characters;
+  const twins = [
+    { ...one, className: "Titan", light: 550 },
+    { ...two, className: "Titan", light: 545 },
+  ];
+  const mine = {
+    ...weapon,
+    id: "1",
+    characterId: two.id,
+    location: "carried" as const,
+    isEquipped: false,
+  };
+  const better = { ...mine, id: "2", characterId: one.id, power: 999 };
+  await popup(mine, {
+    characters: twins,
+    fuel: [better],
+    data: { ...SAMPLE, characters: twins, itemActions: "ready" },
+    identify: (i: Item) => "Titan · Copy " + i.id,
+  });
+  expect(text("header .pop-place")).toContain("Titan 545 · Copy 1");
+  expect(document.querySelector("header .tile-icon")).toBeTruthy();
+  await act(async () => button("Infuse").click());
+  expect(text(".pop-fuel button small")).toContain("Titan 550 · Copy 2");
+  expect(say(button("Equip on Titan 550"))).toBe("Titan 550");
+  expect(say(button("Pull to Titan 545"))).toBe("Titan 545");
+});
+
+const trait = weapon.sockets.find((s) => s.category === "frames")!;
+const otherTrait = {
+  ...trait,
+  name: "Other Trait",
+  description: "Does something else.",
+  plugHash: 987654,
+  canInsert: true,
+};
+const choosy: Item = {
+  ...weapon,
+  sockets: weapon.sockets.map((s) =>
+    s === trait
+      ? { ...s, reusablePlugs: [otherTrait], reusablePlugHashes: [987654] }
+      : s,
+  ),
+};
+
+it("only previews a perk that is tapped", async () => {
+  const swap = vi.fn();
+  const actions = () => ({ issue: null, tags: [], swap, pin() {} });
+  const tap = (name: string) => act(async () => button(name).click());
+  await popup(choosy, { actions, inDraft: true });
+  await tap("Other Trait");
+  expect(text(".perk-tip small")).toContain("Preview");
+  expect(text(".pop-preview")).toContain("Preview only.");
+  const reset = button("Reset");
+  reset.focus();
+  await tap("Reset");
+  expect(document.activeElement).toBe(document.querySelector(".pop-body"));
+  expect(document.querySelector(".pop-preview")).toBeNull();
+
+  const view = (item: Item, tryPiece = () => {}) => (
+    <Inspector
+      key={item.id}
+      item={item}
+      all={[item]}
+      draft={draft}
+      gear={[]}
+      current={item}
+      close={() => {}}
+      identify={owner}
+      actions={() => ({ ...actions(), tryPiece })}
+    />
+  );
+  const note = (name: string) =>
+    document.getElementById(button(name).getAttribute("aria-describedby")!)!
+      .textContent;
+  await render(view(choosy));
+  expect(say(button("Close item details"))).toBe("Back");
+  expect(note("Done")).toBe("No changes to apply");
+  expect(text(".perk-effects")).toContain(trait.name);
+  await tap("Other Trait · Available");
+  expect(text(".perk-effects")).toContain("Does something else.");
+  expect(say(button("Discard preview"))).toBe("Discard preview");
+  expect(note("Apply preview")).toBe("Goes to the Planner");
+  expect(swap).not.toHaveBeenCalled();
+  await tap("Undo choice");
+  expect(button("Discard preview")).toBeUndefined();
+  await tap("Other Trait · Available");
+  await tap("Apply preview");
+  expect(swap).toHaveBeenCalledExactlyOnceWith([
+    { index: trait.index, hash: 987654 },
+  ]);
+  await render(view(armor));
+  expect(note("Try this piece")).toBe("Opens the optimizer");
+});
+
+it("says how many more mods there are, and keeps focus and choice", async () => {
+  const own = {
+    ...armor.sockets[0],
+    index: 0,
+    plugHash: 100,
+    role: undefined,
+    name: "Own Mod",
+    category: "enhancements.v2_general",
+    cost: 0,
+    changes: { Health: 0 },
+    investments: {},
+    isVisible: true,
+    isEnabled: true,
+    canInsert: true,
+    reusablePlugs: [] as Plug[],
+    reusablePlugHashes: [] as number[],
+  };
+  const pool = Array.from({ length: 12 }, (_, n) => ({
+    ...own,
+    name: "Mod " + (n + 1),
+    plugHash: 101 + n,
+  }));
+  await page({
+    ...armor,
+    sockets: [
+      {
+        ...own,
+        reusablePlugs: pool,
+        reusablePlugHashes: pool.map((p) => p.plugHash),
+      },
+    ],
+  });
+  const more = button("5 more mods");
+  expect(say(more)).toBe("+5");
+  more.focus();
+  await act(async () => more.click());
+  expect(document.activeElement).toBe(more);
+  const last = all<HTMLButtonElement>(".plug").at(-1)!;
+  await act(async () => last.click());
+  more.focus();
+  await act(async () => more.click());
+  expect(document.activeElement).toBe(more);
+  expect(more.getAttribute("aria-label")).toBe("5 more mods");
+  expect(text(".mod-row")).toBe("+5");
+  expect(button("Mod 12 · Preview").getAttribute("aria-pressed")).toBe("true");
+});
+
 // jsdom has no layout. Both rules are needed: the first one sets the wrap.
 it("doesn’t wrap the column footer of a comparison on a phone", () => {
   const css = readFileSync("src/components/planner/inspect.css", "utf8");
