@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { abilityWriteError } from "./abilities/records";
 import { goalError } from "./goals";
 import type { Item, LibraryEntry, Mod } from "./model";

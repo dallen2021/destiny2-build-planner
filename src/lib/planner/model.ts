@@ -1,4 +1,4 @@
-import { armorHashes, validRoll } from "./gear";
+import { validRoll } from "./roll-validation";
 import type {
   CharacterSummary,
   NormalizedDestinyItem,
@@ -6,6 +6,10 @@ import type {
 } from "../destiny/inventory";
 
 export type Item = NormalizedDestinyItem;
+// Keep the worker independent of item metadata and weapon display curves.
+export const armorHashes = [
+  2996146975, 392767087, 1943323491, 1735777505, 144602215, 4244567218,
+] as const;
 export const STATS = [
   "Weapons",
   "Health",
