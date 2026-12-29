@@ -114,9 +114,9 @@ export function createShatter({
   }
   // Breaks a path open under a pointer that moved by dx, dy.
   const push = (atX: number, atY: number, dx: number, dy: number, r = 5) =>
-    blast(atX, atY, r, 0.085, dx * 0.5, dy * 0.5);
+    blast(atX, atY, r, 0.06, dx * 0.5, dy * 0.5);
   // One hard hit.
-  const burst = (atX: number, atY: number, r = 14) => blast(atX, atY, r, 0.15);
+  const burst = (atX: number, atY: number, r = 14) => blast(atX, atY, r, 0.09);
   // Four numbers for each loose chunk: its place, and how far it is from there.
   function pack() {
     if (packed.length < count * 4)

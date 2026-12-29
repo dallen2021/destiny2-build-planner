@@ -169,6 +169,9 @@ function SubclassTab({
   const { used, capacity, remaining } = evaluation.fragments!;
   const filled = (s: Socket) => plan.sockets[s.index] !== undefined;
   const fragments = sockets.filter(inRole("fragment"));
+  const transcendence = sockets.filter(
+    inRole("transcendence", "transcendenceGrenade"),
+  );
   // Fragments can sit in any slot. Only as many empty ones open as there are
   // points left.
   const free = new Set(
@@ -205,49 +208,58 @@ function SubclassTab({
     <div className="ability-columns">
       <div className="ability-board">
         <Problems board={board} tab="subclass" go={setTab} />
-        <section className="kit" aria-label="Abilities">
+        <div className="kit">
           {sockets.filter(inRole("super")).map(tile)}
-          <div className="kit-rest">
-            {sockets
-              .filter(inRole("classAbility", "movement", "melee", "grenade"))
-              .map(tile)}
-            {sockets
-              .filter(inRole("transcendence", "transcendenceGrenade"))
-              .map(tile)}
-          </div>
-        </section>
-        <section aria-label="Aspects">
-          <div className="rule">
-            <h3>Aspects</h3>
-            <span>Give fragment points</span>
-          </div>
-          <ul className="aspects" role="list">
-            {sockets.filter(inRole("aspect")).map(tile)}
-          </ul>
-        </section>
-        <section aria-label="Fragments">
-          <div className="rule">
-            <h3>Fragments</h3>
-            <span
-              className="fragment-points"
-              data-over={remaining < 0 || undefined}
-            >
-              <Pips used={used} capacity={capacity} />
-              {used} of {capacity} points
-              {remaining < 0
-                ? " · " + -remaining + " over"
-                : " · " + remaining + " left"}
-            </span>
-            {suggestions.button}
-          </div>
-          {suggestions.panel}
-          <ul className="fragments" role="list">
-            {fragments.map(tile)}
-          </ul>
-          {evaluation.stats?.sources.some((s) => s.conditional) && (
-            <p className="quiet">* Applies only under a condition in game.</p>
+          {transcendence.length > 0 && (
+            <section className="kit-prism" aria-label="Transcendence">
+              <div className="rule">
+                <h3>Transcendence</h3>
+              </div>
+              <div className="kit-pair">{transcendence.map(tile)}</div>
+            </section>
           )}
-        </section>
+          <section className="kit-abilities" aria-label="Abilities">
+            <div className="rule">
+              <h3>Abilities</h3>
+            </div>
+            <div className="kit-rest">
+              {sockets
+                .filter(inRole("classAbility", "movement", "melee", "grenade"))
+                .map(tile)}
+            </div>
+          </section>
+          <section className="kit-aspects" aria-label="Aspects">
+            <div className="rule">
+              <h3>Aspects</h3>
+            </div>
+            <ul className="aspects" role="list">
+              {sockets.filter(inRole("aspect")).map(tile)}
+            </ul>
+          </section>
+          <section className="kit-fragments" aria-label="Fragments">
+            <div className="rule">
+              <h3>Fragments</h3>
+              <span
+                className="fragment-points"
+                data-over={remaining < 0 || undefined}
+              >
+                <Pips used={used} capacity={capacity} />
+                {used} of {capacity} points
+                {remaining < 0
+                  ? " · " + -remaining + " over"
+                  : " · " + remaining + " left"}
+              </span>
+              {suggestions.button}
+            </div>
+            {suggestions.panel}
+            <ul className="fragments" role="list">
+              {fragments.map(tile)}
+            </ul>
+            {evaluation.stats?.sources.some((s) => s.conditional) && (
+              <p className="quiet">* Applies only under a condition in game.</p>
+            )}
+          </section>
+        </div>
         <section aria-label="Planned stats">
           <div className="rule">
             <h3>Stats with this plan</h3>

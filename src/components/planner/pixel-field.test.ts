@@ -32,7 +32,9 @@ describe("pixel field", () => {
   it("breaks chunks off the picture and puts every one back", () => {
     const field = make();
     const before = draw(field);
-    field.push(22, 20, 3, 0, 5);
+    expect(field.part).toBe(1);
+    // Same 50px radius on the 5px fallback grid.
+    field.push(44, 40, 6, 0, 10);
     // Dark gaps open where the chunks were.
     for (let i = 0; i < 6; i++) field.step(0);
     const broken = draw(field);
@@ -136,6 +138,28 @@ describe("shatter", () => {
     for (let i = 0; i < 30; i++) field.step();
     for (const [x, y] of chunks(field))
       expect(Math.hypot(x - 45, y - 30)).toBeLessThan(5);
+  });
+
+  it.each([30, 60])("keeps a single burst near the center at %i fps", (fps) => {
+    const field = make(fps);
+    const radius = 18;
+    field.burst(45, 30, radius);
+    let farthest = 0;
+    for (let i = 0; i < fps * 3 && field.awake; i++) {
+      field.step();
+      const packed = field.pack();
+      for (let n = 0; n < packed.length; n += 4)
+        farthest = Math.max(
+          farthest,
+          Math.hypot(
+            packed[n] + packed[n + 2] - 45,
+            packed[n + 1] + packed[n + 3] - 30,
+          ),
+        );
+    }
+    expect(farthest).toBeGreaterThan(radius * 0.85);
+    expect(farthest).toBeLessThan(radius * 1.5);
+    expect(field.awake).toBe(false);
   });
 
   it("only ever comes closer to home on the way back", () => {

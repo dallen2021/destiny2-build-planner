@@ -132,13 +132,8 @@ export function createField({
   // The picture before anything breaks off, kept while its clock stands still.
   const whole = new Uint32Array(size);
   let drawn: number | undefined;
-  const part = 2;
-  const shatter = createShatter({
-    cols: Math.ceil(cols / part),
-    rows: Math.ceil(rows / part),
-    part,
-    fps: 30,
-  });
+  // The fallback already paints in 4–9px blocks. Break off one at a time.
+  const shatter = createShatter({ cols, rows, fps: 30 });
   const bits = Array.from({ length: motes.count }, (_, i) => ({
     x: hash(i, 1) * cols,
     y: hash(i, 2) * rows,
@@ -334,37 +329,29 @@ export function createField({
     pixels.set(whole);
     const loose = shatter.pack();
     for (let at = 0; at < loose.length; at += 4) {
-      const [left, top] = [loose[at] * part, loose[at + 1] * part];
-      for (let y = top; y < Math.min(rows, top + part); y++)
-        for (let x = left; x < Math.min(cols, left + part); x++)
-          pixels[y * cols + x] = tone(whole[y * cols + x], 0.12, 3);
+      const i = loose[at + 1] * cols + loose[at];
+      pixels[i] = tone(whole[i], 0.12, 3);
     }
     for (let at = 0; at < loose.length; at += 4) {
-      const [cx, cy, dx, dy] = loose.subarray(at, at + 4);
+      const cx = loose[at],
+        cy = loose[at + 1];
+      const dx = loose[at + 2],
+        dy = loose[at + 3];
       const far = Math.hypot(dx, dy);
       const luck = hash(cx + 7, cy);
-      // Once clear of home, most are a single block.
-      const side = far > 1 && luck < 0.55 ? 1 : part;
       const spin = far * (luck - 0.5) * 3 + luck * 6.3;
       const shine = 1 + Math.min(1, far / 1.6) * 0.45 * Math.sin(spin);
-      const left = cx * part;
-      const top = cy * part;
-      const toX = Math.round(dx * part);
-      const toY = Math.round(dy * part);
-      for (let y = top; y < Math.min(rows, top + side); y++)
-        for (let x = left; x < Math.min(cols, left + side); x++) {
-          const px = x + toX;
-          const py = y + toY;
-          if (px < 0 || py < 0 || px >= cols || py >= rows) continue;
-          pixels[py * cols + px] = tone(whole[y * cols + x], shine, 4);
-        }
+      const px = cx + Math.round(dx);
+      const py = cy + Math.round(dy);
+      if (px < 0 || py < 0 || px >= cols || py >= rows) continue;
+      pixels[py * cols + px] = tone(whole[cy * cols + cx], shine, 4);
     }
   }
 
   return {
     cols,
     rows,
-    part,
+    part: shatter.part,
     step,
     push: shatter.push,
     burst: shatter.burst,
