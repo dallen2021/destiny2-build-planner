@@ -43,7 +43,8 @@ production credentials separate.
 ### Rendering and motion
 
 The background is drawn live on a small canvas and scaled up into pixel
-blocks. Each of the ten scenes has its own file in `pixel-looks/`.
+blocks. Each painted scene has its own file in `pixel-looks/`. Black and Dark
+blue are flat colors without a canvas.
 `horizon.tsx` sizes it to the screen and connects the mouse. Moving the mouse
 breaks the picture into chunks that scatter, then drift back and snap in. A
 click bursts a larger area and a drag tears a trail. Buttons, gear and panels
