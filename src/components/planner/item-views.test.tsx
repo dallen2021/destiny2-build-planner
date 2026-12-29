@@ -218,6 +218,13 @@ it("gives the popup, the page and a comparison the same stats", async () => {
     await compare(item, { ...item, id: "2" });
     const pair = read(".compare-stat:not(.compare-key)", "span:nth-child(3)");
     expect(small.length).toBeGreaterThan(5);
+    // The popup has the fire rate with the frame.
+    if (item === weapon) {
+      const [speed] = full.filter(([name]) => name === "Rounds Per Minute");
+      await popup(item);
+      expect(text(".pop-frame small")).toBe(speed[1] + " rpm");
+      small.unshift(speed);
+    }
     expect(full).toEqual(small);
     expect(pair).toEqual(small);
     if (item !== weapon) continue;

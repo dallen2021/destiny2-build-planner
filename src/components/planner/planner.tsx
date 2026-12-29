@@ -2281,6 +2281,7 @@ function Workbench({
           item={items.find((i) => i.id === focus.id) ?? focus}
           compareId={comparison}
           identify={identify}
+          characters={characters}
           baseline={inPool(focus.id) ? statBaseline : undefined}
           close={closePanel}
           onPreview={(changed) => {

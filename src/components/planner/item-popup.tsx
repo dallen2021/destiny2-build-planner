@@ -35,7 +35,7 @@ import { ITEM_TAGS, type ItemTag } from "@/lib/destiny/tags";
 import { choice, replaceChoice } from "@/lib/planner/gear";
 import { selectedOption, type Item, type Mod } from "@/lib/planner/model";
 import { addPicks, overlay, sameMods, touched } from "./draft-changes";
-import { energyOf, StatSummary, StatTable } from "./item-stats";
+import { energyOf, Speed, StatSummary, StatTable } from "./item-stats";
 import {
   champion,
   ChampionIcon,
@@ -783,7 +783,14 @@ export function ItemPopup({
               </span>
             </p>
             {!gear && item.description && <p>{item.description}</p>}
-            {gear && <StatTable item={item} mods={mods} compact />}
+            {gear && (
+              <StatTable
+                item={item}
+                mods={mods}
+                compact
+                framed={intrinsic.length > 0}
+              />
+            )}
             {intrinsic.map((s) => (
               <button
                 key={s.index}
@@ -800,6 +807,7 @@ export function ItemPopup({
                 <PerkIcon plug={s} />
                 <span>
                   <strong>{title(s)}</strong>
+                  {s === intrinsic[0] && <Speed item={item} mods={mods} />}
                 </span>
               </button>
             ))}

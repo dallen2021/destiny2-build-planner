@@ -164,6 +164,26 @@ export function Delta({ amount }: { amount?: number }) {
     </small>
   );
 }
+const rate = /^(Rounds Per Minute|Charge Time|Draw Time|Swing Speed)$/;
+const units: Record<string, string> = {
+  "Rounds Per Minute": "rpm",
+  "Charge Time": "ms charge",
+  "Draw Time": "ms draw",
+  "Swing Speed": "swing speed",
+};
+// How fast a weapon fires. The popup shows it with the frame, as item managers do.
+export function Speed({ item, mods }: { item: Item; mods: Mod[] }) {
+  // A second rate counts only where the game gives it a bar.
+  return statRows(item, mods)
+    .filter((s) => rate.test(s.name) && (s.value || s.unsupported))
+    .filter((s, i) => !i || s.maximum != null)
+    .map((s) => (
+      <small key={s.hash}>
+        {reading(s)} {units[s.name]}{" "}
+        <Delta amount={s.unsupported ? 0 : s.value - s.was} />
+      </small>
+    ));
+}
 // The stat table of the popup and the full page. Comparison lists the same rows.
 export function StatTable({
   item,
@@ -171,6 +191,7 @@ export function StatTable({
   totals,
   proof,
   compact,
+  framed,
 }: {
   item: Item;
   mods: Mod[];
@@ -178,9 +199,13 @@ export function StatTable({
   proof?: StatRows;
   // For the popup, which leaves out where the bonuses come from.
   compact?: boolean;
+  // Whether the fire rate stands with the frame instead.
+  framed?: boolean;
 }) {
   const armor = item.kind === "armor";
-  const shown = statRows(item, mods);
+  const shown = statRows(item, mods).filter(
+    (s) => !framed || !rate.test(s.name),
+  );
   if (!shown.length) return null;
   const total = pieceTotal(shown.map((s) => (s.unsupported ? null : s.value)));
   const parts = armor
