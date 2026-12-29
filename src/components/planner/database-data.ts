@@ -12,6 +12,7 @@ import {
   type CatalogIndex,
 } from "@/lib/planner/catalog-search";
 import { game } from "@/lib/planner/gear";
+import type { Item, Mod } from "@/lib/planner/model";
 import { weaponIcons } from "./game-icons";
 
 // Every Database request goes through this file, so another source can take
@@ -435,6 +436,92 @@ export function useDetail(hash?: number | string | null, wait = 0) {
   }, [key, wait, attempt]);
   return { data, failed, retry: () => again(attempt + 1) };
 }
+
+// Armor of every slot and class can share one name. Those are other pieces, not
+// versions of this one.
+export const versionsOf = ({ item, versions }: Detail) =>
+  versions.filter(
+    (v) =>
+      item.kind === "weapon" ||
+      (v.slot === item.slotName && v.classType === item.classType),
+  );
+// The data has a season mark for nearly every item but no season name, and a
+// source for about half. Nothing here is worked out from order, hash or icon.
+export function sourceNote(detail: Detail) {
+  if (detail.source) return detail.source;
+  const mark = detail.item.iconLayers.watermark;
+  if (!mark)
+    return "Version not identified. The data has no season mark or source.";
+  return versionsOf(detail).some((v) => v.watermark === mark)
+    ? "Version not identified. The data has no source, and another version has the same season mark."
+    : "Source not listed. The icon shows the season mark.";
+}
+// Why a version can't be told from the others, once every source is known.
+export function unidentified(
+  one: Detail,
+  others: (Detail | undefined)[],
+): string | undefined {
+  const mark = one.item.iconLayers.watermark;
+  if (!mark && !one.source) return "no season mark";
+  if (
+    others.some(
+      (o) =>
+        o &&
+        o.item.itemHash !== one.item.itemHash &&
+        o.item.iconLayers.watermark === mark &&
+        o.source === one.source,
+    )
+  )
+    return one.source
+      ? "same season mark and source as another version"
+      : "same season mark as another version";
+}
+// Several details at once. The request for one that is on hand is not repeated.
+export function useDetails(hashes: number[]) {
+  const keys = hashes.map(detailKey).join();
+  useSyncExternalStore(details.subscribe, details.revision, () => 0);
+  useEffect(() => {
+    const held = keys.split(",").map((key) => details.hold(key));
+    return () => held.forEach((free) => free());
+  }, [keys]);
+  return hashes.map((hash) => ({
+    data: details.peek(detailKey(hash)),
+    failed: details.failed(detailKey(hash)),
+  }));
+}
+
+// A roll is the player's own once one socket differs from the catalog version.
+export const isTheoretical = (item: Item, mods: Mod[]) =>
+  mods.some((m) =>
+    item.sockets.some((s) => s.index === m.index && s.plugHash !== m.hash),
+  );
+export type Owned = { count: number; sample: boolean; places: string[] };
+// What the loaded gear holds of each item, and where.
+export function countOwned(items: Item[], identify: (i: Item) => string) {
+  const owned = new Map<number, Owned>();
+  for (const i of items) {
+    if (!i.itemHash) continue;
+    const sample = i.id.startsWith("sample-");
+    const old = owned.get(i.itemHash) ?? { count: 0, sample, places: [] };
+    old.count++;
+    const place = identify(i).split(" · ")[0];
+    if (!sample && place && !old.places.includes(place)) old.places.push(place);
+    owned.set(i.itemHash, old);
+  }
+  return owned;
+}
+// Only a complete sync proves that a copy is missing or that the count is all.
+export function ownedText(owned: Owned | undefined, complete?: boolean) {
+  if (!owned) return complete ? "You don’t own this" : "No copy loaded";
+  if (owned.sample) return owned.count + " in the sample gear";
+  return [
+    "You own " + owned.count + (complete === false ? "+" : ""),
+    owned.places.join(", "),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 // Every screenshot in the manifest snapshot is named after its item, so the art
 // can load beside the details instead of after them.
 export const artPath = (hash: number) =>

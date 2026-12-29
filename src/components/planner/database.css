@@ -82,6 +82,119 @@
   font-size: 14px;
 }
 
+/* The catalog version is solid and the player's own picks are dashed. */
+.planner .roll-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--paper);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.planner .roll-kind[data-theoretical] {
+  padding: 0 7px;
+  border: 1px dashed var(--gold);
+  color: var(--gold-bright);
+}
+/* Lies in the bar with the Back button, over the words it replaces. */
+.planner .item-screen[data-catalog] > :is(.page-kind, .detail-page) {
+  grid-area: 2/1;
+}
+.planner .item-screen:has(> .page-kind) .inspect-mode {
+  visibility: hidden;
+}
+.planner .page-kind {
+  position: relative;
+  z-index: 4;
+  align-self: start;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 50px;
+  margin-left: calc(var(--edge) + 96px);
+  padding-right: var(--edge);
+  pointer-events: none;
+}
+.planner .page-kind > * {
+  pointer-events: auto;
+}
+.planner .page-kind > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 4px 18px;
+  min-width: 0;
+}
+.planner .page-kind [role="status"] {
+  display: flex;
+}
+.planner .page-kind small {
+  color: var(--soft);
+  font-size: 13px;
+}
+.planner .kind-owned svg,
+.planner .versions .mine svg {
+  display: inline;
+  vertical-align: -2px;
+}
+.planner .page-kind > .ghost {
+  flex: none;
+  min-height: 44px;
+}
+.planner .versions {
+  position: absolute;
+  top: 100%;
+  right: var(--edge);
+  width: min(460px, 100vw - 2 * var(--edge));
+  max-height: min(560px, 100dvh - 200px);
+  padding: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line-strong);
+  background: #0b1018;
+  box-shadow: 0 16px 30px #000b;
+}
+.planner .versions li button {
+  display: flex;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 8px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+}
+.planner .versions li button:hover {
+  background: #ffffff0d;
+}
+.planner .versions li button[aria-current] {
+  box-shadow: inset 3px 0 var(--gold);
+}
+.planner .versions .tile-icon {
+  flex: none;
+  align-self: start;
+  width: 64px;
+}
+.planner .versions button > span:last-child {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+}
+.planner .versions strong {
+  font-size: 14px;
+  font-weight: 560;
+}
+.planner .versions .mine {
+  color: var(--paper);
+}
+/* A partial sync can't say this, and .page-kind says what is known. */
+.planner
+  .item-screen:has(> .page-kind:not([data-complete]))
+  .foot-main
+  > span:not(.foot-note) {
+  display: none;
+}
+
 /* Messages about the account stay above the panes. */
 .planner .planner-body[data-view="catalog"] > .desk {
   padding: 0;
@@ -353,7 +466,32 @@
   margin-left: -3px;
 }
 .planner .entry-hash {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   color: #8f9bad;
+}
+/* The hash goes under the type where a count would cut it. */
+.planner .entry-text:has(+ .entry-owned) small:has(.entry-hash) {
+  flex-wrap: wrap;
+  gap: 0 6px;
+  line-height: 1.25;
+}
+.planner .entry-text:has(+ .entry-owned) .entry-hash {
+  flex-basis: 100%;
+}
+/* The corner of the overlay that holds the mark, large enough to compare. */
+.planner .season-mark {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  overflow: hidden;
+}
+.planner .season-mark img {
+  position: absolute;
+  width: 48px;
+  max-width: none;
+  height: 48px;
 }
 .planner .entry > .element {
   flex: none;
@@ -361,12 +499,26 @@
   height: 20px;
 }
 .planner .entry-owned {
+  display: grid;
+  flex: none;
+  justify-items: end;
+  max-width: 92px;
+  color: var(--soft);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+.planner .entry-owned > span {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  flex: none;
-  color: var(--soft);
-  font-size: 12.5px;
+}
+.planner .entry-owned small {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .planner .entry:hover {
   background: #ffffff0d;
@@ -875,6 +1027,21 @@
   }
 }
 @media (max-width: 1000px) {
+  .planner .page-kind {
+    margin-left: calc(var(--edge) + 84px);
+  }
+  .planner .page-kind > div:first-child {
+    display: grid;
+    gap: 1px;
+    justify-items: start;
+  }
+  /* The page itself says it further down. */
+  .planner .kind-hint {
+    display: none;
+  }
+  .planner .item-screen .no-proof {
+    display: block;
+  }
   .planner .database {
     padding-top: 14px;
   }
@@ -970,6 +1137,38 @@
 }
 /* Nine icons of 44 px need two rows on a phone. */
 @media (max-width: 430px) {
+  .planner .entry small:has(.entry-hash) {
+    flex-wrap: wrap;
+    gap: 0 6px;
+    line-height: 1.25;
+  }
+  .planner .entry-hash {
+    flex-basis: 100%;
+  }
+  .planner .roll-kind {
+    gap: 5px;
+    font-size: 13px;
+  }
+  .planner .roll-kind[data-theoretical] {
+    padding: 0 4px;
+  }
+  .planner .page-kind {
+    margin-left: calc(var(--edge) + 84px);
+  }
+  .planner .page-kind .kind-owned {
+    font-size: 12px;
+    line-height: 1.15;
+  }
+  .planner .page-kind > .ghost {
+    display: grid;
+    gap: 0;
+    padding: 0 6px;
+    font-size: 12.5px;
+    line-height: 1.2;
+  }
+  .planner .page-kind > .ghost svg {
+    margin: auto;
+  }
   .planner .database .browser-row:has(.toggles) {
     flex-wrap: wrap;
     gap: 0;
