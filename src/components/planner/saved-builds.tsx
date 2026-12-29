@@ -97,6 +97,7 @@ function CardMenu({
   const id = useId();
   const toggle = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
   const place = () => {
     const at = toggle.current!.getBoundingClientRect();
     const { style, dataset } = panel.current!;
@@ -105,6 +106,11 @@ function CardMenu({
     style.top = scrollY + (below ? at.bottom + 6 : at.top - 6) + "px";
     style.right = document.documentElement.clientWidth - at.right + "px";
   };
+  useEffect(() => {
+    if (!open) return;
+    addEventListener("resize", place);
+    return () => removeEventListener("resize", place);
+  }, [open]);
   return (
     <>
       <button
@@ -125,6 +131,7 @@ function CardMenu({
         popover="auto"
         className={styles.menu}
         onBeforeToggle={(e) => {
+          setOpen(e.newState === "open");
           if (e.newState === "open") place();
         }}
       >

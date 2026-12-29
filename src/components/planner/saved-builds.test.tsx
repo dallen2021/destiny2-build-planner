@@ -279,3 +279,31 @@ it("puts the builds right after the search, and in-game loadouts below", async (
   await show({ entries: [entry("Raid")], sample: true });
   expect(document.querySelector("details")).toBeNull();
 });
+
+it("keeps an open card menu beside its button when the window resizes", async () => {
+  await show({ entries: [entry("Raid")] });
+  const menu = document.querySelector<HTMLElement>("[data-build] [popover]")!;
+  const more = all('[aria-label="More for Raid"]')[0];
+  const at = (top: number) =>
+    vi
+      .spyOn(more, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(400, top, 44, 44));
+  const toggle = (newState: string) =>
+    act(async () =>
+      menu.dispatchEvent(
+        Object.assign(new Event("beforetoggle"), { newState }),
+      ),
+    );
+  const resize = () =>
+    act(async () => window.dispatchEvent(new Event("resize")));
+  at(500);
+  await toggle("open");
+  expect(menu.style.top).toBe("494px");
+  at(300);
+  await resize();
+  expect(menu.style.top).toBe("294px");
+  await toggle("closed");
+  at(200);
+  await resize();
+  expect(menu.style.top).toBe("294px");
+});
