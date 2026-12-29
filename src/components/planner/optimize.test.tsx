@@ -11,6 +11,7 @@ import {
   type Draft,
   type Item,
 } from "@/lib/planner/model";
+import { armorPool } from "@/lib/planner/armor-pool";
 import { SAMPLE } from "@/lib/planner/sample";
 import { search, type Match, type Request } from "@/lib/planner/search";
 import { BuildDiff, Goals, Results } from "./optimize";
@@ -51,11 +52,12 @@ describe("the targets form", () => {
     start: Partial<Draft> = {},
     onSave = vi.fn(),
     partial = false,
+    plan = draft,
   ) =>
     show(
       <Goals
         draft={{ ...draft, ...start }}
-        plan={draft}
+        plan={plan}
         current={current}
         draftRows={rows}
         items={items}
@@ -159,6 +161,64 @@ describe("the targets form", () => {
         limit.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
   });
+
+  const button = (label: string) =>
+    [...document.querySelectorAll("button")].find((b) =>
+      b.textContent!.includes(label),
+    )!;
+  it("sums up the search and links to its scope", async () => {
+    await form({ excluded: [armor[0].id] }, undefined, true);
+    const usable = armorPool(ask({ ...draft, excluded: [] })).rows.filter(
+      (r) => !r.reason,
+    );
+    const scope = text(".scope")!;
+    expect(scope).toContain(usable.length + " pieces: 5 equipped");
+    expect(scope).toContain("Collections");
+    expect(scope).toContain("Sample data");
+    const link = button("Searches " + usable.length + " pieces");
+    expect(link.textContent).toContain("Partial sync");
+    await act(async () => link.click());
+    expect(document.activeElement).toBe(document.querySelector(".scope"));
+  });
+
+  it("doesn't claim a search a pin blocks, and links to the pins", async () => {
+    const plan = { ...draft, pins: ["gone"] };
+    await form(plan, undefined, false, plan);
+    expect(text("#search-blocker")).toContain("Check a missing piece.");
+    expect(text(".scope")).toContain("Nothing yet");
+    expect(text(".pool summary")).toContain("Can’t search yet");
+    await act(async () => button("Go to Pinned armor").click());
+    expect(document.activeElement!.getAttribute("aria-label")).toBe(
+      "Pinned armor",
+    );
+  });
+
+  it("names the pin that conflicts with the required Exotic", async () => {
+    const [pin, other] = armorPool(ask(draft)).rows.filter(
+      (r, i, all) =>
+        r.item.rarity === "Exotic" &&
+        !r.reason &&
+        all.findIndex((o) => o.item.itemHash === r.item.itemHash) === i,
+    );
+    const pins = [pin.id];
+    const exoticHash = other.item.itemHash;
+    await form({ pins, exoticHash }, undefined, false, { ...draft, pins });
+    expect(text("#search-blocker")).toContain("Check " + pin.item.name + ".");
+  });
+
+  it("keeps the minimum, the equipped total and the estimate apart", async () => {
+    await form({ targets: [0, 300, 0, 0, 0, 0] });
+    expect(text("#goal-totals-1")).toBe(
+      `Equipped ${baseline.rows[1].reported} · Draft est. ${current[1]}`,
+    );
+    const slider = document.querySelector('[aria-label="Health slider"]')!;
+    const about = slider.getAttribute("aria-describedby")!.split(" ");
+    expect(text("#" + about[1])).toMatch(/Above 100: shields.*200:/);
+    await act(async () => button("Go to Health minimum").click());
+    expect(document.activeElement!.getAttribute("aria-label")).toBe(
+      "Health minimum",
+    );
+  });
 });
 
 describe("results", () => {
@@ -241,6 +301,59 @@ describe("results", () => {
         trade.compareDocumentPosition(document.querySelector(after)!) &
           Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
+  });
+
+  it("focuses the best result of every new search", async () => {
+    await results();
+    const best = () => document.querySelector(".option-cards button");
+    expect(document.activeElement).toBe(best());
+    (document.activeElement as HTMLElement).blur();
+    await results({ request: { ...ask(draft) } });
+    expect(document.activeElement).toBe(best());
+  });
+
+  it("counts changed pieces out of view and goes to the next", async () => {
+    const [a, b] = worn;
+    const pieces = worn.map((i) => (i === a || i === b ? copyOf(i) : i));
+    const box = (top: number) => ({ top, bottom: top }) as DOMRect;
+    let first = 900;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: Element) {
+        if (this.matches(".buttons")) return box(700);
+        const at = [...document.querySelectorAll("li[data-changed]")].indexOf(
+          this,
+        );
+        return box(at < 0 ? 0 : first + at * 100);
+      },
+    );
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      const items = [...armor, ...pieces.slice(0, 5)].filter(
+        (i, n, all) => all.findIndex((o) => o.id === i.id) === n,
+      );
+      await results({ request: { ...ask(draft), items } }, [match(pieces)]);
+      const move = (top: number) =>
+        act(async () => {
+          first = top;
+          window.dispatchEvent(new Event("resize"));
+        });
+      await move(900);
+      expect(text(".in-reach")).toBe("2 armor changes below");
+      const link = document.querySelector<HTMLElement>(".in-reach button")!;
+      await act(async () => link.click());
+      expect(scroll).toHaveBeenCalled();
+      expect(document.activeElement).toBe(
+        document.querySelector("li[data-changed]"),
+      );
+      await move(-50);
+      expect(text(".in-reach")).toBe("1 armor change above");
+      await move(100);
+      expect(text(".in-reach")).toBe("2 armor changes, all shown");
+    } finally {
+      vi.restoreAllMocks();
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
   });
 
   it("says when another copy of an Exotic has different perks", async () => {
