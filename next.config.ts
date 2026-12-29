@@ -7,12 +7,8 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: process.cwd(),
   },
-  // Bundle the sql.js wasm into the gear route's serverless function so the
-  // gear-asset DB (dye colors) works on Vercel.
   outputFileTracingIncludes: {
     "/api/destiny/catalog": ["./src/lib/planner/catalog.json.gz"],
-    "/api/render/character": ["./node_modules/sql.js/dist/sql-wasm.wasm"],
-    "/api/render/gear/*": ["./node_modules/sql.js/dist/sql-wasm.wasm"],
   },
   images: {
     remotePatterns: [

@@ -1,8 +1,5 @@
-import { DatabaseSync } from "node:sqlite";
-import { mkdtemp, rmdir, unlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { unzipSync } from "fflate";
+import type { DatabaseSync } from "node:sqlite";
+import { openManifestDatabase } from "./manifest-database";
 import type {
   DestinyDefinitionBundle,
   DestinyItemDefinition,
@@ -34,16 +31,8 @@ async function openIndex(apiKey: string): Promise<Index> {
     redirect: "error",
   });
   if (!response.ok) throw new Error("Manifest download failed");
-  const [bytes] = Object.values(
-    unzipSync(new Uint8Array(await response.arrayBuffer())),
-  );
-  if (!bytes) throw new Error("Empty manifest");
-  const dir = await mkdtemp(path.join(tmpdir(), "planner-"));
-  const filename = path.join(dir, "world.sqlite");
-  let db: DatabaseSync | undefined;
+  const db = await openManifestDatabase(response);
   try {
-    await writeFile(filename, bytes);
-    db = new DatabaseSync(filename, { readOnly: true });
     for (const table of [
       "InventoryItem",
       "EquipableItemSet",
@@ -64,14 +53,8 @@ async function openIndex(apiKey: string): Promise<Index> {
     current?.db.close();
     return (current = { version, db, read });
   } catch (error) {
-    db?.close();
+    db.close();
     throw error;
-  } finally {
-    // Vercel runs on Linux. An open SQLite handle survives unlinking and is
-    // reclaimed on close, including when a new version replaces this one.
-    await unlink(filename)
-      .then(() => rmdir(dir))
-      .catch(() => {});
   }
 }
 
@@ -89,6 +72,7 @@ export function createBundleReader(db: DatabaseSync) {
     { value: DestinyItemDefinition; bytes: number }
   >();
   let used = 0;
+  const assemble = createAssembler(db);
   return (hashes: number[]) => {
     const items: Record<string, DestinyItemDefinition> = {};
     for (const hash of hashes) {
@@ -117,7 +101,7 @@ export function createBundleReader(db: DatabaseSync) {
       cache.set(id, entry);
       items[id >>> 0] = entry.value;
     }
-    return assembleBundle(db, items);
+    return assemble(items);
   };
 }
 
@@ -125,10 +109,9 @@ export function lookupBundle(db: DatabaseSync, hashes: number[]) {
   return createBundleReader(db)(hashes);
 }
 
-function assembleBundle(
-  db: DatabaseSync,
-  inventoryItems: DestinyDefinitionBundle["inventoryItems"],
-) {
+// These small public tables and referenced set perks are constant for
+// this database. Only item and stat-group membership varies by request.
+function createAssembler(db: DatabaseSync) {
   function rows<T>(table: string, keys?: number[]) {
     const query = db.prepare(
       "SELECT id,json FROM Destiny" +
@@ -145,28 +128,33 @@ function assembleBundle(
     return defs;
   }
   const definitions: DestinyDefinitionBundle = {
-    inventoryItems,
+    inventoryItems: {},
     equipableItemSets: rows("EquipableItemSet"),
     stats: rows("Stat"),
     buckets: rows("InventoryBucket"),
     damageTypes: rows("DamageType"),
   };
-  const groups = [
-    ...new Set(
-      Object.values(definitions.inventoryItems).flatMap((i) =>
-        i.stats?.statGroupHash ? [i.stats.statGroupHash] : [],
-      ),
-    ),
-  ];
-  if (groups.length) definitions.statGroups = rows("StatGroup", groups);
   const perks = Object.values(definitions.equipableItemSets ?? {}).flatMap(
     (set) =>
       set.setPerks?.flatMap((perk) =>
         perk.sandboxPerkHash ? [perk.sandboxPerkHash] : [],
       ) ?? [],
   );
-  definitions.sandboxPerks = rows("SandboxPerk", perks);
-  return definitions;
+  const sandboxPerks: DestinyDefinitionBundle["sandboxPerks"] = rows(
+    "SandboxPerk",
+    [...new Set(perks)],
+  );
+  return (inventoryItems: DestinyDefinitionBundle["inventoryItems"]) => {
+    const result = { ...definitions, inventoryItems };
+    const groups = new Set<number>();
+    for (const item of Object.values(inventoryItems)) {
+      const group = item.stats?.statGroupHash;
+      if (group) groups.add(group);
+    }
+    if (groups.size) result.statGroups = rows("StatGroup", [...groups]);
+    result.sandboxPerks = sandboxPerks;
+    return result;
+  };
 }
 
 async function worldIndex(apiKey: string) {
