@@ -311,7 +311,7 @@ function ArtifactTab({ board, setTab }: PlannerProps & { board: Board }) {
       : narrow
         ? undefined
         : board.evaluation.artifact?.tiers[0]?.perks[0]?.hash;
-  const detail = shown && (
+  const detail = !board.lastKnownOnly && shown && (
     <PerkDetail
       board={board}
       hash={shown}
@@ -321,7 +321,9 @@ function ArtifactTab({ board, setTab }: PlannerProps & { board: Board }) {
   return (
     <div className="ability-columns">
       <div className="ability-board">
-        <Problems board={board} tab="artifact" go={setTab} />
+        {!board.lastKnownOnly && (
+          <Problems board={board} tab="artifact" go={setTab} />
+        )}
         <ArtifactBoard
           board={board}
           selected={shown}
@@ -377,7 +379,13 @@ export function AbilityPlanner(props: PlannerProps) {
   }, [tab]);
   const tabs: [AbilityTab, string, ReactNode][] = [
     ["subclass", "Subclass", null],
-    ["artifact", "Artifact", evaluation?.artifact?.pointsUsed || null],
+    [
+      "artifact",
+      "Artifact",
+      board?.lastKnownOnly
+        ? board.lastKnown?.active.perkHashes.length || null
+        : evaluation?.artifact?.pointsUsed || null,
+    ],
     ["advice", "Advice", recs.length || null],
     ["stats", "Stats", null],
   ];
@@ -528,7 +536,7 @@ export function AbilityPlanner(props: PlannerProps) {
                           ? "The ability catalog (snapshot " +
                             snapshot +
                             ") is from another game version than your gear, so your equipped setup can’t be checked."
-                          : "Your equipped aspects and fragments couldn’t be verified. This plan starts from the game’s defaults, not from your setup."}
+                          : "Your equipped aspects and fragments couldn’t be verified. Readable choices are shown where available. Refresh before using planned totals."}
                   </p>
                 )}
                 {tab === "subclass" ? (
@@ -564,7 +572,10 @@ export function AbilityPlanner(props: PlannerProps) {
               <span
                 data-bad={(evaluation.artifact.remaining ?? 0) < 0 || undefined}
               >
-                Artifact {pointsText(evaluation.artifact)}
+                Artifact{" "}
+                {board?.lastKnownOnly
+                  ? "unverified"
+                  : pointsText(evaluation.artifact)}
               </span>
             )}
             {evaluation && (

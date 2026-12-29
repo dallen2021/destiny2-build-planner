@@ -75,6 +75,7 @@ function read(
   state = 4,
   disabled: boolean | "component" = false,
   isAdept = false,
+  progress?: number,
 ) {
   const definitions: DestinyDefinitionBundle = {
     inventoryItems: {
@@ -109,6 +110,13 @@ function read(
     },
   };
   plugs.forEach((p, i) => (definitions.inventoryItems[10 + i] = p));
+  if (progress)
+    definitions.inventoryItems[progress] = plug(
+      "Enhancement",
+      {},
+      "crafting.plugs.weapons.mods.enhancers",
+      { [range]: 10 },
+    );
   const item = normalizeDestinyInventory(
     {
       profileInventory: {
@@ -136,11 +144,16 @@ function read(
           disabled: disabled === "component",
           data: {
             7: {
-              sockets: plugs.map((_, i) => ({
-                plugHash: 10 + i,
-                isEnabled: disabled !== true,
-                isVisible: true,
-              })),
+              sockets: [
+                ...(progress
+                  ? [{ plugHash: progress, isVisible: false, isEnabled: true }]
+                  : []),
+                ...plugs.map((_, i) => ({
+                  plugHash: 10 + i,
+                  isEnabled: disabled !== true,
+                  isVisible: true,
+                })),
+              ],
             },
           },
         },
@@ -150,6 +163,7 @@ function read(
     "planner",
   ).weapons[0];
   return {
+    state: item.state,
     values: Object.fromEntries(item.stats.map((s) => [s.hash, s.value])),
     stat: (h: number) => item.stats.find((s) => s.hash === h)!,
   };
@@ -338,11 +352,146 @@ it("explains a tiered crafted intrinsic only when the reported stats corroborate
   expect(result.values).toEqual(report);
   expect(result.stat(handling).sources).toEqual([[0, 15]]);
   expect(result.stat(range).sources).toEqual([[0, 5]]);
-  const unresolved = read(base, { [range]: 42 }, [frame], 5, 8);
-  expect(unresolved.stat(range).value).toBe(42);
+  expect(read(base, { [range]: 42 }, [frame], 5, 8).stat(range)).toMatchObject({
+    value: 45,
+    reported: 42,
+    intrinsicBonus: 3,
+  });
+  const unresolved = read(base, { [range]: 41 }, [frame], 5, 8);
+  expect(unresolved.stat(range).value).toBe(41);
   expect(unresolved.stat(range).sources).toBeUndefined();
   expect(
     read(base, report, [frame], 5, 8, false, true).stat(range).sources,
   ).toBeUndefined();
   expect(read(base, report, [frame], 5, 0).stat(range).sources).toBeUndefined();
+});
+
+it("rebuilds tiered frame timing, secondary stats and capped values once", () => {
+  const bow = plug("Precision Frame", { [draw]: 10 }, "intrinsics", {
+    [accuracy]: 2,
+    [stability]: 2,
+    [handling]: 2,
+    [reload]: 2,
+  });
+  const base = {
+    [draw]: 86,
+    [accuracy]: 67,
+    [stability]: 43,
+    [handling]: 70,
+    [reload]: 50,
+  };
+  const report = {
+    [draw]: 546,
+    [accuracy]: 69,
+    [stability]: 45,
+    [handling]: 72,
+    [reload]: 52,
+  };
+  const result = read(base, report, [bow], 4, 8);
+  expect(result.values).toEqual({
+    [draw]: 533,
+    [accuracy]: 71,
+    [stability]: 47,
+    [handling]: 74,
+    [reload]: 54,
+  });
+  expect(read(base, result.values, [bow], 4, 8).values).toEqual(result.values);
+  // Effective investments include the other installed perks. Charge Time
+  // and Blast Radius respectively are outside these secondary comparisons.
+  for (const [primary, hashes, before, after] of [
+    [
+      2961396640,
+      [range, stability, handling, reload],
+      [25, 38, 64, 48],
+      [28, 41, 67, 51],
+    ],
+    [
+      blast,
+      [velocity, stability, handling, reload],
+      [99, 18, 68, 77],
+      [100, 21, 71, 80],
+    ],
+  ] as const) {
+    const values = (v: readonly number[]) =>
+      Object.fromEntries(hashes.map((h, i) => [h, v[i]]));
+    const frame = plug(
+      "Frame",
+      { [primary]: 10 },
+      "intrinsics",
+      values([2, 2, 2, 2]),
+    );
+    expect(
+      read(values(before.map((n) => n - 2)), values(before), [frame], 5, 8)
+        .values,
+    ).toEqual(values(after));
+  }
+});
+
+it("uses installed enhancement progress on Adept secondaries, independent of level", () => {
+  const frame = plug("Heavy Burst", { [reload]: 10 }, "intrinsics", {
+    [range]: 2,
+    [handling]: 2,
+    [stability]: 2,
+  });
+  const plugs = [frame, plug("Adept Range", { [range]: 10 })];
+  const gun = (progress?: number, tier?: number) =>
+    read(
+      { [range]: 56, [handling]: 39, [stability]: 39, [reload]: 40 },
+      { [range]: 68, [handling]: 41, [stability]: 41, [reload]: 50 },
+      plugs,
+      tier ?? null,
+      8,
+      false,
+      true,
+      progress,
+    );
+  expect(gun().stat(range).value).toBe(68);
+  expect(gun(2728416798).stat(range).value).toBe(69);
+  const result = gun(2728416796);
+  expect(result.state).toMatchObject({ enhanced: true, enhancementTier: 3 });
+  expect(result.stat(range)).toMatchObject({
+    value: 70,
+    reported: 68,
+    intrinsicBonus: 2,
+    sources: [
+      [1, 4],
+      [2, 10],
+    ],
+  });
+  expect(result.values).toEqual({
+    [range]: 70,
+    [handling]: 43,
+    [stability]: 43,
+    [reload]: 50,
+  });
+  expect(gun(2728416796, 5).stat(range).value).toBe(73);
+  const glaive = plug("Aggressive Glaive", { [1842278586]: 10 }, "intrinsics", {
+    [range]: 2,
+    [handling]: 2,
+    [reload]: 2,
+  });
+  expect(
+    read(
+      { [range]: 81, [handling]: 52, [reload]: 53 },
+      {
+        [range]: 83,
+        [handling]: 54,
+        [reload]: 55,
+        3555269338: 0,
+        2715839340: 0,
+      },
+      [glaive],
+      null,
+      8,
+      false,
+      true,
+      2728416796,
+    ).values,
+  ).toEqual({
+    [range]: 85,
+    [handling]: 56,
+    [reload]: 57,
+    3555269338: 0,
+    2715839340: 0,
+  });
 });

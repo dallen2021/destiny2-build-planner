@@ -123,14 +123,18 @@ function CurrentPicks({ board, label }: { board: Board; label: string }) {
 // Keep the last verified equipment readable even when opening a different
 // saved artifact. Inspecting it must never replace the draft.
 function SyncedArtifact({ board }: { board: Board }) {
-  const progress = board.context.artifactProgress;
+  const progress = board.context.artifactProgress ?? board.lastKnown;
   if (!progress) return null;
   const { active, artifactPoints } = progress;
   const definition = artifactByHash(active.artifactHash);
   if (!definition) return null;
   const socketed = !!socketLayout(definition.hash);
   const perks = definition.tiers.flatMap((tier) => tier.perks);
-  const label = socketed ? "Equipped artifact" : "Synced legacy unlocks";
+  const label = board.lastKnown
+    ? "Last known artifact · unverified"
+    : socketed
+      ? "Equipped artifact"
+      : "Synced legacy unlocks";
   return (
     <section className="synced-artifact" aria-label={label}>
       <div>
@@ -178,6 +182,13 @@ export function ArtifactBoard({
   const progress = board.context.artifactProgress;
   const definition = preview && artifactByHash(preview.artifactHash);
   const layout = preview && socketLayout(preview.artifactHash);
+  if (board.lastKnownOnly)
+    return (
+      <div className="artifact-board">
+        <SyncedArtifact board={board} />
+        <p>Refresh to verify these picks before editing the artifact.</p>
+      </div>
+    );
   if (!preview || !definition)
     return (
       <div className="artifact-board">
@@ -220,7 +231,7 @@ export function ArtifactBoard({
     manual && slots && board.points != null && board.points > slots.length;
   return (
     <div className="artifact-board">
-      {differs && <SyncedArtifact board={board} />}
+      {(differs || board.lastKnown) && <SyncedArtifact board={board} />}
       <div className="artifact-mode">
         <div>
           <b>
@@ -571,12 +582,14 @@ export function PerkDetail({
                   : "No link with this build found."}
         </p>
       )}
-      <Effects
-        board={board}
-        edits={[edit]}
-        next={next}
-        after={evaluatePlan(next, board.context)}
-      />
+      {!why && (
+        <Effects
+          board={board}
+          edits={[edit]}
+          next={next}
+          after={evaluatePlan(next, board.context)}
+        />
+      )}
       {why ? (
         <p className="why">{why}</p>
       ) : (

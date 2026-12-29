@@ -246,7 +246,9 @@ export const Face = memo(function Face({
             <Season item={item} />
             <Tier item={item} />
             <GameImage path={frameOf(item)?.icon} className="tile-frame" lazy />
-            {crafted && <Hammer className="tile-crafted" size={12} />}
+            {crafted && !item.state.enhanced && (
+              <Hammer className="tile-crafted" size={12} />
+            )}
           </>
         )}
         {(pinned || excluded || locked || worn) && (

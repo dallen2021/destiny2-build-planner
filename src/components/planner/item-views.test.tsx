@@ -8,7 +8,7 @@ import { STATS, type Draft, type Item, type Mod } from "@/lib/planner/model";
 import { SAMPLE } from "@/lib/planner/sample";
 import { Inspector } from "./inspection";
 import { ItemPopup } from "./item-popup";
-import { Comparison, energyOf } from "./item-stats";
+import { Bar, Comparison, energyOf } from "./item-stats";
 import { Planner } from "./planner";
 
 vi.mock("./stage3d", () => ({ Stage3D: () => null }));
@@ -676,4 +676,22 @@ it("gives the focus back to the item when the full page closes", async () => {
   await wait();
   expect(document.querySelector(".item-screen")).toBeNull();
   expect(document.activeElement).toBe(tile);
+});
+
+it("distinguishes installed armor contributions without coloring a changed preview as equipped", async () => {
+  const stat = {
+    ...armor.stats[0],
+    display: "bar" as const,
+    maximum: 40,
+    value: 16,
+  };
+  const armorParts = { base: 5, mods: 5, tuning: 1, rest: 5 };
+  await render(<Bar stat={stat} armorParts={armorParts} />);
+  expect(all(".gauge .bonus").map((s) => s.dataset.source)).toEqual([
+    "mod",
+    "tuning",
+    "masterwork",
+  ]);
+  await render(<Bar stat={stat} armorParts={armorParts} baseline={11} />);
+  expect(all(".gauge [data-source]")).toHaveLength(0);
 });

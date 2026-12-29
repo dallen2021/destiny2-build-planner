@@ -100,7 +100,7 @@ export function copyNotes(copies: Item[], tags: ItemTagMap = {}): CopyNotes {
     { label: "Tier", values: copies.map((i) => text(i.gearTier)) },
     state("Locked", (i) => i.state.locked),
     state("Masterworked", (i) => i.state.masterworked),
-    state("Crafted", (i) => i.state.crafted),
+    state("Crafted", (i) => i.state.crafted && !i.state.enhanced),
     state("Enhanced", (i) => i.state.enhanced),
     { label: "Element", values: copies.map((i) => i.damageType.name) },
     {

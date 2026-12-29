@@ -701,7 +701,7 @@ export function Inventory({
             data-rarity={i.rarity?.toLowerCase()}
             data-kind={i.kind}
             data-masterwork={i.state.masterworked || undefined}
-            data-crafted={i.state.crafted || undefined}
+            data-crafted={(i.state.crafted && !i.state.enhanced) || undefined}
           >
             <Face
               item={i}

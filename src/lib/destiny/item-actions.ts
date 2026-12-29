@@ -233,6 +233,7 @@ export function planGearAction({
     return failure("missing");
   const slot = item.slot.hash;
   if (
+    item.state.displayOnly ||
     (item.kind !== "armor" && item.kind !== "weapon") ||
     slot == null ||
     !isGearBucketHash(slot) ||

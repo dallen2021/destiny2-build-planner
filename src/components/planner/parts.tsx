@@ -140,7 +140,7 @@ export function Icon({
                   <Pencil size={11} strokeWidth={3} />
                 </span>
               )}
-              {crafted && (
+              {crafted && !enhanced && (
                 <span role="img" aria-label="Crafted">
                   <Hammer size={11} />
                 </span>

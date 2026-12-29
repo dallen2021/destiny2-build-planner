@@ -1,4 +1,4 @@
-import { weaponContributions } from "../planner/weapon-contributions";
+import { installedEnhancementTier, weaponContributions } from "../planner/weapon-contributions";
 import { gameLoadouts, type GameLoadout } from "./loadout-read";
 import { installedTracker } from "./tracker";
 import type { ItemActionsState } from "./action-contract";
@@ -98,6 +98,7 @@ export type DestinyStatDefinition = {
 };
 
 export type DestinyInventoryBucketDefinition = {
+  enabled?: boolean;
   bucketOrder?: number;
   category?: number;
   displayProperties?: DestinyDisplayProperties;
@@ -272,6 +273,7 @@ export type NormalizedStat = {
   /** Installed socket index and its signed marginal display points. */
   sources?: [number,number][];
   tierBonus?: number;
+  intrinsicBonus?: number;
   reported?: number;
   capped?: boolean;
   description?: string;
@@ -318,6 +320,7 @@ export type ItemKind =
 export type NormalizedItemKind = ItemKind;
 
 export type NormalizedBucket = {
+  disabled?: true;
   hash: number | null;
   name: string;
   scope: "character" | "account" | "unknown";
@@ -380,11 +383,13 @@ export type NormalizedItemState = {
   canEquip: boolean;
   cannotEquipReason?: number;
   notEquippable?: true;
+  displayOnly?: true;
   missingEquipUnlock?: true;
   canTransfer: boolean;
   transferStatus?: number;
   crafted: boolean;
   enhanced: boolean;
+  enhancementTier?: number;
   canLock?: boolean;
   locked: boolean;
   masterworked: boolean;
@@ -469,6 +474,7 @@ export type NormalizedArmorItem = NormalizedDestinyItem & { kind: "armor" };
 export type NormalizedWeaponItem = NormalizedDestinyItem & { kind: "weapon" };
 
 export type CurrencySummary = {
+  description?: string;
   icon: string | null;
   itemHash: number;
   name: string;
@@ -680,6 +686,7 @@ function normalizeBucket(
       bucketDefinition?.displayProperties?.name?.trim() ||
       (bucketHash == null ? "Unknown Bucket" : `Bucket ${bucketHash}`),
     scope: getBucketScope(bucketDefinition?.scope),
+    ...(bucketDefinition?.enabled === false ? { disabled: true as const } : {}),
   };
 }
 
@@ -1220,7 +1227,13 @@ function normalizeItemState({
     // Keep the live verdict untouched. A planner evaluating account-level
     // gear also needs to know about explicit restrictions, not the unlock IDs.
     ...(definition.equippable === false ? { notEquippable: true } : {}),
-    ...(instance?.unlockHashesRequiredToEquip?.length
+    // Unlock hashes explain a failed equip check. A contradictory list
+    // cannot override success or an explicit zero reason in the Vault.
+    // Without a reason, retain a denied copy's reported prerequisite.
+    ...(instance?.canEquip !== true &&
+    (instance?.cannotEquipReason == null ||
+      (instance.cannotEquipReason & 4) !== 0) &&
+    instance?.unlockHashesRequiredToEquip?.some((hash) => hash > 0)
       ? { missingEquipUnlock: true }
       : {}),
     canTransfer:
@@ -1360,10 +1373,17 @@ function buildInspectorExtras({
     };
   }
 
+  if (kind === "armor" || kind === "weapon") {
+    const shader = sockets.find(
+      (s) =>
+        s.isEnabled &&
+        categoryIncludes(s, /shader/i) &&
+        !/^(?:Plug \d+|Default Shader|Empty Shader Socket)$/i.test(s.name),
+    );
+    if (shader) extras.shader = { name: shader.name, icon: shader.icon };
+  }
   if (kind === "armor") {
     const intrinsic = findPlugByCategory(sockets, /armor_archetypes/) ?? findPlugByCategory(sockets, /archetype/);
-    const shader = findPlugByCategory(sockets, /shader/);
-    if (shader) extras.shader = { name:shader.name, icon:shader.icon };
     const ornament = findPlugByCategory(sockets, /ornament|skin/);
     if (ornament) extras.ornament = {name:ornament.name, icon:ornament.icon};
     if (intrinsic) {
@@ -1418,7 +1438,15 @@ function normalizeItem({
     : null;
   const bucketHash = getBucketHash(item, definition);
   const bucket = normalizeBucket(bucketHash, definitions);
-  const kind = getItemKind({ bucket, bucketHash, definition });
+  const reportedKind = getItemKind({ bucket, bucketHash, definition });
+  // Festival masks can have item type None in General. Require agreement
+  // from both helmet fields so that cosmetic plugs never become gear.
+  const mask =
+    definition.itemType === 0 &&
+    definition.equippable === true &&
+    definition.inventory?.bucketTypeHash === 3448274439 &&
+    definition.equippingBlock?.equipmentSlotTypeHash === 3448274439;
+  const kind = mask ? "armor" : reportedKind;
   const slotHash = definition.equippingBlock?.equipmentSlotTypeHash ?? definition.inventory?.bucketTypeHash;
   const slot = normalizeSlot(isGearBucketHash(slotHash) ? slotHash! : bucketHash, bucket, kind, definitions);
   const itemInstanceId = item.itemInstanceId;
@@ -1454,12 +1482,22 @@ function normalizeItem({
     stat.linear=!!info.displayInterpolation?.length&&info.displayInterpolation.every(p=>p.value===p.weight);
   }
   const state = normalizeItemState({ definition, instance, item });
+  if (mask && reportedKind !== "armor") state.displayOnly = true;
   if (kind === "weapon") {
+    const enhancementTier = installedEnhancementTier(sockets);
+    if (enhancementTier) {
+      state.enhanced = true;
+      state.enhancementTier = enhancementTier;
+    }
     weaponContributions(
       stats, definition, definitions, sockets, state, instance?.gearTier ?? null,
     );
     // A value clamped to zero may become positive after the masterwork.
-    if (stats.some((s) => s.value === 0)) stats = stats.filter((s) => s.value !== 0);
+    // Preserve explicitly reported zero Zoom and Recoil Direction on glaives.
+    if (stats.some((s) => s.value === 0))
+      stats = stats.filter(
+        (s) => s.value !== 0 || s.hash === 3555269338 || s.hash === 2715839340,
+      );
   }
   if (kind === "armor") {
     applyArmorStatBases({ definitions, sockets, stats });
@@ -1562,6 +1600,7 @@ function normalizeCurrency(
     icon: definition.displayProperties?.icon ?? null,
     itemHash: item.itemHash,
     name: definition.displayProperties?.name ?? `Currency ${item.itemHash}`,
+    description: definition.displayProperties?.description?.trim() || definition.flavorText?.trim() || undefined,
     quantity: item.quantity ?? 0,
   };
 }

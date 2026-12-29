@@ -330,6 +330,19 @@ describe("the subclass editor", () => {
     expect(document.activeElement!.textContent).toContain("Healing Grenade");
   });
 
+  it("keeps observed choices visible when a different socket cannot be verified", async () => {
+    const partial = subclass(gunslinger, hunter, [
+      "Healing Grenade",
+      ...fiveFragments,
+    ]);
+    partial.sockets = partial.sockets.filter((s) => s.index !== 3);
+    await start(wearing(partial));
+    expect(screen()).toContain("couldn’t be verified");
+    expect(button(/^Grenade/).textContent).toContain("Healing Grenade");
+    expect(screen()).toContain("Ember of Ashes");
+    expect(stat("Health")).toBe("–");
+  });
+
   it("doesn't call unverified abilities equipped", async () => {
     await start(wearing(subclass(gunslinger, hunter, [], false)));
     expect(screen()).toContain("couldn’t be verified");
@@ -1368,6 +1381,9 @@ describe("socketed artifact budgets", () => {
     expect(screen()).toContain("7 / 7 planned");
     expect(document.querySelectorAll(".tier li[data-picked]")).toHaveLength(7);
     expect(button(new RegExp("^Pick " + a[2].name)).ariaDisabled).toBe("true");
+    await press(new RegExp("^Pick " + a[2].name));
+    expect(screen()).not.toContain("8 perks picked with 7 points");
+    expect(document.querySelectorAll(".tier li[data-picked]")).toHaveLength(7);
     await press("Remove " + a[0].name);
     expect(button(new RegExp("^Pick " + c[2].name)).ariaDisabled).toBe("true");
     expect(button("Pick " + a[2].name).ariaDisabled).toBeNull();
@@ -1457,6 +1473,27 @@ describe("socketed artifact budgets", () => {
     expect(document.querySelector(".synced-artifact")).toBeNull();
     expect(screen()).toContain("Budget unknown");
     expect(document.querySelectorAll(".tier li[data-picked]")).toHaveLength(0);
+  });
+  it("shows the accepted artifact read-only after rejecting an older response", async () => {
+    mintedAt = "2026-10-20T10:10:50Z";
+    progress = reportedArtifact(3, firstPerk.hash);
+    await start(worn());
+    await back();
+    mintedAt = "2026-10-20T10:10:49Z";
+    progress = reportedArtifact(1);
+    await refresh(worn());
+    await press(/^Subclass · /);
+    await tab("Artifact");
+    expect(text(".synced-artifact")).toContain(
+      "Last known artifact · unverified",
+    );
+    expect(text(".synced-artifact")).toContain(firstPerk.name);
+    expect(text(".synced-artifact")).toContain("1 / 3");
+    expect(screen()).not.toContain("Manual simulation");
+    expect(
+      document.querySelector(".artifact-board button, .perk-detail"),
+    ).toBeNull();
+    expect(kept()).toBeNull();
   });
   it("flags repeated snapshots and rejects older budgets without losing edited picks", async () => {
     mintedAt = "2026-10-20T10:10:50Z";

@@ -10,7 +10,9 @@ import { materialCounts } from "./materials";
 import { itemSpace } from "./item-space";
 import { gearPower } from "./power";
 import { SAMPLE } from "../planner/sample";
-import { SLOTS, WEAPONS } from "../planner/model";
+import { armorHashes, equippedFonts } from "../planner/gear";
+import { armorPool } from "../planner/armor-pool";
+import { baseDraft, SLOTS, WEAPONS } from "../planner/model";
 
 const vault = 138197802,
   account = 1469714392;
@@ -463,4 +465,188 @@ it("omits unavailable plug pools from the planner lookup without dropping instal
   profile.itemComponents!.sockets!.disabled = true;
   expect(lookup()).toEqual([1]);
   expect(read()).toEqual([]);
+});
+
+it.each([0, 1, 2] as const)(
+  "keeps worn gear and eligible alternatives for class %i without granting live equip",
+  (classType) => {
+    const hero = { ...SAMPLE.characters[0], classType };
+    const slots = [
+      1498876634, 2465295065, 953998645, 3448274439, 3551918588, 14239492,
+      20886954, 1585787867,
+    ];
+    const definitions = slots.map((slot, i) => ({
+      ...item("Gear", slot, i < 3 ? 3 : 2),
+      classType: i < 3 ? (3 as const) : classType,
+      equippable: true,
+    }));
+    const gear = (prefix: string) =>
+      slots.map((bucketHash, i) => ({
+        itemInstanceId: prefix + i,
+        itemHash: i + 1,
+        bucketHash: prefix === "vault" ? vault : bucketHash,
+      }));
+    const worn = gear("worn"),
+      carried = gear("bag"),
+      stored = gear("vault");
+    const copies = [...worn, ...carried, ...stored];
+    const stats = Object.fromEntries(
+      armorHashes.map((h) => [h, { value: 12 }]),
+    );
+    const { items } = normalize(
+      {
+        characterEquipment: { data: { [hero.id]: { items: worn } } },
+        characterInventories: { data: { [hero.id]: { items: carried } } },
+        profileInventory: { data: { items: stored } },
+        itemComponents: {
+          instances: {
+            data: Object.fromEntries(
+              copies.map(({ itemInstanceId: id }) => [
+                id,
+                {
+                  canEquip: id.startsWith("bag"),
+                  cannotEquipReason: id.startsWith("worn") ? 4 : 0,
+                  unlockHashesRequiredToEquip: [123],
+                  primaryStat: { value: id.startsWith("vault") ? 550 : 500 },
+                },
+              ]),
+            ),
+          },
+          stats: {
+            data: Object.fromEntries(
+              copies.map(({ itemInstanceId: id }) => [id, { stats }]),
+            ),
+          },
+        },
+      },
+      {
+        inventoryItems: Object.fromEntries(
+          definitions.map((d, i) => [i + 1, d]),
+        ),
+      },
+      "planner",
+    );
+    expect(
+      gearPower(
+        items.filter((i) => i.isEquipped),
+        hero,
+      ).power,
+    ).toBe(500);
+    expect(gearPower(items, hero).power).toBe(550);
+    expect(gearPower(items).power).toBe(550);
+    expect(items.find((i) => i.location === "vault")?.state.canEquip).toBe(
+      false,
+    );
+    const pool = armorPool({
+      items,
+      character: hero.id,
+      cls: classType,
+      draft: baseDraft(items, hero),
+      excluded: [],
+      offset: armorHashes.map(() => 0),
+    });
+    expect(pool.rows.filter((row) => !row.reason)).toHaveLength(15);
+  },
+);
+
+it("places type-None wearable masks in Helmets, keeps ornaments separate and refuses actions on newly listed copies", async () => {
+  const { planGearAction } = await import("./item-actions");
+  const hero = { ...SAMPLE.characters[0], id: "1" };
+  const helmet = 3448274439;
+  const mask = {
+    ...item("Mask", helmet, 0),
+    equippable: true,
+    equippingBlock: { equipmentSlotTypeHash: helmet },
+  };
+  const { items } = normalize(
+    {
+      profileInventory: {
+        data: {
+          items: Array.from({ length: 12 }, (_, n) => ({
+            itemHash: n === 11 ? 2 : 1,
+            itemInstanceId: String(n + 15),
+            bucketHash: vault,
+          })),
+        },
+      },
+    },
+    { inventoryItems: { 1: mask, 2: item("Mask ornament", 3313201758, 19) } },
+    "planner",
+  );
+  expect(
+    items.filter((i) => i.kind === "armor" && i.slotName === "Helmet"),
+  ).toHaveLength(11);
+  expect(items.at(-1)?.kind).toBe("mod");
+  expect(
+    planGearAction({
+      data: {
+        characters: [hero],
+        items,
+        itemActions: "ready",
+        membershipId: "9",
+        partial: false,
+      },
+      itemId: "15",
+      target: { location: "carried", characterId: hero.id },
+    }).ok,
+  ).toBe(false);
+});
+
+it("uses the installed weapon shader and definition text, and flags disabled resource buckets", () => {
+  const profile: DestinyProfileResponse = {
+    profileCurrencies: { data: { items: [{ itemHash: 4, quantity: 20 }] } },
+    profileInventory: {
+      data: {
+        items: [
+          { itemHash: 1, itemInstanceId: "1", bucketHash: vault },
+          { itemHash: 3, bucketHash: 2422292810 },
+        ],
+      },
+    },
+    itemComponents: {
+      sockets: { data: { 1: { sockets: [{ plugHash: 2, isEnabled: true }] } } },
+    },
+  };
+  const data = normalize(
+    profile,
+    {
+      buckets: { 2422292810: { scope: 1, enabled: false } },
+      inventoryItems: {
+        1: item("Gun", 1498876634, 3),
+        2: {
+          displayProperties: { name: "Becquerelled" },
+          plug: { plugCategoryIdentifier: "shader" },
+        },
+        3: item("Resource", 2422292810, 9),
+        4: {
+          displayProperties: {
+            name: "Glimmer",
+            description: "Upgrade equipment.",
+          },
+        },
+      },
+    },
+    "planner",
+  );
+  expect(data.weapons[0].inspector?.shader?.name).toBe("Becquerelled");
+  expect(data.items.find((i) => i.itemHash === 3)?.bucket.disabled).toBe(true);
+  expect(data.currencies[0].description).toBe("Upgrade equipment.");
+});
+
+it("previews Armor Charge using only enabled Fonts on worn armor", () => {
+  const armor = SAMPLE.items.find((i) => i.kind === "armor" && i.isEquipped)!;
+  const sockets = [
+    1781551382, 1255614814, 1130820873, 1130820873, 1130820873, 686455429,
+  ].map((plugHash, index) => ({
+    ...armor.sockets[0],
+    index,
+    plugHash,
+    isEnabled: index !== 5,
+  }));
+  expect(
+    equippedFonts([
+      { ...armor, sockets },
+      { ...armor, sockets, isEquipped: false },
+    ]).map((s) => s.bonus),
+  ).toEqual([0, 0, 0, 40, 50, 0]);
 });

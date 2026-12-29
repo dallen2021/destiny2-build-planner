@@ -120,35 +120,58 @@ export function checkSockets(sub: Subclass, sockets: AbilityPlan["sockets"]) {
   };
 }
 
-// Require explicit socket data, including empties. A trimmed inventory response
-// or a disabled selection cannot establish a trustworthy zero baseline.
-export function readEquippedSubclass(
+// Read by socket index. An omitted unused fragment slot must not erase
+// observed abilities. Only a proven baseline may contribute a stat delta.
+export function observedSubclass(
   item: EquippedSnapshot["item"],
   manifestVersion: string,
-): AbilityPlan | null {
+) {
   const sub = catalog.subclasses[item.itemHash];
   if (
     !sub ||
     item.classType !== sub.classType ||
     !item.isEquipped ||
     item.bucketHash !== 3284755031 ||
-    manifestVersion !== catalog.version
+    manifestVersion !== catalog.version ||
+    !Array.isArray(item.sockets)
   )
     return null;
   const plan = createPlan(item.itemHash);
   plan.sockets = {};
-  if (!Array.isArray(item.sockets) || item.sockets.length !== sub.sockets.length)
-    return null;
   const byIndex = new Map(item.sockets.map((s) => [s.index, s]));
+  if (byIndex.size !== item.sockets.length) return null;
+  let complete = true;
+  let missingFragment = false;
   for (const s of sub.sockets) {
     const current = byIndex.get(s.index);
-    if (!current) return null;
-    if (s.empty.includes(current.plugHash)) continue;
-    if (current.isEnabled !== true || !s.choices.includes(current.plugHash))
-      return null;
-    plan.sockets[s.index] = current.plugHash;
+    byIndex.delete(s.index);
+    if (!current?.plugHash) {
+      if (s.role === "fragment") missingFragment = true;
+      else complete = false;
+    } else if (!s.empty.includes(current.plugHash)) {
+      if (current.isEnabled === true && s.choices.includes(current.plugHash))
+        plan.sockets[s.index] = current.plugHash;
+      else complete = false;
+    }
   }
-  return checkSockets(sub, plan.sockets).issues.length ? null : plan;
+  for (const extra of byIndex.values()) {
+    if (extra.plugHash) complete = false;
+  }
+  const checked = checkSockets(sub, plan.sockets);
+  const verified =
+    complete &&
+    !checked.issues.length &&
+    (!missingFragment ||
+      (checked.fragments.used > 0 && checked.fragments.remaining === 0));
+  return { plan, verified };
+}
+
+export function readEquippedSubclass(
+  item: EquippedSnapshot["item"],
+  manifestVersion: string,
+): AbilityPlan | null {
+  const result = observedSubclass(item, manifestVersion);
+  return result?.verified ? result.plan : null;
 }
 
 type Source = {

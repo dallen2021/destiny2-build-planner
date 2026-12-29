@@ -60,9 +60,11 @@ export function Bar({
   stat,
   baseline = stat.value,
   split,
+  armorParts,
 }: {
   stat: Row;
   baseline?: number;
+  armorParts?: ReturnType<typeof bonusOf>;
   // Where the base value ends and the bonuses begin.
   split?: number;
 }) {
@@ -70,6 +72,21 @@ export function Bar({
   if (stat.display === "number" || !max || stat.unsupported) return <span />;
   const value = share(stat.value, max);
   const before = share(baseline, max);
+  const segments =
+    armorParts &&
+    baseline === stat.value &&
+    Math.min(
+      armorParts.base,
+      armorParts.mods,
+      armorParts.tuning,
+      armorParts.rest,
+    ) >= 0
+      ? ([
+          ["mod", armorParts.base, armorParts.mods],
+          ["tuning", armorParts.base + armorParts.mods, armorParts.tuning],
+          ["masterwork", stat.value - armorParts.rest, armorParts.rest],
+        ] as const)
+      : undefined;
   const grow = (n: number) => ({ transform: `scaleX(${n})` });
   return (
     <span className="gauge">
@@ -78,19 +95,37 @@ export function Bar({
         style={grow(Math.max(value, before))}
       />
       <span style={grow(Math.min(value, before))} />
-      {split != null && split < stat.value && (
-        <i
-          className="bonus"
-          style={{
-            left: share(split, max) * 100 + "%",
-            width:
-              Math.max(
-                0,
-                Math.min(value, before) * 100 - share(split, max) * 100,
-              ) + "%",
-          }}
-        />
-      )}
+      {segments
+        ? segments.map(
+            ([source, start, amount]) =>
+              amount > 0 && (
+                <i
+                  key={source}
+                  className="bonus"
+                  data-source={source}
+                  style={{
+                    left: share(start, max) * 100 + "%",
+                    width:
+                      (share(start + amount, max) - share(start, max)) * 100 +
+                      "%",
+                  }}
+                />
+              ),
+          )
+        : split != null &&
+          split < stat.value && (
+            <i
+              className="bonus"
+              style={{
+                left: share(split, max) * 100 + "%",
+                width:
+                  Math.max(
+                    0,
+                    Math.min(value, before) * 100 - share(split, max) * 100,
+                  ) + "%",
+              }}
+            />
+          )}
     </span>
   );
 }
@@ -129,6 +164,7 @@ function Chart({
   stat: Row;
   baseline?: number;
   split?: number;
+  armorParts?: ReturnType<typeof bonusOf>;
 }) {
   return stat.name === "Recoil Direction" && !stat.unsupported ? (
     <Recoil value={stat.value} />
@@ -159,7 +195,9 @@ function contribution(item: Item, s: Row, installed: number) {
     if (n > 0) boost += n;
     const name = /masterwork/.test(socket.category ?? "")
       ? "Masterwork · " + socket.name
-      : socket.name;
+      : socket.category === "intrinsics" && s.intrinsicBonus !== undefined
+        ? "Intrinsic masterwork · " + socket.name
+        : socket.name;
     lines.push(formatDelta(n) + " " + name);
   }
   if (base < 0) return;
@@ -169,6 +207,13 @@ function contribution(item: Item, s: Row, installed: number) {
       base + (s.capped ? " effective base" : " base"),
       ...lines,
       s.tierBonus && "Includes tier " + s.tierBonus + " on this masterwork.",
+      s.intrinsicBonus !== undefined &&
+        (item.state.adept
+          ? "Adept enhancement " + item.state.enhancementTier
+          : "Tier " + item.gearTier + " frame") +
+          " · " +
+          formatDelta(s.intrinsicBonus) +
+          " adjustment before display scaling.",
       s.reported != null &&
         "Bungie reading " + s.reported + " before tier correction.",
       s.capped &&
@@ -297,6 +342,7 @@ export function StatTable({
                 stat={s}
                 baseline={s.was}
                 split={detail?.start ?? part?.base}
+                armorParts={part}
               />
               <b>{reading(s)}</b>
               <Delta amount={s.unsupported ? 0 : s.value - s.was} />

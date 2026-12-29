@@ -328,3 +328,27 @@ describe("stat provenance and target planning", () => {
     }
   });
 });
+
+it("accepts a full Stormcaller with omitted spare sockets and rejects gaps in usable capacity", () => {
+  const plan = withSockets(3168997075, {
+    3: 1232050830,
+    4: 1713935764,
+    5: 1293395728,
+    6: 1293395729,
+    7: 1727069366,
+    8: 1727069367,
+    9: 1727069361,
+    10: 1727069362,
+  });
+  const item = itemFor(plan);
+  item.sockets = item.sockets.slice(0, 11).reverse();
+  expect(readEquippedSubclass(item, db.version)).toEqual(plan);
+  item.sockets.unshift({ ...item.sockets[0], index: 12, plugHash: 0 });
+  expect(readEquippedSubclass(item, db.version)).toEqual(plan);
+  item.sockets.splice(1, 1);
+  expect(readEquippedSubclass(item, db.version)).toBeNull();
+  expect(
+    evaluatePlan(plan, { equipped: { item, manifestVersion: db.version } })
+      .stats?.adjustmentDelta,
+  ).toBeNull();
+});

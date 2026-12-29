@@ -40,6 +40,22 @@ function tiered(plug: DestinyItemDefinition) {
   );
 }
 
+// Installed progress plugs, independent of the gear tier, weapon level and
+// enhanced traits. Conflicting progress is not evidence of a specific tier.
+const enhancementPlugs = new Map([
+  [2728416798, 1],
+  [2728416797, 2],
+  [2728416796, 3],
+]);
+export function installedEnhancementTier(sockets: NormalizedSocket[]) {
+  const installed = sockets.filter(
+    (s) => s.isEnabled && enhancementPlugs.has(s.plugHash),
+  );
+  return installed.length === 1
+    ? enhancementPlugs.get(installed[0].plugHash)
+    : undefined;
+}
+
 export function weaponContributions(
   stats: NormalizedStat[],
   definition: DestinyItemDefinition,
@@ -66,18 +82,22 @@ export function weaponContributions(
     ({ def }) => def.plug?.plugCategoryIdentifier === "intrinsics",
   );
   const frame = frames.length === 1 ? frames[0] : undefined;
-  const crafted =
-    validTier &&
-    state.crafted &&
-    !state.adept &&
+  const enhancement = state.enhancementTier ?? 0;
+  // Some enhanced frames (including Heavy Burst) are labeled simply
+  // "Intrinsic". Check the investment signature rather than the English label.
+  const upgraded =
     !mw.length &&
-    frame?.def.itemTypeDisplayName === "Enhanced Intrinsic" &&
+    (state.crafted || state.enhanced) &&
+    frame &&
     frame.def.investmentStats?.some(
       (s) => !s.isConditionallyActive && s.value === 10,
     ) &&
     frame.def.investmentStats.some(
       (s) => s.isConditionallyActive && s.value === 2,
     );
+  const crafted = upgraded && !state.adept && !!validTier;
+  const adept = upgraded && state.adept && enhancement > 0;
+  const frameAdjustments = new Map<number, number>();
   // Index investments once per weapon. A plug can list a stat more than
   // once, and a conditional entry invalidates only that stat's breakdown.
   const base = new Map<number, number>();
@@ -95,7 +115,10 @@ export function weaponContributions(
   }
   for (const plug of active) {
     const target = eligible && mw[0] === plug;
-    const intrinsic = crafted && frame === plug;
+    const intrinsic = (crafted || adept) && frame === plug;
+    // Enhancement progress contains conditional placeholders for every
+    // possible masterwork. Only the installed frame specifies which apply.
+    if (enhancementPlugs.has(plug.socket.plugHash)) continue;
     for (const { statTypeHash: hash, value, isConditionallyActive } of plug.def
       .investmentStats ?? []) {
       if (hash == null) continue;
@@ -111,10 +134,19 @@ export function weaponContributions(
       if (!value && !target) continue;
       const plugs = deltas.get(hash) ?? new Map<number, number>();
       const index = plug.socket.index;
-      // Tier replaces the conditional secondary +2. The primary +10 remains.
-      const investment = intrinsic && isConditionallyActive ? 0 : value;
-      let delta = (plugs.get(index) ?? 0) + investment;
-      if (intrinsic && !plugs.has(index)) delta += validTier;
+      let delta = (plugs.get(index) ?? 0) + value;
+      if (intrinsic && !plugs.has(index)) {
+        // Crafted frames gain tier on the primary and replace the secondary
+        // +2 with tier. Adepts only change secondary investments, based on
+        // enhancement progress (including the tiered Adept bonus).
+        const extra = adept
+          ? isConditionallyActive
+            ? (enhancement >= 3 ? 2 : 1) + (validTier === 5 ? enhancement : 0)
+            : 0
+          : validTier - (isConditionallyActive ? value : 0);
+        delta += extra;
+        frameAdjustments.set(hash, extra);
+      }
       if (target && !boosted.has(hash)) {
         delta += eligible;
         boosted.add(hash);
@@ -130,7 +162,8 @@ export function weaponContributions(
     if (stat.value === 0 && !base.has(stat.hash)) continue;
     const scale = scales.find((s) => s.statHash === stat.hash);
     if (!scale) continue;
-    const bonus = boosted.has(stat.hash) ? eligible : 0;
+    const intrinsic = frameAdjustments.get(stat.hash);
+    const bonus = boosted.has(stat.hash) ? eligible : (intrinsic ?? 0);
     let raw = base.get(stat.hash) ?? 0;
     for (const delta of plugs.values()) raw += delta;
     // Correct only a reading which exactly matches the independently rebuilt
@@ -146,7 +179,8 @@ export function weaponContributions(
       stat.reported = stat.value;
       stat.value = total;
     }
-    if (bonus) stat.tierBonus = bonus;
+    if (intrinsic !== undefined) stat.intrinsicBonus = intrinsic;
+    else if (bonus) stat.tierBonus = bonus;
     const sources: [number, number][] = [];
     for (const [index, delta] of plugs) {
       // Marginal change at the cap, matching DIM's per-plug comparison.

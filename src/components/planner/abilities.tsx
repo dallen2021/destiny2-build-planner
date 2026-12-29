@@ -4,7 +4,6 @@ import {
   abilityCatalog as catalog,
   evaluatePlan,
   abilitySource,
-  readEquippedSubclass,
   type AbilityContext,
   type AbilityPlan,
   type ArtifactProgress,
@@ -33,6 +32,7 @@ import { Glyph, StatChange, type Board } from "./ability-parts";
 import { AbilityPlanner } from "./ability-planner";
 import { AbilitySummary } from "./ability-summary";
 import { AdviceCard, Problems, topAdvice } from "./build-advice";
+import { observedSubclass } from "@/lib/planner/abilities/subclass";
 import { pointsText } from "./artifact-planner";
 import { order } from "@/lib/planner/gear";
 
@@ -45,6 +45,7 @@ type Kit = {
   manifestVersion: string;
   // The artifact as Bungie reported it. Never part of a saved plan.
   progress?: ArtifactProgress;
+  lastKnown?: ArtifactProgress;
   syncNote?: string;
   gear: Item[];
   mods: Draft["mods"];
@@ -79,24 +80,30 @@ function useSetup({
   mods,
   state = untouched,
 }: Kit) {
+  const observed = useMemo(
+    () => item && observedSubclass(item, manifestVersion),
+    [item, manifestVersion],
+  );
   const equipped = useMemo(() => {
-    const plan = item && readEquippedSubclass(item, manifestVersion);
+    const plan = observed?.verified && observed.plan;
     return plan
       ? withArtifact(progress ? { ...plan, artifact: progress.active } : plan)
       : null;
-  }, [item, manifestVersion, progress]);
+  }, [observed, progress]);
   const start = useMemo((): Setup | null => {
     if (equipped) return { plan: equipped };
     const known = item && catalog.subclasses[item.itemHash];
     return known && known.classType === classType
       ? {
           plan: {
-            ...freshPlan(known.hash),
+            ...(observed && Object.keys(observed.plan.sockets).length
+              ? withArtifact(observed.plan)
+              : freshPlan(known.hash)),
             ...(progress && { artifact: progress.active }),
           },
         }
       : null;
-  }, [equipped, item, classType, progress]);
+  }, [equipped, item, classType, progress, observed]);
   const setup = useMemo(() => {
     const draft = state.setup;
     if (!draft) return start;
@@ -167,7 +174,7 @@ export function SubclassKit(props: Kit) {
   return (
     <>
       {!props.state?.setup && !equipped && (
-        <span className="kit-note">Showing default abilities</span>
+        <span className="kit-note">Unverified ability plan</span>
       )}
       {groups.map(([name, roles]) => {
         const sockets = sub.sockets.filter((s) =>
@@ -204,7 +211,11 @@ export function SubclassKit(props: Kit) {
           <small>
             Artifact<span className="sr">: </span>
           </small>
-          <span>{pointsText(picked)}</span>
+          <span>
+            {props.lastKnown && !props.state?.setup?.plan.artifact
+              ? "Last known · unverified"
+              : pointsText(picked)}
+          </span>
         </span>
       )}
     </>
@@ -216,6 +227,7 @@ export function Abilities({
   subclass: item,
   manifestVersion,
   progress,
+  lastKnown,
   syncNote,
   gear,
   mods,
@@ -274,6 +286,8 @@ export function Abilities({
       evaluation,
       find,
       syncNote,
+      lastKnown,
+      lastKnownOnly: !!lastKnown && !state.setup?.plan.artifact,
       useCurrent: progress
         ? () =>
             put(
@@ -439,7 +453,10 @@ export function Abilities({
               className="text-link artifact-link"
               onClick={() => open("artifact")}
             >
-              Artifact · {pointsText(evaluation.artifact)}
+              Artifact ·{" "}
+              {board?.lastKnownOnly
+                ? "Last known · unverified"
+                : pointsText(evaluation.artifact)}
               <ChevronRight size={15} aria-hidden="true" />
             </button>
           )}

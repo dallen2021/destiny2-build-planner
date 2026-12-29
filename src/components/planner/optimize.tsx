@@ -559,7 +559,10 @@ export function Goals({
         {abilities.view ?? (
           <p>
             Your equipped subclass
-            <small>Searches count the fragments you have on now.</small>
+            <small>
+              Searches use synced character stats. Planned fragment changes
+              require a verified subclass.
+            </small>
           </p>
         )}
       </section>
