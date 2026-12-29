@@ -41,6 +41,7 @@ export function ExoticPicker({
   const [query, search] = useState("");
   const toggle = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
+  const section = useRef<HTMLElement>(null);
   const list = useId();
   // It opens below its button, which can be near the foot of a short dialog.
   useEffect(() => {
@@ -51,6 +52,15 @@ export function ExoticPicker({
     if (box.current?.contains(document.activeElement)) toggle.current?.focus();
     show(false);
   });
+  // It covers the fields below, so it closes once the player moves on to those.
+  useEffect(() => {
+    if (!open) return;
+    const press = (e: PointerEvent) => {
+      if (!section.current?.contains(e.target as Node)) show(false);
+    };
+    document.addEventListener("pointerdown", press);
+    return () => document.removeEventListener("pointerdown", press);
+  }, [open]);
   const chosen = exotics.find((e) => e.itemHash === value);
   const missing = value !== undefined && !chosen;
   const found = exotics
@@ -68,6 +78,17 @@ export function ExoticPicker({
   }
   return (
     <section
+      ref={section}
+      onBlur={(e) => {
+        // Tab leaves through the list, or goes up from the button, where the list
+        // hides nothing. Nothing gets the focus when the whole window loses it.
+        if (
+          e.target !== toggle.current &&
+          e.relatedTarget &&
+          !e.currentTarget.contains(e.relatedTarget)
+        )
+          show(false);
+      }}
       className="exotic-pick"
       aria-label="Required Exotic"
       data-chosen={value !== undefined || undefined}

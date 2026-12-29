@@ -292,6 +292,12 @@
     padding: 4px 0;
   }
 }
+/* On a phone held sideways the list ends above the buttons. */
+@media (max-height: 480px) {
+  .planner .exotic-pick .exotic-list > .quiet {
+    display: none;
+  }
+}
 /* Labels go above, so names keep one line. */
 @media (max-width: 620px) {
   .planner .planner-modal:has(.exotic-pick[data-chosen]) {

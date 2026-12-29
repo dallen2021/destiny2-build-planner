@@ -7,7 +7,11 @@ import {
   RefreshCw,
   Sparkles,
 } from "lucide-react";
-import { armorPool, resolveArmorMatch } from "@/lib/planner/armor-pool";
+import {
+  armorPool,
+  resolveArmorMatch,
+  type ArmorCandidate,
+} from "@/lib/planner/armor-pool";
 import { abilitySearchStatus } from "@/lib/planner/abilities/search-status";
 import {
   searchBlocked,
@@ -64,6 +68,7 @@ import {
 import {
   activeBonuses,
   bonusesKnown,
+  exoticIn,
   headlines,
   tradeOffs,
   type TradeOffs,
@@ -369,6 +374,9 @@ export function Goals({
     [ask, plan, goal.exoticHash, needs],
   );
   const pool = useMemo(() => armorPool(search), [search]);
+  // Weapons can be pinned or excluded too, but don't limit an armor search.
+  const armorId = (id: string) =>
+    !items.some((i) => i.id === id && i.kind === "weapon");
   return (
     <>
       {refused && reason}
@@ -381,10 +389,20 @@ export function Goals({
         value={goal.exoticHash}
         onChange={(exoticHash) => set({ ...goal, exoticHash })}
       />
-      <PieceLimit name="Pinned" ids={goal.pins} items={search.items}>
-        {!goal.excluded.length && fromDetails}
+      <PieceLimit
+        name="Pinned"
+        ids={goal.pins.filter(armorId)}
+        items={search.items}
+        partial={partial}
+      >
+        {!goal.excluded.some(armorId) && fromDetails}
       </PieceLimit>
-      <PieceLimit name="Excluded" ids={goal.excluded} items={search.items}>
+      <PieceLimit
+        name="Excluded"
+        ids={goal.excluded.filter(armorId)}
+        items={search.items}
+        partial={partial}
+      >
         {fromDetails}
       </PieceLimit>
       <section className="goal-abilities" aria-label="Abilities">
@@ -644,11 +662,13 @@ function PieceLimit({
   name,
   ids,
   items,
+  partial,
   children,
 }: {
   name: string;
   ids: string[];
   items: Item[];
+  partial: boolean;
   children: ReactNode;
 }) {
   if (!ids.length) return null;
@@ -667,7 +687,11 @@ function PieceLimit({
             </li>
           ))}
           {rest > 0 && <li>and {rest} more</li>}
-          {gone > 0 && <li className="gold">{gone} not in your inventory</li>}
+          {gone > 0 && (
+            <li className="gold">
+              {gone} not {partial ? "found in this sync" : "in your inventory"}
+            </li>
+          )}
         </ul>
         {children}
       </div>
@@ -684,8 +708,11 @@ const goalsFor = (needs: string) => {
   };
 };
 
-const exoticIn = (pieces: { name: string; rarity: string | null }[]) =>
-  pieces.find((p) => p.rarity === "Exotic")?.name;
+const exoticOf = (chosen: ArmorCandidate[]) =>
+  exoticIn(
+    // A Collections roll doesn't come with its perks.
+    chosen.map((c) => (c.roll ? { ...c.roll, id: c.id, sockets: [] } : c.item)),
+  );
 const plural = (n: number, one: string) => n + " " + one + (n === 1 ? "" : "s");
 
 function OptionCards({
@@ -717,16 +744,13 @@ function OptionCards({
       const { chosen, owned, projection } = resolved;
       const changes = owned.map((piece) => pieceChanges(draft, m, piece));
       return {
-        exotic: exoticIn(chosen.map((c) => c.item)),
+        exotic: exoticOf(chosen),
         stats: m.stats,
         estimate: STATS.map((_, i) => unproven(projection.rows, i)),
         sets: bonusesKnown(owned)
           ? activeBonuses(owned).map((b) => b.short)
           : undefined,
-        mods: changes.reduce(
-          (n, c) => n + c.inserts.length + c.replaces.length + c.removes.length,
-          0,
-        ),
+        mods: changes.reduce((n, c) => n + Object.values(c).flat().length, 0),
         fetch: m.moves,
         acquire: chosen.length - owned.length,
         energy: m.energy,
@@ -737,7 +761,9 @@ function OptionCards({
       ? headlines(
           options,
           request.draft,
-          activeBonuses(verified).map((b) => b.short),
+          bonusesKnown(verified, draft.selected)
+            ? activeBonuses(verified).map((b) => b.short)
+            : undefined,
         )
       : [];
   }, [request, matches, baseline, draft, verified]);
@@ -798,16 +824,19 @@ function StatChanges({ list }: { list: TradeOffs["up"] }) {
 function TradeSummary({
   trade,
   swaps,
+  fills,
   preview,
   children,
 }: {
   trade: TradeOffs;
   swaps: number;
+  // Slots the draft has nothing in.
+  fills: number;
   preview: boolean;
   // Pins, mods and gear of the draft that would go.
   children: ReactNode;
 }) {
-  const { down, up, lost, gained, exotic, unknown } = trade;
+  const { down, up, over, lost, gained, exotic, perks, unknown } = trade;
   return (
     <section className="trade" aria-label="Compared with your draft">
       <h3>Compared with your draft</h3>
@@ -820,16 +849,31 @@ function TradeSummary({
             <dd>You lose nothing from your draft.</dd>
           </div>
         ) : (
-          (down.length > 0 || lost.length > 0 || trade.keepsNumbers) && (
-            <div data-kind={trade.keepsNumbers ? "same" : "loss"}>
+          (trade.loses || trade.keepsNumbers) && (
+            <div data-kind={trade.loses ? "loss" : "same"}>
               <dt>You lose</dt>
               <dd>
                 <ul role="list">
-                  {trade.keepsNumbers && <li>No stats or set bonuses</li>}
+                  {!trade.loses && <li>No stats or set bonuses</li>}
+                  {exotic?.from && (
+                    <li>
+                      {exotic.from}
+                      {exotic.to
+                        ? ", swapped for " + exotic.to
+                        : ". No Exotic takes its place"}
+                    </li>
+                  )}
+                  {perks && (
+                    <li>
+                      Your copy of {perks.name} with {perks.from}. The new one
+                      has {perks.to}
+                    </li>
+                  )}
                   <StatChanges list={down} />
                   {lost.map((s) => (
                     <li key={s}>{s}</li>
                   ))}
+                  {children}
                 </ul>
               </dd>
             </div>
@@ -870,6 +914,12 @@ function TradeSummary({
                   </li>
                 )}
                 {!trade.exoticKnown && <li>Your draft’s Exotic</li>}
+                {!trade.perksKnown && (
+                  <li>
+                    Perks. This uses another copy of the same Exotic, and they
+                    can’t be compared
+                  </li>
+                )}
               </ul>
             </dd>
           </div>
@@ -878,21 +928,16 @@ function TradeSummary({
           <dt>Changes</dt>
           <dd>
             <ul role="list">
-              {exotic && (
+              {exotic && !exotic.from && <li>Adds {exotic.to}</li>}
+              {swaps > 0 && <li>Replaces {swaps} of 5 armor pieces</li>}
+              {fills > 0 && <li>Fills {plural(fills, "empty slot")}</li>}
+              {!swaps && !fills && <li>Keeps all 5 armor pieces</li>}
+              {over.length > 0 && (
                 <li>
-                  {exotic.from && exotic.to
-                    ? "Swaps " + exotic.from + " for " + exotic.to
-                    : exotic.from
-                      ? "Takes off " + exotic.from + ". No Exotic"
-                      : "Adds " + exotic.to}
+                  {listed(over.map((i) => STATS[i]))} changes only above 200,
+                  where points don’t count
                 </li>
               )}
-              <li>
-                {swaps
-                  ? "Replaces " + swaps + " of 5 armor pieces"
-                  : "Keeps all 5 armor pieces"}
-              </li>
-              {children}
             </ul>
           </dd>
         </div>
@@ -1045,6 +1090,10 @@ export function Results({
     (slot) =>
       whole.selected[slot] && !selected.some((i) => i.slotName === slot),
   );
+  const changed = resolved
+    ? resolved.chosen.filter((c) => whole.selected[c.item.slotName] !== c.id)
+    : [];
+  const fills = changed.filter((c) => !whole.selected[c.item.slotName]).length;
   const trade =
     known &&
     tradeOffs(
@@ -1052,10 +1101,10 @@ export function Results({
         exotic: exoticIn(selected) ?? (unseen ? undefined : null),
         stats: current,
         sets: activeBonuses(verified).map((b) => b.full),
-        setsKnown: bonusesKnown(verified),
+        setsKnown: bonusesKnown(verified, whole.selected),
       },
       {
-        exotic: exoticIn(resolved.chosen.map((c) => c.item)) ?? null,
+        exotic: exoticOf(resolved.chosen) ?? null,
         stats: match.stats,
         sets: activeBonuses(pieces).map((b) => b.full),
         setsKnown: bonusesKnown(pieces),
@@ -1184,28 +1233,23 @@ export function Results({
           )}
           <TradeSummary
             trade={trade}
-            swaps={
-              resolved.chosen.filter(
-                (c) => whole.selected[c.item.slotName] !== c.id,
-              ).length
-            }
+            swaps={changed.length - fills}
+            fills={fills}
             preview={acquire.length > 0}
           >
             {modsLost > 0 && (
-              <li className="negative">
+              <li>
                 Using this changes or removes {plural(modsLost, "mod")} you
-                chose in your draft.
+                chose
               </li>
             )}
             {replaced.map((i) => (
-              <li className="negative" key={i.slot}>
+              <li key={i.slot}>
                 Using this replaces {i.name}. {reasonNote[i.reason]}.
               </li>
             ))}
             {unpinned.map((i) => (
-              <li className="negative" key={i.id}>
-                Using this unpins {i.name}, which isn’t part of this result.
-              </li>
+              <li key={i.id}>Using this unpins {i.name}</li>
             ))}
           </TradeSummary>
           <BuildDiff

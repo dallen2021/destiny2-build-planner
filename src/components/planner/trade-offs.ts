@@ -4,9 +4,11 @@ import {
   STATS,
   bonuses,
   type ArmorGoals,
+  type Draft,
   type Item,
 } from "@/lib/planner/model";
 import { rankedOrder } from "./stat-ranks";
+import { socketGroup } from "./socket-board";
 import { listed } from "./stat-check";
 
 const count = (n: number, one: string) => n + " " + one + (n === 1 ? "" : "s");
@@ -21,12 +23,40 @@ export const activeBonuses = (items: Item[]) =>
         return { short, full: short + " · " + p.name };
       }),
   );
-// A slot without its details could still count towards a set.
-export const bonusesKnown = (items: Item[]) =>
-  SLOTS.every((slot) => items.some((i) => i.slotName === slot && i.inspector));
+// A slot without its details could still count towards a set. One that the draft
+// leaves empty can't.
+export const bonusesKnown = (items: Item[], chosen?: Draft["selected"]) =>
+  SLOTS.every(
+    (slot) =>
+      (chosen && !chosen[slot]) ||
+      items.some((i) => i.slotName === slot && i.inspector),
+  );
+
+// Copies of one Exotic can have different perks. Left out when any can't be read.
+export type Exotic = { id: string; name: string; perks?: string[] };
+export function exoticIn(
+  pieces: Pick<Item, "id" | "name" | "rarity" | "sockets">[],
+): Exotic | undefined {
+  const piece = pieces.find((p) => p.rarity === "Exotic");
+  if (!piece) return;
+  const perks = piece.sockets.filter(
+    (s) => s.isVisible && /^(Intrinsic|Perks)$/.test(socketGroup(s)),
+  );
+  return {
+    id: piece.id,
+    name: piece.name,
+    perks:
+      perks.length && perks.every((s) => s.plugHash > 0)
+        ? perks.map((s) => s.name)
+        : undefined,
+  };
+}
+
+// Points over 200 do nothing, and a search ignores them as well.
+const useful = (n: number) => Math.min(200, n);
 
 export type Option = {
-  exotic?: string;
+  exotic?: Omit<Exotic, "id">;
   stats: number[];
   // Per stat, whether the total is only an estimate.
   estimate: boolean[];
@@ -38,11 +68,12 @@ export type Option = {
   energy: number | null;
 };
 // What sets each option apart from the others, most meaningful difference first.
-// Options that still match after one difference are split by the next.
+// Options that still match after one difference are split by the next. Leave
+// `drafted` out when the draft's own set bonuses aren't known.
 export function headlines(
   options: Option[],
   goals: ArmorGoals,
-  drafted: string[],
+  drafted?: string[],
 ): string[][] {
   const said = options.map((): string[] => []);
   const proven = (i: number) => options.every((o) => !o.estimate[i]);
@@ -54,52 +85,63 @@ export function headlines(
     ]),
   ].filter(proven);
   const sets = [
-    ...new Set([...drafted, ...options.flatMap((o) => o.sets ?? [])]),
+    ...new Set([...(drafted ?? []), ...options.flatMap((o) => o.sets ?? [])]),
   ];
-  const features: ((o: Option) => string)[] = [
-    (o) => o.exotic ?? "No Exotic",
-    ...stats.map((i) => (o: Option) => o.stats[i] + "\u00a0" + STATS[i]),
-    ...sets.map((set) => (o: Option) => {
-      const had = drafted.includes(set);
-      return !o.sets
-        ? "Set bonuses unknown"
-        : (o.sets.includes(set)
-            ? had
-              ? "Keeps "
-              : "Adds "
-            : had
-              ? "Loses "
-              : "Without ") + set;
+  // The second text decides what is alike, where that isn't the label.
+  const features: ((o: Option) => [string, unknown?])[] = [
+    (o) => [o.exotic?.name ?? "No Exotic"],
+    ({ exotic }) => [
+      exotic?.perks ? "With " + listed(exotic.perks) : "Perks unknown",
+    ],
+    ...stats.map((i) => (o: Option): [string, unknown] => [
+      o.stats[i] + "\u00a0" + STATS[i],
+      useful(o.stats[i]),
+    ]),
+    ...sets.map((set) => (o: Option): [string] => {
+      if (!o.sets) return ["Set bonuses unknown"];
+      const has = o.sets.includes(set);
+      const verb = !drafted
+        ? ["No ", "Has "]
+        : drafted.includes(set)
+          ? ["Loses ", "Keeps "]
+          : ["Without ", "Adds "];
+      return [verb[Number(has)] + set];
     }),
-    (o) => (o.mods ? count(o.mods, "mod change") : "No mod changes"),
-    (o) =>
+    (o) => [o.mods ? count(o.mods, "mod change") : "No mod changes"],
+    (o) => [
       o.acquire
         ? o.acquire + " to get from Collections"
         : o.fetch
           ? count(o.fetch, "item") + " to fetch"
           : "Nothing to fetch",
-    (o) => (o.energy === null ? "Energy unknown" : o.energy + " energy free"),
+    ],
+    (o) => [o.energy === null ? "Energy unknown" : o.energy + " energy free"],
   ];
   function split(group: number[], from: number) {
     if (group.length < 2) return;
     for (let k = from; k < features.length; k++) {
       const labels = group.map((n) => features[k](options[n]));
-      const kinds = [...new Set(labels)];
+      const alike = labels.map(([label, key]) => key ?? label);
+      const kinds = [...new Set(alike)];
       if (kinds.length < 2) continue;
-      group.forEach((n, at) => said[n].push(labels[at]));
+      group.forEach((n, at) => said[n].push(labels[at][0]));
       for (const kind of kinds)
         split(
-          group.filter((_, at) => labels[at] === kind),
+          group.filter((_, at) => alike[at] === kind),
           k + 1,
         );
       return;
     }
     const same = STATS.every((_, i) => proven(i)) ? "Same" : "Same known";
+    const over = stats.some((i) =>
+      group.some((n) => options[n].stats[i] !== options[group[0]].stats[i]),
+    );
     for (const n of group) {
       const twins = group.filter((m) => m !== n).map((m) => String(m + 1));
       said[n].push(
         same +
           " stats" +
+          (over ? " up to 200" : "") +
           // With all of them alike there is nobody else to mean.
           (group.length < options.length ? " as Option " + listed(twins) : "") +
           ", different pieces",
@@ -115,7 +157,7 @@ export function headlines(
 
 export type Side = {
   // Undefined when a piece that isn't available could be the Exotic.
-  exotic?: string | null;
+  exotic?: Exotic | null;
   stats: number[];
   sets: string[];
   setsKnown: boolean;
@@ -129,8 +171,10 @@ export function tradeOffs(
   known: boolean[],
   choices: number,
 ) {
-  const changes = order
-    .filter((i) => known[i] && to.stats[i] !== from.stats[i])
+  const moved = order.filter((i) => known[i] && to.stats[i] !== from.stats[i]);
+  const counts = (i: number) => useful(to.stats[i]) !== useful(from.stats[i]);
+  const changes = moved
+    .filter(counts)
     .map((i) => ({ i, by: to.stats[i] - from.stats[i] }))
     .sort((a, b) => Math.abs(b.by) - Math.abs(a.by));
   const down = changes.filter((c) => c.by < 0);
@@ -145,23 +189,44 @@ export function tradeOffs(
   const setsKnown = from.setsKnown && to.setsKnown;
   const exoticKnown = from.exotic !== undefined && to.exotic !== undefined;
   const exotic =
-    exoticKnown && from.exotic !== to.exotic
-      ? { from: from.exotic, to: to.exotic }
+    exoticKnown && from.exotic?.name !== to.exotic?.name
+      ? { from: from.exotic?.name, to: to.exotic?.name }
       : undefined;
-  const proven = !unknown.length && setsKnown && exoticKnown;
+  // Another copy of the same Exotic.
+  const copy =
+    from.exotic && to.exotic && !exotic && from.exotic.id !== to.exotic.id
+      ? { name: to.exotic.name, from: from.exotic.perks, to: to.exotic.perks }
+      : undefined;
+  const perksKnown = !copy || !!(copy.from && copy.to);
+  const perks =
+    copy?.from && copy.to && listed(copy.from) !== listed(copy.to)
+      ? { name: copy.name, from: listed(copy.from), to: listed(copy.to) }
+      : undefined;
+  const proven = !unknown.length && setsKnown && exoticKnown && perksKnown;
+  const loses = !!(
+    down.length ||
+    lost.length ||
+    exotic?.from ||
+    perks ||
+    choices
+  );
   return {
     down,
     up,
+    // Changes above 200 only.
+    over: moved.filter((i) => !counts(i)),
     lost,
     gained,
     unknown,
     setsKnown,
     exotic,
     exoticKnown,
+    perks,
+    perksKnown,
+    loses,
     // Stats and bonuses alone.
     keepsNumbers: !unknown.length && setsKnown && !down.length && !lost.length,
     nothingGained: !unknown.length && setsKnown && !up.length && !gained.length,
-    losesNothing:
-      proven && !down.length && !lost.length && !exotic?.from && !choices,
+    losesNothing: proven && !loses,
   };
 }

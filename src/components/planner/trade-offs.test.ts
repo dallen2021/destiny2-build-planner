@@ -11,8 +11,13 @@ const goals = (change: Partial<ArmorGoals> = {}): ArmorGoals => ({
   priority: Grenade,
   ...change,
 });
+const worn = (name: string, id = name, perks = [name + " perk"]) => ({
+  id,
+  name,
+  perks,
+});
 const option = (change: Partial<Option> = {}): Option => ({
-  exotic: "Wormhusk Crown",
+  exotic: worn("Wormhusk Crown"),
   stats: stats(),
   estimate: STATS.map(() => false),
   sets: [],
@@ -22,14 +27,17 @@ const option = (change: Partial<Option> = {}): Option => ({
   energy: 5,
   ...change,
 });
-const heads = (options: Option[], g = goals(), drafted: string[] = []) =>
+const heads = (options: Option[], g = goals(), drafted?: string[]) =>
   headlines(options, g, drafted).map((h) => h.join(" | ").replace(/\s/g, " "));
 
 describe("headlines", () => {
   it("names the Exotic, then the next stat only where it is needed", () => {
     expect(
       heads([
-        option({ exotic: "Lucky Pants", stats: stats({ [Grenade]: 152 }) }),
+        option({
+          exotic: worn("Lucky Pants"),
+          stats: stats({ [Grenade]: 152 }),
+        }),
         option({ stats: stats({ [Grenade]: 152, [Health]: 90 }) }),
         option({ stats: stats({ [Grenade]: 152, [Health]: 80 }) }),
       ]),
@@ -59,10 +67,9 @@ describe("headlines", () => {
         "Techsec ×2",
       ]),
     ).toEqual(["Keeps Techsec ×2", "Loses Techsec ×2"]);
-    expect(heads([option({ sets: ["Bushido ×2"] }), option()])).toEqual([
-      "Adds Bushido ×2",
-      "Without Bushido ×2",
-    ]);
+    expect(
+      heads([option({ sets: ["Bushido ×2"] }), option()], goals(), []),
+    ).toEqual(["Adds Bushido ×2", "Without Bushido ×2"]);
     expect(heads([option({ mods: 1, fetch: 2 }), option()])).toEqual([
       "1 mod change",
       "No mod changes",
@@ -88,10 +95,42 @@ describe("headlines", () => {
       "Same stats, different pieces",
       "Same stats, different pieces",
     ]);
-    expect(heads([option({ exotic: "A" }), option(), option()])).toEqual([
+    expect(heads([option({ exotic: worn("A") }), option(), option()])).toEqual([
       "A",
       "Wormhusk Crown | Same stats as Option 3, different pieces",
       "Wormhusk Crown | Same stats as Option 2, different pieces",
+    ]);
+  });
+  it("only says what an option has when the draft's bonuses aren't known", () => {
+    expect(heads([option({ sets: ["Bushido ×2"] }), option()])).toEqual([
+      "Has Bushido ×2",
+      "No Bushido ×2",
+    ]);
+  });
+  it("tells copies of one Exotic apart by their perks", () => {
+    const copy = (...perks: string[]) =>
+      option({ exotic: worn("Relativism", perks.join(), perks) });
+    const unread = option({ exotic: { name: "Relativism" } });
+    expect(heads([copy("A", "B"), copy("A", "C"), unread])).toEqual([
+      "With A and B",
+      "With A and C",
+      "Perks unknown",
+    ]);
+  });
+  it("does not lead with points over 200", () => {
+    const high = (n: number, change?: Partial<Option>) =>
+      option({ stats: stats({ [Grenade]: n }), ...change });
+    expect(heads([high(210, { mods: 1 }), high(205)])).toEqual([
+      "1 mod change",
+      "No mod changes",
+    ]);
+    expect(heads([high(210), high(205)])[0]).toBe(
+      "Same stats up to 200, different pieces",
+    );
+    expect(heads([high(210, { mods: 1 }), high(205), high(190)])).toEqual([
+      "210 Grenade | 1 mod change",
+      "205 Grenade | No mod changes",
+      "190 Grenade",
     ]);
   });
   it("does not tell options apart by an estimate", () => {
@@ -110,7 +149,7 @@ describe("headlines", () => {
 
 describe("tradeOffs", () => {
   const side = (change: Partial<Side> = {}): Side => ({
-    exotic: "Lucky Pants",
+    exotic: worn("Lucky Pants"),
     stats: stats(),
     sets: ["Techsec ×2"],
     setsKnown: true,
@@ -138,7 +177,7 @@ describe("tradeOffs", () => {
       ["Techsec ×2"],
       ["Bushido ×2"],
     ]);
-    expect(trade.exotic).toEqual({ from: "Lucky Pants", to: null });
+    expect(trade.exotic).toEqual({ from: "Lucky Pants", to: undefined });
     expect(trade.losesNothing).toBe(false);
   });
   it("promises no loss only when everything is known and kept", () => {
@@ -151,8 +190,34 @@ describe("tradeOffs", () => {
     expect(free({ ...better, setsKnown: false })).toBe(false);
     expect(free(better, all, 0, side({ setsKnown: false }))).toBe(false);
     expect(free(better, all, 0, side({ exotic: undefined }))).toBe(false);
-    expect(free({ ...better, exotic: "Wormhusk Crown" })).toBe(false);
+    expect(free({ ...better, exotic: worn("Wormhusk Crown") })).toBe(false);
     expect(free(better, all, 0, side({ exotic: null }))).toBe(true);
+  });
+  it("compares the perks of two copies of one Exotic", () => {
+    const swap = (perks?: string[]) =>
+      tradeOffs(
+        side(),
+        side({ exotic: { id: "2", name: "Lucky Pants", perks } }),
+        all,
+        0,
+      );
+    expect(swap(["Lucky Pants perk"]).losesNothing).toBe(true);
+    expect(swap(["Other"])).toMatchObject({
+      perks: { name: "Lucky Pants", from: "Lucky Pants perk", to: "Other" },
+      loses: true,
+      losesNothing: false,
+    });
+    expect(swap()).toMatchObject({ perksKnown: false, losesNothing: false });
+  });
+  it("does not count points over 200 as lost or gained", () => {
+    const at = (n: number) => side({ stats: stats({ [Grenade]: n }) });
+    const trade = tradeOffs(at(210), at(200), all, 0);
+    expect(trade).toMatchObject({ down: [], over: [Grenade] });
+    expect(trade.losesNothing).toBe(true);
+    // The table shows the same number.
+    expect(tradeOffs(at(210), at(190), all, 0).down).toEqual([
+      { i: Grenade, by: -20 },
+    ]);
   });
   it("leaves out what it can't tell", () => {
     const trade = tradeOffs(
@@ -185,8 +250,12 @@ it("says what each target and rank means to the solver", () => {
   const old = goals({ targets: ranked.targets });
   expect(say(old, Grenade)).toContain("after your targets");
   expect(say(old, Health)).toBe("Stops counting at 90.");
-  expect(say({ ...old, priority: Health }, Health)).toContain(
-    "Reaching 90 comes first.",
+  const both = { ...old, priority: Health };
+  expect(say(both, Health)).toBe(
+    "Reaching 90 comes first. Points above 90 still count, after your other targets.",
+  );
+  expect(goalMeaning({ ...both, ranking: "energy" }, Health)).toContain(
+    "only decide between results that tie.",
   );
   expect(goalMeaning({ ...old, ranking: "edits" }, Grenade)).toContain("tie");
 });

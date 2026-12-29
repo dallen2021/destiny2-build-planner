@@ -87,11 +87,21 @@ export function goalMeaning(
       : "Not counted.";
   if (goals.priority !== i)
     return target ? "Stops counting at " + target + "." : "Not counted.";
+  const raised = (goals.ranking ?? "stat") === "stat";
+  if (target >= 200) return "Stops counting at 200.";
   if (target)
     return (
-      "Reaching " + target + " comes first. “After minimums, raise” is below."
+      "Reaching " +
+      target +
+      " comes first. Points above " +
+      target +
+      (!raised
+        ? " only decide between results that tie."
+        : goals.targets.some((n, j) => n && j !== i)
+          ? " still count, after your other targets."
+          : " still count, up to 200.")
     );
-  return (goals.ranking ?? "stat") === "stat"
+  return raised
     ? "Goes as high as possible, up to 200" +
         (goals.targets.some(Boolean) ? ", after your targets." : ".")
     : "Only decides between results that tie.";
