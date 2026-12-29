@@ -45,6 +45,7 @@ type Kit = {
   manifestVersion: string;
   // The artifact as Bungie reported it. Never part of a saved plan.
   progress?: ArtifactProgress;
+  syncNote?: string;
   gear: Item[];
   mods: Draft["mods"];
   state?: Abilities;
@@ -96,13 +97,23 @@ function useSetup({
         }
       : null;
   }, [equipped, item, classType, progress]);
-  const setup = useMemo(
-    () =>
-      state.setup
-        ? { ...state.setup, plan: withArtifact(state.setup.plan) }
-        : start,
-    [state.setup, start],
-  );
+  const setup = useMemo(() => {
+    const draft = state.setup;
+    if (!draft) return start;
+    // A saved subclass alone has no artifact preference. Never overwrite
+    // an explicit artifact, even if its picks were deliberately cleared.
+    const useEquipped =
+      progress &&
+      !draft.plan.artifact &&
+      !draft.simulateArtifact &&
+      draft.points == null;
+    return {
+      ...draft,
+      plan: useEquipped
+        ? { ...draft.plan, artifact: progress.active }
+        : withArtifact(draft.plan),
+    };
+  }, [state.setup, start, progress]);
   const context = useMemo(
     (): AbilityContext => ({
       characterClass: classType as GuardianClass,
@@ -110,9 +121,19 @@ function useSetup({
       mods,
       equipped: item && { item, manifestVersion },
       artifactPoints: setup?.points,
+      simulateArtifact: setup?.simulateArtifact,
       artifactProgress: progress,
     }),
-    [classType, gear, mods, item, manifestVersion, setup?.points, progress],
+    [
+      classType,
+      gear,
+      mods,
+      item,
+      manifestVersion,
+      setup?.points,
+      setup?.simulateArtifact,
+      progress,
+    ],
   );
   const evaluation = useMemo(
     () => setup && evaluatePlan(setup.plan, context),
@@ -195,6 +216,7 @@ export function Abilities({
   subclass: item,
   manifestVersion,
   progress,
+  syncNote,
   gear,
   mods,
   totals,
@@ -251,7 +273,57 @@ export function Abilities({
       context,
       evaluation,
       find,
-      apply: (plan, message) => put({ ...setup, plan }, message),
+      syncNote,
+      useCurrent: progress
+        ? () =>
+            put(
+              { plan: { ...setup.plan, artifact: progress.active } },
+              "Using synced picks and budget.",
+            )
+        : undefined,
+      apply: (plan, message) => {
+        // Also gate edits coming from Advice. Removal must always be possible
+        // for a recovered draft that no longer fits its account or template.
+        const added = plan.artifact?.perkHashes.some(
+          (h) => !setup.plan.artifact?.perkHashes.includes(h),
+        );
+        if (added) {
+          const preview = evaluatePlan(plan, context);
+          if (
+            preview.artifact?.budget == null ||
+            preview.issues.some((i) => /tier|budget|perk|artifact/.test(i.code))
+          ) {
+            say(
+              "Check your artifact budget and available slots before adding that perk.",
+            );
+            return;
+          }
+        }
+        const cleared =
+          !!setup.plan.artifact?.perkHashes.length &&
+          plan.artifact?.perkHashes.length === 0;
+        put(
+          {
+            ...setup,
+            plan,
+            keepEmptyArtifact: cleared || setup.keepEmptyArtifact,
+          },
+          message,
+        );
+      },
+      simulation: (on) =>
+        put(
+          {
+            ...setup,
+            simulateArtifact: on ? true : undefined,
+            points: on ? setup.points : undefined,
+          },
+          on
+            ? "Manual artifact simulation."
+            : progress
+              ? "Using synced artifact points."
+              : "Simulation ended. No verified artifact budget.",
+        ),
       setPoints: (points, typing) => {
         say("");
         change((from) => commit(from, { ...setup, points }, typing));
@@ -272,7 +344,12 @@ export function Abilities({
     put(
       {
         points: setup?.points,
-        plan: { ...plan, artifact: setup?.plan.artifact ?? plan.artifact },
+        simulateArtifact: setup?.simulateArtifact,
+        keepEmptyArtifact: setup?.keepEmptyArtifact,
+        plan: {
+          ...plan,
+          artifact: setup?.plan.artifact ?? progress?.active ?? plan.artifact,
+        },
       },
       catalog.subclasses[hash].name + " planned.",
     );

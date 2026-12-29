@@ -134,6 +134,7 @@ async function inventory(
       "ItemSockets",
       "ItemReusablePlugs",
       "ItemStats",
+      "ItemPlugObjectives",
       "CharacterRenderData",
       "ProfileProgression",
       "CharacterProgressions",
@@ -661,6 +662,8 @@ it("refreshes loadout protections without resending unchanged gear", async () =>
   );
   expect(next.pages).toEqual([null]);
   expect(next.payload.items).toBe(first.payload.items);
+  expect(first.payload.characters[0].gameLoadouts?.[0].gear).toEqual([saved]);
+  expect(next.payload.characters[0].gameLoadouts).toBeUndefined();
   expect(next.payload.loadoutItems).toBeNull();
   expect(next.payload).not.toBe(first.payload);
   const incomplete = await inventory(
@@ -671,4 +674,65 @@ it("refreshes loadout protections without resending unchanged gear", async () =>
   expect(incomplete.payload.partial).toBe(true);
   expect(incomplete.pages[0]).not.toBeNull();
   expect(incomplete.sync.keys).toEqual([]);
+});
+
+it("prefers equipped artifact sockets over unrelated legacy unlocks, never borrowing another Guardian's choices", async () => {
+  const { socketLayout } =
+    await import("@/lib/planner/abilities/socket-artifacts");
+  const tablet = socketLayout(3821685388)!;
+  const hashes = tablet.tiers.flatMap((t, g) =>
+    t.perks.slice(0, g === 1 ? 3 : 2).map((p) => p.hash),
+  );
+  const sockets = [...hashes, 3967741860].map((plugHash) => ({
+    plugHash,
+    isVisible: true,
+    isEnabled: true,
+  }));
+  const overrides = {
+    ...progression,
+    characterEquipment: {
+      data: {
+        a: {
+          items: [
+            {
+              itemHash: tablet.hash,
+              itemInstanceId: "102",
+              bucketHash: 1506418338,
+            },
+          ],
+        },
+        b: empty,
+      },
+    },
+    itemComponents: {
+      ...profile.itemComponents,
+      sockets: { data: { 102: { sockets } } },
+    },
+  };
+  const { payload } = await inventory(overrides);
+  expect(payload.characters[0].artifactProgress).toMatchObject({
+    artifactPoints: 7,
+    active: { artifactHash: tablet.hash, perkHashes: hashes },
+  });
+  expect(payload.characters[1].artifactProgress?.active.artifactHash).toBe(
+    artifact.hash,
+  );
+  const initial = await inventory(overrides, pageAccept);
+  expect(initial.payload.partial).toBe(false);
+  expect(
+    initial.payload.characters[0].artifactProgress?.active.perkHashes,
+  ).toEqual(hashes);
+  // The new socket can be the only difference, with unchanged gun pages.
+  sockets[0].plugHash = 1235188590;
+  const updated = await inventory(overrides, pageAccept, initial.sync);
+  expect(
+    updated.payload.characters[0].artifactProgress?.active.perkHashes,
+  ).toEqual(hashes.slice(1));
+  expect(updated.payload.characters[0].artifactProgress?.artifactPoints).toBe(
+    7,
+  );
+  sockets[0].isEnabled = false;
+  sockets[0].plugHash = hashes[0];
+  const unknown = await inventory(overrides, pageAccept, updated.sync);
+  expect(unknown.payload.characters[0].artifactProgress).toBeUndefined();
 });

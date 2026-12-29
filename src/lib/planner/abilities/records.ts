@@ -26,6 +26,7 @@ const selection = z.strictObject({
       })
       .optional(),
   }),
+  simulateArtifact: z.literal(true).optional(),
   artifactPoints: z.int32().nonnegative().optional(),
 }) satisfies z.ZodType<AbilityDraft>;
 

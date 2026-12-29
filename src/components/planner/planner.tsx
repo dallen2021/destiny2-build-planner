@@ -194,7 +194,9 @@ type Data = Pick<
   | "itemSpace"
 > &
   // The sample has none.
-  Partial<Pick<DestinyInventoryApiPayload, "currencies" | "vaultSummary">>;
+  Partial<Pick<DestinyInventoryApiPayload, "currencies" | "vaultSummary">> & {
+    snapshot?: "older" | "repeated";
+  };
 const authErrors: Record<string, string> = {
   config:
     "Bungie sign-in isn’t configured for this address. You can still plan with the sample.",
@@ -282,15 +284,24 @@ export function Planner(account: Account) {
       // Bungie can answer with an older copy than the one on screen. Whether
       // moves are allowed comes from our own server, so that part is new.
       const last = accepted.current;
-      const next =
+      const same =
         last &&
         last.data.membershipId === json.membershipId &&
-        last.data.membershipType === json.membershipType &&
-        newer(last.data.mintedAt, json.mintedAt)
-          ? { ...last, data: { ...last.data, itemActions: json.itemActions } }
-          : received;
+        last.data.membershipType === json.membershipType;
+      const older = same && newer(last.data.mintedAt, json.mintedAt);
+      const repeated =
+        same && json.mintedAt && last.data.mintedAt === json.mintedAt;
+      const next = older
+        ? { ...last, data: { ...last.data, itemActions: json.itemActions } }
+        : received;
+      // Reference keys belong to the accepted gear. Freshness labels are
+      // local to this view and never enter the page reuse protocol.
       accepted.current = next;
-      setLive(next.data);
+      setLive(
+        older || repeated
+          ? { ...next.data, snapshot: older ? "older" : "repeated" }
+          : next.data,
+      );
       setStale(false);
       return next.data;
     } catch (e) {
@@ -719,9 +730,25 @@ function Workbench({
     () => items.filter((i) => i.kind === "armor"),
     [items],
   );
+  // Keep the last equipment for review. The optimizer must not use a
+  // rejected or failed sync to verify an artifact that the editor can't.
+  const unverified = stale || data.snapshot === "older" || data.partial;
+  const abilityData = useMemo(
+    () =>
+      unverified
+        ? {
+            ...data,
+            characters: data.characters.map((c) => ({
+              ...c,
+              artifactProgress: undefined,
+            })),
+          }
+        : data,
+    [data, unverified],
+  );
   const planSource = useMemo(
-    () => abilityChunk?.abilitySource(data, hero, plan),
-    [abilityChunk, data, hero, plan],
+    () => abilityChunk?.abilitySource(abilityData, hero, plan),
+    [abilityChunk, abilityData, hero, plan],
   );
   // The equipped fragments are in every total already, so this only adds what
   // the plan changes. Without proof the totals leave the plan out and say so.
@@ -1197,7 +1224,7 @@ function Workbench({
         .map((i) => i.id),
       tryId,
       ...(abilityDraft.status !== "none" && {
-        abilitySource: abilityChunk?.abilitySource(data, hero, d),
+        abilitySource: abilityChunk?.abilitySource(abilityData, hero, d),
       }),
       ...(collections.source && {
         manifestVersion: data.manifestVersion,
@@ -1458,7 +1485,23 @@ function Workbench({
     classType: character.classType,
     subclass,
     manifestVersion: data.manifestVersion,
-    progress: character.artifactProgress,
+    progress: unverified ? undefined : character.artifactProgress,
+    syncNote: sample
+      ? "Sample session · no synced artifact."
+      : stale
+        ? "Refresh failed. Last known picks are unverified."
+        : data.snapshot === "older"
+          ? "Bungie returned an older snapshot. Refresh to verify your artifact."
+          : data.partial
+            ? "Incomplete inventory or outdated definitions. Refresh to verify your artifact."
+            : !character.artifactProgress
+              ? "No verified artifact sockets from Bungie. Refresh or choose a template."
+              : data.mintedAt
+                ? (data.snapshot === "repeated"
+                    ? "Bungie repeated this snapshot · "
+                    : "Bungie snapshot · ") +
+                  new Date(data.mintedAt).toLocaleString()
+                : "Bungie snapshot time unavailable.",
     gear: checked,
     mods: result.active.mods,
     state: abilityPlan,
@@ -1556,7 +1599,7 @@ function Workbench({
             item: subclass,
             manifestVersion: data.manifestVersion,
           },
-          artifactProgress: character.artifactProgress,
+          artifactProgress: kit.progress,
         }}
         delta={"error" in planned ? undefined : planned.adjustmentDelta}
         problem={abilityProblem}

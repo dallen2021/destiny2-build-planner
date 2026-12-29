@@ -11,7 +11,7 @@ import { Glyph, StatChange } from "./ability-parts";
 
 // The attached plan in the targets form: what a search counts, or why it can't.
 export function AbilitySummary({
-  value: { plan, artifactPoints },
+  value: { plan, artifactPoints, simulateArtifact },
   context,
   delta,
   problem,
@@ -25,7 +25,11 @@ export function AbilitySummary({
   remove: ReactNode;
 }) {
   const sub = catalog.subclasses[plan.subclassHash];
-  const evaluation = evaluatePlan(plan, { ...context, artifactPoints });
+  const evaluation = evaluatePlan(plan, {
+    ...context,
+    artifactPoints,
+    simulateArtifact,
+  });
   const [issue] = evaluation.issues;
   const plugs = (role: "aspect" | "fragment") =>
     sub?.sockets.flatMap((s) => {
@@ -58,6 +62,7 @@ export function AbilitySummary({
             : "Planned, not equipped"}
         </small>
       </p>
+      {simulateArtifact && <p>Artifact simulation · manual budget</p>}
       <dl>
         {list("Aspects", "aspect")}
         {list("Fragments", "fragment")}
