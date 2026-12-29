@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { rankedGoals } from "./goals";
 import { SAMPLE } from "./sample";
 import {
   SLOTS,
@@ -23,8 +24,8 @@ const pool = SAMPLE.items.filter(
 );
 const draft = baseDraft(SAMPLE.items, hunter, true);
 const zero = STATS.map(() => 0);
-const pieces = SLOTS.map((s) =>
-  pool.find((i) => i.slotName === s && i.isEquipped)!,
+const pieces = SLOTS.map(
+  (s) => pool.find((i) => i.slotName === s && i.isEquipped)!,
 );
 function req(items: Item[] = pieces): Request {
   return {
@@ -460,6 +461,49 @@ describe("Whole armor sets", () => {
     expect(result.visited).toBeLessThan(2000);
     expect(result.matches.map((m) => m.ids)).toEqual(
       [0, 1, 2].map((i) => slots.map((slot, j) => slot[j === 4 ? i : 0].id)),
+    );
+  });
+
+  it("keeps every attainable tied-rank improvement inside the joint point bounds", () => {
+    const goals = rankedGoals({
+      priority: 0,
+      priorities: [1, 2, 2, 2, 3, 0],
+      targets: [12, 10, 9, 8, 7, 0],
+    })!;
+    const cutoff = [12, 5, 7, 7, 7, 0];
+    for (const integral of [false, true]) {
+      const { active, mask, allowed } = goals.floors(cutoff, integral);
+      expect(active).toBe(15);
+      expect(mask).toBe(14);
+      // A 4/4/4 gap beats 5/2/1. Requiring the cutoff's total would
+      // wrongly discard it. Fractional gaps can improve by less than one.
+      expect(allowed).toEqual(integral ? [0, 5, 8, 12] : [0, 5, 10, 15]);
+      const step = integral ? 1 : 0.5;
+      for (let x = 0; x <= 6; x += step)
+        for (let y = 0; y <= x; y += step)
+          for (let z = 0; z <= y; z += step) {
+            if (goals.compare([12, 10 - x, 9 - y, 8 - z, 7, 0], cutoff) > 0)
+              continue;
+            expect(x).toBeLessThanOrEqual(allowed[1]);
+            expect(x + y).toBeLessThanOrEqual(allowed[2]);
+            expect(x + y + z).toBeLessThanOrEqual(allowed[3]);
+          }
+    }
+  });
+
+  it("allows more changes to close a shortfall and prefers fewer once targets are met", () => {
+    const selected = SLOTS.map((_, i) => piece(i, 10, 10, pieces[i].id));
+    const spares = SLOTS.map((_, i) => piece(i, 20, 21 + i, "spare" + i));
+    const r = req([...selected, ...spares]);
+    r.draft.ranking = "edits";
+    r.draft.targets = [0, 70, 0, 0, 0, 0];
+    const result = solve(r);
+    expect(result.matches.map((m) => [m.missing, m.edits, m.stats[3]])).toEqual(
+      [
+        [0, 2, 79],
+        [0, 2, 78],
+        [0, 2, 77],
+      ],
     );
   });
 

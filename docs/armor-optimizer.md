@@ -25,6 +25,14 @@ Within each rank the solver reduces the largest remaining gap first, then the ne
 
 Keep `result.matches` in solver order when ranks are active. The current exact-only filter can hide a better maximum that trades off a lower goal. `match.missing` and fragment `gaps` describe positive targets only. Present maxima by their achieved values. Use `complete` to distinguish a proved answer from the best found so far. `searchBlocked(result)` distinguishes bad inputs from no legal set, including proofs with zero visits.
 
+## Search performance and verification
+
+The worker shares identical mod alternatives within a single request. Socket position, insertion rights, enablement, visibility, cost and stat contributions must agree. A new search starts with an empty cache.
+
+The solver keeps the original slot order for ties. It skips a mod change if the unchanged piece has the same requested stats, at least as much free energy and no more overflow. In fewest-edits mode the search can stop scanning more expensive choices only once the third result (or the last available distinct loadout) meets every minimum. A higher-ranked stat can still justify more edits.
+
+For tied ranks, joint bounds allow a better worst gap even if the sum of the gaps increases. For example, gaps of 4/4/4 beat 5/2/1. The final scorer still compares the full ordered gaps. Run `npm test -- src/lib/planner/performance.test.ts src/lib/planner/search.test.ts` to check the worker size, top three builds and search visit counts on fixed synthetic inventories. These tests allow extra time for slower machines. A large search with six equal maxima can still hit the interactive budget, in which case `complete` stays false.
+
 ## Explaining the armor pool
 
 Import `armorPool`, `resolveArmorMatch`, `collectionKey` and types `ArmorCandidate`, `CollectionRoll`, `CollectionSource` from `@/lib/planner/armor-pool`. The request and result types remain in `@/lib/planner/search`.

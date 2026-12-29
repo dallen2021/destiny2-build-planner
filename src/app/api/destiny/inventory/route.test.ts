@@ -177,6 +177,44 @@ async function inventory(
   return { payload, report, sync, pages: json.pages };
 }
 
+it("counts missing gameplay definitions once and skips unneeded shader options", async () => {
+  vi.mocked(readWorld).mockImplementationOnce(async (_, hashes, additional) => {
+    expect(hashes).toEqual([2001, 100, 101]);
+    const inventoryItems = {
+      2001: { itemType: 3, inventory: { bucketTypeHash: 1498876634 } },
+      100: { plug: { plugCategoryIdentifier: "shader" } },
+      101: { plug: { plugCategoryIdentifier: "weapon_perks" } },
+    };
+    expect(additional?.(inventoryItems)).toEqual([103]);
+    return { definitions: { inventoryItems }, stale: false, version: "test" };
+  });
+  const { payload } = await inventory({
+    itemComponents: {
+      ...profile.itemComponents,
+      sockets: {
+        data: { [saved]: { sockets: [{ plugHash: 100 }, { plugHash: 101 }] } },
+      },
+      reusablePlugs: {
+        data: {
+          [saved]: {
+            plugs: {
+              0: [{ plugItemHash: 102 }],
+              1: [
+                { plugItemHash: 103 },
+                { plugItemHash: 103 },
+                { plugItemHash: 100 },
+              ],
+            },
+          },
+        },
+      },
+    },
+  });
+  expect(payload.manifestDefinitionCount).toBe(3);
+  expect(payload.manifestMissingDefinitionCount).toBe(1);
+  expect(readWorld).toHaveBeenCalledOnce();
+});
+
 it("keeps both representations compatible, including protection on a partial refresh", async () => {
   const fields = {
     characterInventories: { data: { a: empty } },

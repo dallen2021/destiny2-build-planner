@@ -7,6 +7,10 @@ import type {
 import { toSignedHash } from "./hash";
 import { getDestinyManifest } from "./manifest";
 
+type AdditionalHashes = (
+  installed: Readonly<Record<string, DestinyItemDefinition>>,
+) => number[];
+
 // The published database is indexed by signed hash. Opening the index once per
 // warm process avoids materializing the entire item JSON for every profile.
 type Index = {
@@ -73,8 +77,10 @@ export function createBundleReader(db: DatabaseSync) {
   >();
   let used = 0;
   const assemble = createAssembler(db);
-  return (hashes: number[]) => {
-    const items: Record<string, DestinyItemDefinition> = {};
+  function load(
+    hashes: number[],
+    items: Record<string, DestinyItemDefinition>,
+  ) {
     for (const hash of hashes) {
       const id = toSignedHash(hash);
       let entry = cache.get(id);
@@ -101,6 +107,13 @@ export function createBundleReader(db: DatabaseSync) {
       cache.set(id, entry);
       items[id >>> 0] = entry.value;
     }
+  }
+  return (hashes: number[], additional?: AdditionalHashes) => {
+    const items: Record<string, DestinyItemDefinition> = {};
+    load(hashes, items);
+    // Resolve dependent plugs against this same open index, then assemble
+    // the related stat groups just once for the combined request.
+    if (additional) load(additional(items), items);
     return assemble(items);
   };
 }
@@ -179,7 +192,11 @@ export async function currentWorld(apiKey: string, version: string) {
   return index.version === version ? index.db : null;
 }
 
-export async function readWorld(apiKey: string, hashes: number[]) {
+export async function readWorld(
+  apiKey: string,
+  hashes: number[],
+  additional?: AdditionalHashes,
+) {
   let stale = false;
   const index = await worldIndex(apiKey).catch((error) => {
     if (!current) throw error;
@@ -187,7 +204,7 @@ export async function readWorld(apiKey: string, hashes: number[]) {
     return current;
   });
   return {
-    definitions: index.read(hashes),
+    definitions: index.read(hashes, additional),
     version: index.version,
     stale,
   };

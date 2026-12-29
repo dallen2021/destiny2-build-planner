@@ -13,6 +13,7 @@ import {
   SLOTS,
   STATS,
   options,
+  requiredStats,
   setName,
   type Draft,
   type Item,
@@ -90,7 +91,7 @@ const BLOCK = 16;
 const EDIT_WEIGHT = 10;
 type Plan = {
   matchLimit: number;
-  choices: { row: Choice; next: Plan }[];
+  choices: { row: Choice; next: Plan; net: number }[];
   blocks: number[][];
   maxPoints: number[];
   minStats: number[];
@@ -100,7 +101,7 @@ type Plan = {
   maxNet: number;
   visits: number;
   candidates?: Uint32Array;
-  screens?: Map<number, Map<number, Uint32Array>>;
+  screens?: Map<number, Uint32Array>[];
 };
 
 // At a given slot, the outstanding set counts and the Exotic flag determine
@@ -110,7 +111,13 @@ function buildPlan(
   groups: { rows: Choice[] }[],
   need: number[],
   goals: number[],
+  active: number,
 ) {
+  // Scoring uses every individual stat. Joint bounds only ever query
+  // subsets of the requested stats, including the legacy priority.
+  const masks = subsets.flatMap((indices, mask) =>
+    indices.length === 1 || (mask && !(mask & ~active)) ? [mask] : [],
+  );
   const end: Plan = {
     visits: 0,
     matchLimit: 1,
@@ -158,9 +165,9 @@ function buildPlan(
       if (plan.choices.length % BLOCK === 0)
         plan.blocks.push(subsets.map(() => -Infinity));
       const block = plan.blocks[plan.blocks.length - 1];
-      plan.choices.push({ row, next });
       let net = next.maxNet - row.edits * EDIT_WEIGHT;
       for (const j of goals) net += row.stats[j];
+      plan.choices.push({ row, next, net });
       plan.maxNet = Math.max(plan.maxNet, net);
       // options() always emits one unchanged row per item. Count each gear
       // combination once so even fully pinned searches can prune mod variants.
@@ -184,7 +191,7 @@ function buildPlan(
           row.stats[j] + next.minStats[j],
         );
       }
-      for (let mask = 1; mask < subsets.length; mask++) {
+      for (const mask of masks) {
         let sum = next.maxPoints[mask];
         for (const j of subsets[mask]) sum += row.stats[j];
         plan.maxPoints[mask] = Math.max(plan.maxPoints[mask], sum);
@@ -224,53 +231,69 @@ function losesTie(stack: Choice[], last: Match) {
 function createRowScreen(
   { targets, priority, ranking = "stat" }: Draft,
   ranked: ReturnType<typeof rankedGoals>,
+  integral: boolean,
 ) {
   let wordsLeft = 1 << 20; // At most 4 MiB of cached row masks per solve.
   let previous: Match | undefined;
   let requirements: { mask: number; min: number }[] = [];
+  let finalRequirements = requirements;
   function thresholds(last: Match) {
-    const floors = ranked
-      ? ranked.floors(last.stats)
-      : targets.map((n) => (n > 0 ? n : -Infinity));
+    const tier = ranked?.floors(last.stats, integral);
+    const floors =
+      ranked?.desired ?? targets.map((n) => (n > 0 ? n : -Infinity));
     if (!ranked && !last.missing && ranking === "stat")
       floors[priority] = Math.max(
         floors[priority],
         Math.min(200, last.stats[priority]),
       );
-    const active = floors.reduce(
-      (m, n, j) => (Number.isFinite(n) ? m | (1 << j) : m),
-      0,
-    );
+    const active =
+      tier?.active ??
+      floors.reduce((m, n, j) => (Number.isFinite(n) ? m | (1 << j) : m), 0);
     requirements = [];
     for (let mask = active; mask; mask = (mask - 1) & active) {
-      // For many goals keep only the total and individual floors. The full
-      // scorer still checks every subset for the surviving rows.
+      // Ranked maxima compete even when no positive targets are set.
+      // With many legacy targets the scorer already checks every subset.
       if (
+        !ranked &&
         subsets[active].length > 3 &&
         mask !== active &&
         subsets[mask].length > 1
       )
         continue;
-      let min = ranked ? 0 : -last.missing;
+      let min = tier
+        ? -tier.allowed[subsets[tier.mask & mask].length]
+        : -last.missing;
       for (const j of subsets[mask]) min += floors[j];
       requirements.push({ mask, min });
     }
+    // Large subsets usually reject the most rows when mods compete.
+    requirements.sort(
+      (a, b) => subsets[b.mask].length - subsets[a.mask].length,
+    );
+    // On the last slot, test only the total and the individual ranked
+    // floors. The scorer will compare each surviving row directly.
+    finalRequirements = ranked
+      ? requirements.filter(
+          ({ mask }) => mask === active || subsets[mask].length === 1,
+        )
+      : requirements;
     previous = last;
   }
   // undefined means scan normally. null means no row can catch the cutoff.
   return function screen(plan: Plan, last: Match, stats: number[]) {
-    if (plan.choices.length < 64 || ++plan.visits < 4) return;
+    if (plan.choices.length < 32 || ++plan.visits < 4) return;
     if (previous !== last) thresholds(last);
     const count = Math.ceil(plan.choices.length / 32);
-    const screens = (plan.screens ??= new Map());
+    const screens = (plan.screens ??= []);
     let candidates: Uint32Array | undefined;
-    for (const { mask, min } of requirements) {
+    const finalSlot = !plan.choices[0].next.choices.length;
+    let length = count;
+    for (const { mask, min } of finalSlot ? finalRequirements : requirements) {
       let need = min;
       for (const i of subsets[mask]) need -= stats[i];
       if (!Number.isSafeInteger(need)) continue;
       if (need > plan.maxPoints[mask]) return null;
-      let byNeed = screens.get(mask);
-      if (!byNeed) screens.set(mask, (byNeed = new Map()));
+      const byNeed = (screens[mask] ??= new Map());
       let allowed = byNeed.get(need);
       if (!allowed) {
         // Charge a minimum even for short masks to limit map overhead.
@@ -292,13 +315,11 @@ function createRowScreen(
         candidates = plan.candidates ??= new Uint32Array(count);
         candidates.set(allowed);
       } else {
-        let any = 0;
-        for (let j = 0; j < count; j++) {
-          candidates[j] &= allowed[j];
-          any |= candidates[j];
-        }
-        if (!any) return null;
+        for (let j = 0; j < length; j++) candidates[j] &= allowed[j];
       }
+      // Later intersections cannot restore rows already eliminated.
+      while (length && !candidates[length - 1]) length--;
+      if (!length) return null;
     }
     return candidates;
   };
@@ -333,7 +354,9 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
       stats.reduce((s, n, j) => s + Math.min(n, targets[j] / 5) * 2, 0)
     );
   }
+  const active = requiredStats(draft).reduce((mask, i) => mask | (1 << i), 0);
   const groups = SLOTS.map((slot) => {
+    let size = 0;
     const rows: Choice[] = [];
     for (const candidate of candidates.rows) {
       const { item, id, roll, source, reason } = candidate;
@@ -348,7 +371,24 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
       const lowTier = Number(
         ["Basic", "Common", "Uncommon", "Rare"].includes(item.rarity ?? ""),
       );
-      for (const { stats, mods, free } of variants)
+      // Keep the original slot order for joined-ID ties. The unchanged
+      // version strictly beats an edit that only raises unrequested stats
+      // (possibly increasing overflow) without freeing any energy.
+      size += variants.length;
+      const base = variants[0];
+      for (const { stats, mods, free } of variants) {
+        if (
+          mods.length &&
+          free != null &&
+          base.free != null &&
+          free <= base.free &&
+          stats.every(
+            (n, j) =>
+              n === base.stats[j] ||
+              (!(active & (1 << j)) && n > base.stats[j]),
+          )
+        )
+          continue;
         rows.push({
           id,
           preference: preference(stats),
@@ -362,6 +402,7 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
           edits: mods.length + Number(draft.selected[slot] !== id),
           moves: Number(source === "vault" || source === "otherGuardian"),
         });
+      }
     }
     rows.sort(
       (a, b) =>
@@ -372,8 +413,8 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
         a.mods.length - b.mods.length ||
         a.id.localeCompare(b.id),
     );
-    return { slot, rows };
-  }).sort((a, b) => a.rows.length - b.rows.length);
+    return { slot, rows, size };
+  }).sort((a, b) => a.size - b.size);
   const empty = groups.filter((g) => !g.rows.length);
   const incomplete = empty.filter((g) =>
     candidates.rows.some(
@@ -397,6 +438,7 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
     groups,
     sets.map(([, n]) => Math.ceil(n)),
     goals,
+    active,
   );
   if (!plan) return fail(noCombination);
   const limit = plan.matchLimit;
@@ -424,7 +466,13 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
   // Only use this scratch vector during comparison. Accepted matches take
   // their own copy of the actual stats and preserve the original tiebreakers.
   const bestStats = stats.slice();
-  const screen = createRowScreen(draft, ranked);
+  const integral =
+    !!ranked &&
+    stats.every(Number.isSafeInteger) &&
+    groups.every((g) =>
+      g.rows.every((r) => r.stats.every(Number.isSafeInteger)),
+    );
+  const screen = createRowScreen(draft, ranked, integral);
 
   function visit(
     left: Plan,
@@ -442,6 +490,7 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
       return;
     }
     const last = matches.length === limit ? matches[limit - 1] : null;
+    let minNet = -Infinity;
     // If the cutoff has achieved every goal and cannot be beaten on the
     // earlier tiebreakers, a contender must reach them within its edit count.
     if (
@@ -456,9 +505,9 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
     ) {
       const budget = last.edits - edits;
       if (budget < left.minEdits) return;
-      let possible = left.maxNet + EDIT_WEIGHT * budget;
-      for (const i of goals) possible += stats[i];
-      if (possible < goalTotal) return;
+      minNet = goalTotal - EDIT_WEIGHT * budget;
+      for (const i of goals) minNet -= stats[i];
+      if (left.maxNet < minNet) return;
     }
     // Once the cutoff meets every target, a stat-ranked build must at least
     // tie its capped priority stat. Check this before scanning other subsets.
@@ -593,7 +642,28 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
         k += BLOCK - 1;
         continue;
       }
-      const { row, next } = left.choices[k];
+      const { row, next, net } = left.choices[k];
+      if (net < minNet) continue;
+      // Only legacy fewest-edits rows are ordered by edit count. A cheaper
+      // build can sacrifice priority, and any build can improve a shortfall.
+      // Refresh the cutoff after each child, even on the first traversal.
+      if (!ranked && ranking === "edits" && matches.length === limit) {
+        const cutoff = matches[limit - 1];
+        if (!cutoff.missing) {
+          const budget = cutoff.edits - edits;
+          if (row.edits > budget) break;
+          const cost = row.edits + next.minEdits;
+          if (cost > budget) continue;
+          if (
+            cost === budget &&
+            stats[priority] +
+              row.stats[priority] +
+              next.maxPoints[1 << priority] <
+              Math.min(200, cutoff.stats[priority])
+          )
+            continue;
+        }
+      }
       for (let j = 0; j < STATS.length; j++) stats[j] += row.stats[j];
       stack.push(row);
       visit(

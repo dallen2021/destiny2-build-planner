@@ -65,6 +65,29 @@ it("reuses only requested public definitions and isolates different manifest han
   }
 });
 
+it("loads dependent definitions from the same index before assembling stat groups", () => {
+  const db = manifest();
+  try {
+    db.exec(`INSERT INTO DestinyInventoryItemDefinition VALUES
+      (1, '{"plug":{"plugCategoryIdentifier":"shader"}}'),
+      (2, 'unused invalid json'),
+      (-1, '{"stats":{"statGroupHash":22}}');
+      INSERT INTO DestinyStatGroupDefinition VALUES (22,'{"scaledStats":[]}');`);
+    const read = createBundleReader(db);
+    const result = read([1], (items) => {
+      expect(Object.keys(items)).toEqual(["1"]);
+      return items[1].plug?.plugCategoryIdentifier === "shader"
+        ? [0xffffffff]
+        : [2, 0xffffffff];
+    });
+    expect(Object.keys(result.inventoryItems)).toEqual(["1", "4294967295"]);
+    expect(result.statGroups?.[22]).toEqual({ scaledStats: [] });
+    expect(read([1]).statGroups).toBeUndefined();
+  } finally {
+    db.close();
+  }
+});
+
 it("evicts cold definitions without losing requested rows or a recent hit", () => {
   const db = manifest();
   try {
