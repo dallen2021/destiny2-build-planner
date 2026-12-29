@@ -393,6 +393,37 @@
   font-size: 11px;
 }
 
+/* On a phone the tile has one row of icons: Super, aspects and fragments. */
+@media (max-width: 720px) {
+  .planner .kit-group {
+    display: block;
+    min-width: 0;
+  }
+  .planner .kit-group > span {
+    flex-wrap: nowrap;
+  }
+  .planner .kit-group > span > span {
+    min-width: 0;
+  }
+  .planner .kit-group .glyph {
+    width: 22px;
+    max-width: 100%;
+  }
+  .planner .kit-group:is([data-group="Abilities"], [data-group="Artifact"]),
+  .planner .kit-note ~ .kit-group {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .planner .subclass-slot .kit-note {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
 /* Full screen */
 .planner .ability-screen {
   --edge: clamp(14px, 3vw, 48px);

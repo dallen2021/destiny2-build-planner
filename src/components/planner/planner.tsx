@@ -2,7 +2,12 @@
 
 import Image from "next/image";
 import { Stage3D } from "./stage3d";
-import { SlotGlyph, SlotGlyphFilter } from "./planner-view";
+import {
+  MoreMenu,
+  QuickStats,
+  SlotGlyph,
+  SlotGlyphFilter,
+} from "./planner-view";
 import { GlyphFilter } from "./type-icon";
 import { Themes, useBackground } from "./horizon";
 import "@fontsource/barlow-condensed/latin-500.css";
@@ -73,7 +78,6 @@ import type { Request, Match } from "@/lib/planner/search";
 import {
   GameImage,
   Icon,
-  StatIcon,
   Modal,
   ClassIcon,
   PowerIcon,
@@ -103,9 +107,7 @@ import {
   estimateNote,
   namedStats,
   provenTargets,
-  shownStat,
   StatEvidence,
-  targetState,
   unproven,
 } from "./stat-check";
 import { SavedBuilds } from "./saved-builds";
@@ -1487,21 +1489,7 @@ function Workbench({
   );
   const quickbar = (
     <div key="quickbar" className="quickbar">
-      <span className="quick-stats" aria-hidden="true">
-        {order.map((i) => (
-          <span
-            key={i}
-            data-short={
-              targetState(points[i], draft.targets[i], statRows, i) ===
-                "missed" || undefined
-            }
-            data-estimate={unproven(statRows, i) || undefined}
-          >
-            <StatIcon index={i} />
-            <b>{shownStat(points[i], statRows, i)}</b>
-          </span>
-        ))}
-      </span>
+      <QuickStats stats={points} targets={draft.targets} rows={statRows} />
       <button className="primary" onClick={() => run(plan)}>
         <Sparkles size={16} aria-hidden="true" />
         Optimize
@@ -1801,6 +1789,116 @@ function Workbench({
       </div>
     </header>
   );
+  // On a phone the title keeps two lines. The rest waits in one menu, and the
+  // sync comes back out when something is wrong with it.
+  const syncTone = sample ? "sample" : stale || data.partial ? "warn" : "good";
+  const sync = (
+    <span className="sync" data-tone={syncTone}>
+      {sample
+        ? "Sample data"
+        : busy
+          ? "Refreshing…"
+          : stale
+            ? "Last sync"
+            : data.partial
+              ? "Partial sync"
+              : "Synced"}
+      {!sample && !busy && (
+        <span className={stale ? undefined : "long"}>
+          {new Date(data.fetchedAt).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          })}
+        </span>
+      )}
+    </span>
+  );
+  const changeBadge = changeCount > 0 && (
+    <span className="count">{changeCount}</span>
+  );
+  const compareLabel =
+    "Compare build with equipped" +
+    (changeCount ? " · " + changeCount + " changed" : "");
+  const saveButton = (
+    <button
+      className="ghost save"
+      disabled={!ready || savingDisabled || problem}
+      onClick={() => {
+        edit(draft.name);
+        setPanel("save");
+      }}
+    >
+      <Bookmark size={16} aria-hidden="true" />
+      <span>
+        Save<span className="long"> build</span>
+      </span>
+    </button>
+  );
+  const titleActions = (
+    <div className="title-actions">
+      {phone ? (
+        <MoreMenu>
+          {(pick) => (
+            <>
+              <button
+                aria-disabled={!history.length}
+                onClick={history.length ? pick(undo) : undefined}
+              >
+                <Undo2 size={18} aria-hidden="true" />
+                Undo
+              </button>
+              <button onClick={pick(() => setPanel("reset"))}>
+                <RotateCcw size={17} aria-hidden="true" />
+                Reset build
+              </button>
+              <button
+                aria-label={compareLabel}
+                onClick={pick(() => setPanel("compare"))}
+              >
+                <Scale size={16} aria-hidden="true" />
+                Compare build
+                {changeBadge}
+              </button>
+              <Themes {...background} />
+              {syncTone === "good" && sync}
+            </>
+          )}
+        </MoreMenu>
+      ) : (
+        <>
+          <button
+            className="subtle square"
+            title="Undo"
+            aria-label="Undo"
+            aria-disabled={!history.length}
+            onClick={undo}
+          >
+            <Undo2 size={18} />
+          </button>
+          <button
+            className="subtle square"
+            title="Reset build"
+            aria-label="Reset build"
+            onClick={() => setPanel("reset")}
+          >
+            <RotateCcw size={17} />
+          </button>
+          <button
+            className="ghost"
+            aria-label={compareLabel}
+            onClick={() => setPanel("compare")}
+          >
+            <Scale size={16} aria-hidden="true" />
+            <span>
+              Compare<span className="long"> build</span>
+            </span>
+            {changeBadge}
+          </button>
+        </>
+      )}
+      {saveButton}
+    </div>
+  );
   return (
     <>
       <a className="skip" href="#planner-content">
@@ -1836,31 +1934,9 @@ function Workbench({
                     ))}
                   </div>
                 )}
-                <span
-                  className="sync"
-                  data-tone={
-                    sample ? "sample" : stale || data.partial ? "warn" : "good"
-                  }
-                >
-                  {sample
-                    ? "Sample data"
-                    : busy
-                      ? "Refreshing…"
-                      : stale
-                        ? "Last sync"
-                        : data.partial
-                          ? "Partial sync"
-                          : "Synced"}
-                  {!sample && !busy && (
-                    <span className={stale ? undefined : "long"}>
-                      {new Date(data.fetchedAt).toLocaleTimeString([], {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </span>
-                  )}
-                </span>
-                {view === "planner" && <Themes {...background} />}
+                {!(phone && view === "planner") && sync}
+                {view === "planner" &&
+                  (phone ? titleActions : <Themes {...background} />)}
               </div>
               {view === "planner" ? (
                 <div className="build-title">
@@ -1895,6 +1971,7 @@ function Workbench({
                             ? "Incomplete gear"
                             : "Equipped gear"}
                   </span>
+                  {phone && syncTone !== "good" && sync}
                   {power !== null && (
                     <span
                       className="total-power"
@@ -1913,11 +1990,13 @@ function Workbench({
                           >
                             {powerChange
                               ? (powerChange > 0 ? "+" : "−") +
-                                Math.abs(powerChange) +
-                                " from " +
-                                worn +
-                                " equipped"
-                              : "Same as equipped"}
+                                Math.abs(powerChange)
+                              : "Same"}
+                            <span className="long">
+                              {powerChange
+                                ? " from " + worn + " equipped"
+                                : " as equipped"}
+                            </span>
                           </small>
                         )}
                       </span>
@@ -1928,56 +2007,7 @@ function Workbench({
                 <h1>{views.find(([id]) => id === view)?.[1]}</h1>
               )}
             </div>
-            {view === "planner" && (
-              <div className="title-actions">
-                <button
-                  className="subtle square"
-                  title="Undo"
-                  aria-label="Undo"
-                  aria-disabled={!history.length}
-                  onClick={undo}
-                >
-                  <Undo2 size={18} />
-                </button>
-                <button
-                  className="subtle square"
-                  title="Reset build"
-                  aria-label="Reset build"
-                  onClick={() => setPanel("reset")}
-                >
-                  <RotateCcw size={17} />
-                </button>
-                <button
-                  className="ghost"
-                  aria-label={
-                    "Compare build with equipped" +
-                    (changeCount ? " · " + changeCount + " changed" : "")
-                  }
-                  onClick={() => setPanel("compare")}
-                >
-                  <Scale size={16} aria-hidden="true" />
-                  <span>
-                    Compare<span className="long"> build</span>
-                  </span>
-                  {changeCount > 0 && (
-                    <span className="count">{changeCount}</span>
-                  )}
-                </button>
-                <button
-                  className="ghost save"
-                  disabled={!ready || savingDisabled || problem}
-                  onClick={() => {
-                    edit(draft.name);
-                    setPanel("save");
-                  }}
-                >
-                  <Bookmark size={16} aria-hidden="true" />
-                  <span>
-                    Save<span className="long"> build</span>
-                  </span>
-                </button>
-              </div>
-            )}
+            {view === "planner" && !phone && titleActions}
           </div>
           {tagError && (
             <div className="notice">Tags cannot be saved on this device.</div>

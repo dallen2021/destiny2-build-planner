@@ -252,6 +252,19 @@ const statHelp = [
   "Super energy gains. Above 100, Super damage.",
   "Melee cooldown and energy. Above 100, melee damage.",
 ];
+// Shapes, so a state never rests on color alone.
+export const StateMark = ({
+  state,
+}: {
+  state: ReturnType<typeof targetState>;
+}) =>
+  state === "met" ? (
+    <Check size={14} strokeWidth={3} />
+  ) : state === "missed" ? (
+    <Triangle size={12} strokeWidth={3} />
+  ) : (
+    state && "?"
+  );
 export function StatBar({
   stats,
   base,
@@ -333,13 +346,7 @@ export function StatBar({
               {target > 0 && <span className="stat-goal"> / {target}</span>}
             </span>
             <span className="stat-state" data-state={state}>
-              {state === "met" ? (
-                <Check size={14} strokeWidth={3} />
-              ) : state === "missed" ? (
-                <Triangle size={12} strokeWidth={3} />
-              ) : (
-                state && "?"
-              )}
+              <StateMark state={state} />
             </span>
             <small className={diff > 0 ? "positive" : "negative"}>
               {diff ? (diff > 0 ? "+" : "−") + Math.abs(diff) : ""}

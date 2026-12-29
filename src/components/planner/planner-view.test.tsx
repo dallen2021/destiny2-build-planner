@@ -6,7 +6,7 @@ import { SLOTS, STATS, type Item } from "@/lib/planner/model";
 import { SAMPLE } from "@/lib/planner/sample";
 import { weaponIcons } from "./game-icons";
 import { GearSlot, StatBar, Subclass } from "./parts";
-import { SlotGlyph } from "./planner-view";
+import { MoreMenu, QuickStats, SlotGlyph } from "./planner-view";
 import type { StatRows } from "./stat-check";
 
 let root: Root;
@@ -161,4 +161,105 @@ it("keeps the subclass and its contents in one button", async () => {
   ).toBe("Super");
   one(".kit-group").click();
   expect(pick).toHaveBeenCalledOnce();
+});
+
+it("names the state of all six stats in the short row", async () => {
+  const rows: StatRows = STATS.map((name, i) => ({
+    name,
+    armor: 60,
+    reported: 60,
+    adjustment: i === 3 ? null : 0,
+    unverifiedSlots: [],
+    unverifiedDraftSlots: i === 4 ? [...SLOTS] : [],
+  }));
+  await show(
+    <QuickStats
+      stats={[110, 103, 57, 60, 20, 40]}
+      targets={[110, 110, 0, 50, 90, 0]}
+      rows={rows}
+    />,
+  );
+  expect(one("[role=list]").closest("[aria-hidden]")).toBeNull();
+  const items = Array.from(
+    document.querySelectorAll<HTMLElement>("[role=listitem]"),
+  );
+  expect(items).toHaveLength(6);
+  const row = (name: string) => {
+    const item = items.find((e) => e.title.startsWith(name))!;
+    return {
+      said: item.querySelector(".sr")!.textContent!.slice(name.length + 2),
+      mark: item.querySelector<HTMLElement>(".stat-state")?.dataset.state,
+      value: item.querySelector("b")!.textContent,
+    };
+  };
+  expect(STATS.map(row)).toEqual([
+    { said: "110, target 110, met", mark: "met", value: "110" },
+    { said: "103, target 110, missed by 7", mark: "missed", value: "103" },
+    { said: "57", mark: undefined, value: "57" },
+    {
+      said: "estimate, about 60, target 50, not verified",
+      mark: "unknown",
+      value: "~60",
+    },
+    {
+      said: "unknown, target 90, not verified",
+      mark: "unknown",
+      value: "—",
+    },
+    { said: "40", mark: undefined, value: "40" },
+  ]);
+});
+
+it("closes the More menu on Escape, a press outside and a choice", async () => {
+  const run = vi.fn(() => document.activeElement);
+  await show(
+    <>
+      <MoreMenu>
+        {(pick) => (
+          <>
+            <button onClick={pick(run)}>Reset build</button>
+            {/* A list inside that takes Escape for itself. */}
+            <input onKeyDown={(e) => e.preventDefault()} />
+          </>
+        )}
+      </MoreMenu>
+      <p>Outside</p>
+    </>,
+  );
+  const toggle = one("button");
+  const panel = () => document.querySelector(".more-panel");
+  const open = () => act(async () => toggle.click());
+  const escape = (from: Element) =>
+    act(async () => {
+      from.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  expect(toggle.textContent).toBe("More");
+  await open();
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(toggle.getAttribute("aria-controls")).toBe(panel()!.id);
+  const choice = one(".more-panel button");
+  await act(async () => choice.focus());
+  await escape(one(".more-panel input"));
+  expect(panel()).not.toBeNull();
+  await escape(choice);
+  expect(panel()).toBeNull();
+  expect(document.activeElement).toBe(toggle);
+
+  await open();
+  await act(async () => {
+    one("p").dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  });
+  expect(panel()).toBeNull();
+
+  await open();
+  await act(async () => one(".more-panel button").click());
+  expect(panel()).toBeNull();
+  // The dialog that follows gives focus back to what had it.
+  expect(run).toHaveReturnedWith(toggle);
 });

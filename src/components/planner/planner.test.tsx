@@ -1986,6 +1986,29 @@ it("keeps the stats bar and its focus across the phone width", async () => {
   }
 });
 
+it("moves the title actions into one menu on a phone and keeps Save out", async () => {
+  vi.stubGlobal("matchMedia", (query: string) =>
+    Object.assign(new EventTarget(), { matches: query.includes("720px") }),
+  );
+  await open(entry("a"));
+  expect(find("Undo")).toBeUndefined();
+  expect(find("Reset build")).toBeUndefined();
+  expect(saveButton().closest(".more-menu")).toBeNull();
+  await press("More");
+  const menu = document.querySelector(".more-panel")!;
+  for (const name of ["Undo", "Reset build", /^Compare build/, /Themes/])
+    expect(menu.contains(button(name))).toBe(true);
+  expect(menu.textContent).toContain("Synced");
+  await press("Reset build");
+  expect(document.querySelector(".more-panel")).toBeNull();
+  expect(text("dialog")).toContain("Reset build?");
+  await press("Close");
+  expect(document.activeElement).toBe(button("More"));
+  // A sync with a problem is not left to the menu.
+  await refresh(items, true);
+  expect(text(".build-title .sync")).toContain("Partial sync");
+});
+
 describe("the item popup on the planner", () => {
   const popup = () => document.querySelector(".item-popup");
   it("opens from a slot, selects it and closes on Escape", async () => {
