@@ -19,7 +19,12 @@ import { PerkIcon } from "./perk-icon";
 import { pieceTotal, shownStat, type StatRows } from "./stat-check";
 import { PlugButton, usePlugPopover } from "./plug-popover";
 import { PlugDescription, pairSockets, title } from "./socket-board";
-import type { NormalizedPlug, NormalizedStat } from "@/lib/destiny/inventory";
+import { guardianName } from "./moves";
+import type {
+  CharacterSummary,
+  NormalizedPlug,
+  NormalizedStat,
+} from "@/lib/destiny/inventory";
 
 type Row = NormalizedStat & { unsupported?: boolean };
 export function rows(item: Item, mods: Mod[]): Row[] {
@@ -306,7 +311,8 @@ export function StatSummary({ item, mods }: { item: Item; mods: Mod[] }) {
 export function energyOf(item: Item, mods: Mod[]) {
   const energy = item.kind === "armor" ? item.inspector?.energy : undefined;
   if (!energy) return;
-  const left = selectedOption(item, mods)?.free;
+  const option = selectedOption(item, mods);
+  const left = option?.free;
   const used = left == null ? energy.used : energy.capacity - left;
   let listed: number | undefined = 0;
   for (const s of item.sockets) {
@@ -323,14 +329,27 @@ export function energyOf(item: Item, mods: Mod[]) {
   return {
     capacity: energy.capacity,
     used,
-    free: energy.capacity - used,
+    // Bungie can count more than fits. Then nothing is known to be free.
+    free: used <= energy.capacity ? energy.capacity - used : undefined,
     note:
-      listed != null && listed !== used
-        ? "The mods shown use " + listed + "."
-        : undefined,
+      mods.length && !option
+        ? "In game now. The planned mods don’t fit or can’t be checked."
+        : listed != null && listed !== used
+          ? "The mods shown use " + listed + "."
+          : undefined,
   };
 }
 
+// Two Guardians of one class need more than its name to tell them apart.
+export const nameOwners =
+  (identify: (i: Item) => string, characters: CharacterSummary[]) =>
+  (item: Item) => {
+    const place = identify(item);
+    const cls = characters.find((c) => c.id === item.characterId)?.className;
+    return cls && place.startsWith(cls)
+      ? guardianName(characters, item.characterId!) + place.slice(cls.length)
+      : place;
+  };
 // The Guardian who has a copy, or the vault, and when it is still at the
 // Postmaster.
 export const placeOf = (item: Item, identify: (i: Item) => string) =>

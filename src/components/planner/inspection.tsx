@@ -37,6 +37,7 @@ import {
   Comparison,
   energyOf,
   ItemStats,
+  nameOwners,
   placeOf,
   StatSummary,
 } from "./item-stats";
@@ -47,6 +48,7 @@ import { champion, ChampionIcon, ElementIcon } from "./marks";
 import { AmmoIcon, GlyphFilter, TypeIcon } from "./type-icon";
 import { growPage, type Origin } from "./zoom";
 import type { Summary } from "@/lib/planner/catalog";
+import type { CharacterSummary } from "@/lib/destiny/inventory";
 
 // Everything a button here can do to one copy.
 type Actions = {
@@ -70,6 +72,8 @@ type Props = {
   gear: Item[];
   close: () => void;
   identify: (i: Item) => string;
+  // Tells two Guardians of one class apart.
+  characters?: CharacterSummary[];
   current?: Item;
   compareId?: string;
   // Socket choices already made in the inventory popup.
@@ -127,7 +131,8 @@ function Energy({ item, mods }: { item: Item; mods: Mod[] }) {
       <div className="rule">
         <h3>Armor energy</h3>
         <span>
-          {energy.used} of {energy.capacity} used · {energy.free} free
+          {energy.used} of {energy.capacity} used
+          {energy.free != null && " · " + energy.free + " free"}
         </span>
       </div>
       <div aria-hidden="true">
@@ -280,13 +285,15 @@ export function Inspector({
   current,
   used,
   actions,
-  identify,
+  identify: placed,
+  characters = [],
   compareId,
   start,
   baseline,
   onPreview,
   catalog,
 }: Props) {
+  const identify = nameOwners(placed, characters);
   const dialog = useDialog();
   const tagButton = useRef<HTMLButtonElement>(null);
   const chooser = useRef<HTMLSelectElement>(null);

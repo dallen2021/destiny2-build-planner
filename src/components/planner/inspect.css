@@ -1604,6 +1604,10 @@
     gap: 6px;
     padding-block: 5px calc(8px + env(safe-area-inset-bottom));
   }
+  /* A column that wraps grows as wide as its longest item name. */
+  .planner .paired .inspect-foot {
+    flex-wrap: nowrap;
+  }
   .planner .item-screen[data-catalog] .inspect-foot {
     padding-block: 3px;
     gap: 0;
@@ -1784,6 +1788,13 @@
     align-items: center;
     gap: 8px;
     min-height: 44px;
+  }
+  /* The way to sign in stays under the line that asks for it. */
+  .planner .pop-body .pop-moves + .move-link {
+    order: 2;
+    margin-top: -16px;
+    padding: 0 14px 12px;
+    background: #0b1017;
   }
 }
 @media (max-width: 480px) {

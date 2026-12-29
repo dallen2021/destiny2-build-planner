@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { NormalizedPlug as Plug } from "@/lib/destiny/inventory";
 import { STATS, type Draft, type Item, type Mod } from "@/lib/planner/model";
 import { SAMPLE } from "@/lib/planner/sample";
 import { Inspector } from "./inspection";
@@ -145,6 +147,42 @@ it("folds moves that don’t work into one line with the reason", async () => {
   expect(local.contains(live)).toBe(false);
 });
 
+it("folds the moves when nothing can move, but not over the last result", async () => {
+  const gear = { ...weapon, id: "1" };
+  const ready = { ...SAMPLE, itemActions: "ready" as const };
+  const link = () =>
+    all<HTMLAnchorElement>('a[href="/api/auth/login"]').filter(
+      (a) => !a.closest("details"),
+    );
+  await popup(gear, { data: { ...ready, partial: true } });
+  expect(text("details.pop-moves summary")).toBe(
+    "In game Inventory is incomplete. Refresh first.",
+  );
+  expect(link()).toHaveLength(0);
+  const signIn = { ...ready, itemActions: "reauth" as const };
+  await popup(gear, { data: signIn });
+  expect(text("details.pop-moves summary")).toBe(
+    "In game Needs a new Bungie sign-in.",
+  );
+  expect(link().map(say)).toEqual(["Sign in again"]);
+  expect(all('a[href="/api/auth/login"]')).toHaveLength(1);
+  const last = {
+    id: "1",
+    name: gear.name,
+    steps: [],
+    confirmed: 0,
+    since: null,
+    state: "settled",
+  };
+  for (const data of [signIn, { ...ready, partial: true }]) {
+    await popup(gear, {
+      data,
+      moves: { start() {}, again() {}, dismiss() {}, move: last },
+    });
+    expect(document.querySelector("details.pop-moves")).toBeNull();
+  }
+});
+
 it("has one Full details, right after Close", async () => {
   await popup(weapon);
   const names = all("button").map(
@@ -228,6 +266,57 @@ it("says what A and B are and where each copy is", async () => {
   expect(text(".pair-head p")).not.toMatch(/postmaster/i);
 });
 
+it("tells two Guardians of one class apart", async () => {
+  const [one, two] = SAMPLE.characters;
+  const twins = [
+    { ...one, className: "Titan", light: 550 },
+    { ...two, className: "Titan", light: 545 },
+  ];
+  const a = { ...weapon, id: "1", characterId: one.id };
+  const b = { ...weapon, id: "2", characterId: two.id };
+  const stored = {
+    ...weapon,
+    id: "3",
+    characterId: null,
+    location: "vault" as const,
+  };
+  const places: Record<string, string> = {
+    1: "Titan · Copy 1",
+    2: "Titan · Copy 2",
+    3: "Vault · Copy 3",
+  };
+  await render(
+    <Inspector
+      item={a}
+      all={[a, b, stored]}
+      draft={draft}
+      gear={[]}
+      compareId="2"
+      close={() => {}}
+      identify={(i) => places[i.id]}
+      characters={twins}
+    />,
+  );
+  const named = ["Titan 550 · Copy 1", "Titan 545 · Copy 2"];
+  expect(all(".pair-head small").map(say)).toEqual(named);
+  expect(all(".foot-target small").map(say)).toEqual(named);
+  expect(all('[aria-label="Comparison gear"] option').map(say)).toEqual([
+    "Compare",
+    weapon.name + " · Titan 545 · Copy 2",
+    weapon.name + " · Vault · Copy 3",
+  ]);
+});
+
+// jsdom has no layout. Both rules are needed: the first one sets the wrap.
+it("doesn’t wrap the column footer of a comparison on a phone", () => {
+  const css = readFileSync("src/components/planner/inspect.css", "utf8");
+  const wraps = Array.from(
+    css.matchAll(/\.paired \.inspect-foot \{\s*flex-wrap: (\w+)/g),
+    (m) => m[1],
+  );
+  expect(wraps).toEqual(["wrap", "nowrap"]);
+});
+
 it("names each active perk beside its column", async () => {
   const slot = weapon.sockets.find((s) => s.category === "frames")!;
   const other = {
@@ -272,7 +361,7 @@ it("explains armor energy, and says when the mods in view don’t add up to it",
     cost: 3 as number | undefined,
     isVisible: true,
     isEnabled: true,
-    reusablePlugs: [],
+    reusablePlugs: [] as Plug[],
     reusablePlugHashes: [],
   };
   const piece = (used: number, sockets: (typeof mod)[]): Item => ({
@@ -292,6 +381,21 @@ it("explains armor energy, and says when the mods in view don’t add up to it",
   expect(energyOf(piece(9, [mod, unknown]), [])!.note).toBeUndefined();
   expect(energyOf(weapon, [])).toBeUndefined();
 
+  // More than fits leaves nothing to call free.
+  await popup(piece(11, [mod]));
+  expect(text(".energy-line")).toBe("Energy 11 used");
+  await page(piece(11, [mod]));
+  expect(text(".energy .rule span")).toBe("11 of 10 used");
+  // A plan that no longer fits is not added up beside the count in game.
+  const costly = { ...mod, plugHash: 6, cost: 8, canInsert: true };
+  const full = piece(10, [{ ...mod, reusablePlugs: [costly] }]);
+  expect(energyOf(full, [{ index: 90, hash: 6 }])).toEqual({
+    capacity: 10,
+    used: 10,
+    free: 0,
+    note: "In game now. The planned mods don’t fit or can’t be checked.",
+  });
+
   await popup(piece(9, [mod]));
   expect(text(".energy-line")).toBe("Energy 9 used · 1 free");
   expect(button("Helmet mod · Paid Mod · Installed")).toBeTruthy();
@@ -309,6 +413,51 @@ it("names the states of armor sockets", async () => {
     "Available",
     "Draft, planned in this app",
   ]);
+});
+
+it("tells a preview from a draft in the key, and calls no empty choice available", async () => {
+  const general = (index: number, plugHash: number) => ({
+    ...armor.sockets[0],
+    index,
+    plugHash,
+    role: undefined,
+    name: plugHash ? "Own Mod" : "",
+    category: "enhancements.v2_general",
+    cost: 0,
+    changes: { Health: 0 },
+    investments: {},
+    isVisible: true,
+    isEnabled: true,
+    canInsert: true,
+    reusablePlugs: [],
+    reusablePlugHashes: [],
+  });
+  const socket = (index: number, plugHash = 0) => {
+    const own = general(index, plugHash);
+    const other = { ...own, name: "Other Mod", plugHash: 7 };
+    return { ...own, reusablePlugs: [other], reusablePlugHashes: [7] };
+  };
+  const piece = { ...armor, sockets: [socket(0)] };
+  const again = () => {
+    act(() => root.unmount());
+    root = createRoot(document.body.firstElementChild!);
+  };
+  const key = () => all(".socket-key li").map(say)[2];
+  await page(piece);
+  const names = () =>
+    all(".mod-square").map((b) => b.getAttribute("aria-label"));
+  expect(names()).toEqual(["No general mod", "Other Mod · Available"]);
+  again();
+  const [first, second] = [0, 1].map((index) => ({ index, hash: 7 }));
+  await page(piece, [], [first]);
+  expect(key()).toBe("Preview, not saved yet");
+  again();
+  await page(piece, [first]);
+  expect(key()).toBe("Draft, planned in this app");
+  again();
+  const two = { ...armor, sockets: [socket(0, 3), socket(1, 3)] };
+  await page(two, [first], [second]);
+  expect(key()).toBe("Draft or preview, not in game");
 });
 
 it("puts the six stats by the name of armor only", async () => {

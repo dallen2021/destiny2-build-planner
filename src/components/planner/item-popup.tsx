@@ -494,11 +494,18 @@ export function ItemPopup({
         : again;
   // The last move is still told after the server switches moves off.
   const off = data.itemActions === "off" && !moves.move;
-  const offWhy = !off
+  // Why no move works at all, once the last one has been told.
+  const noMoves = moves.move
     ? undefined
-    : item.id.startsWith("sample-")
-      ? "Sample gear can’t be moved."
-      : "Not switched on yet.";
+    : off
+      ? item.id.startsWith("sample-")
+        ? "Sample gear can’t be moved."
+        : "Not switched on yet."
+      : again
+        ? "Needs a new Bungie sign-in."
+        : data.partial
+          ? "Inventory is incomplete. Refresh first."
+          : undefined;
   const ownerId = item.location === "vault" ? undefined : item.characterId;
   // The Guardian an action goes through when it isn't about one.
   const via = ownerId ?? active;
@@ -646,7 +653,7 @@ export function ItemPopup({
                   </button>
                 </div>
               </div>
-              <MoveGroup off={offWhy}>
+              <MoveGroup off={noMoves}>
                 {move(
                   lock,
                   {
@@ -697,7 +704,7 @@ export function ItemPopup({
                   // Always here, so screen readers hear what changes in it.
                   <div role="status" className="move-status">
                     {refusal && <p>{refusal}</p>}
-                    {refusal && refusal === again && (
+                    {!noMoves && refusal && refusal === again && (
                       <a className="move-link" href="/api/auth/login">
                         Sign in again
                       </a>
@@ -713,6 +720,11 @@ export function ItemPopup({
                   </div>
                 )}
               </MoveGroup>
+              {noMoves && again && (
+                <a className="move-link" href="/api/auth/login">
+                  Sign in again
+                </a>
+              )}
             </aside>
           )}
           <div className="pop-main-column">
@@ -816,7 +828,8 @@ export function ItemPopup({
             {energy && (
               <div>
                 <p className="energy-line">
-                  <b>Energy</b> {energy.used} used · {energy.free} free
+                  <b>Energy</b> {energy.used} used
+                  {energy.free != null && " · " + energy.free + " free"}
                 </p>
                 <div
                   className="pop-energy"

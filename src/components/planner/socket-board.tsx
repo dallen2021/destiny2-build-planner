@@ -404,6 +404,13 @@ export function useSocketBoard({
       .filter((w) => w !== original);
     return words.includes("Preview") ? "Preview" : words[0];
   };
+  // Both look the same on a socket, so the key names the one on screen.
+  const planned = sockets.map((s) => stateOf(s, choice(s, mods)));
+  const keyed = !planned.includes("Preview")
+    ? "Draft, planned in this app"
+    : planned.includes("In draft")
+      ? "Draft or preview, not in game"
+      : "Preview, not saved yet";
   const blockedBy = (s: Socket, p: Plug) =>
     reason(item, s, p, replaceChoice(mods, s, p));
   function pick(s: Socket, p: Plug) {
@@ -488,7 +495,7 @@ export function useSocketBoard({
             ? "Enhanced version"
             : "",
           effect,
-          tag || (blocked || catalog ? "" : "Available"),
+          tag || (blocked || catalog || isOriginal ? "" : "Available"),
           blocked,
         ]
           .filter(Boolean)
@@ -603,7 +610,10 @@ export function useSocketBoard({
         </div>
         <div className="plug-list" onKeyDown={move}>
           {shown.map((plug) => {
-            const { picked, blocked, effect, tag } = facts(slot, plug);
+            const { picked, isOriginal, blocked, effect, tag } = facts(
+              slot,
+              plug,
+            );
             return (
               <PlugButton
                 popup={popup}
@@ -620,7 +630,7 @@ export function useSocketBoard({
                   plug.plugHash ? title(plug) : "No selection",
                   plug.cost != null ? plug.cost + " energy" : "",
                   effect,
-                  tag || (blocked || catalog ? "" : "Available"),
+                  tag || (blocked || catalog || isOriginal ? "" : "Available"),
                   blocked,
                 ]
                   .filter(Boolean)
@@ -859,7 +869,7 @@ export function useSocketBoard({
                 <i data-state="draft">
                   <Check size={9} strokeWidth={4} aria-hidden="true" />
                 </i>
-                Draft, planned in this app
+                {keyed}
               </li>
             </ul>
           )}
