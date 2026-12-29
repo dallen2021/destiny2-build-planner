@@ -649,70 +649,129 @@
   color: var(--bad);
 }
 
-/* Sockets */
+/* A socket is still one focusable choice, with a separate remove action.
+   Size the board by available space beside the inspector, including tablets. */
+.planner .ability-board:has(.kit) {
+  container-type: inline-size;
+}
 .planner .kit {
+  --cell: clamp(52px, 9.2cqw, 96px);
+  --space: clamp(5px, 0.8cqw, 10px);
   display: grid;
-  grid-template-columns: minmax(210px, 0.8fr) minmax(0, 2fr);
-  gap: 14px 26px;
-  align-items: center;
+  grid-template-columns:
+    minmax(0, 1fr) calc(4 * var(--cell) + 3 * var(--space))
+    calc(2 * var(--cell) + var(--space));
+  grid-template-areas: "super abilities aspects" "super fragments fragments";
+  gap: 20px clamp(16px, 4.3cqw, 64px);
+  align-items: start;
+  padding-block: 8px 10px;
+}
+.planner .kit:has(.kit-prism) {
+  grid-template-areas: "super prism prism" "super abilities aspects" ". fragments fragments";
+}
+.planner .kit section {
+  min-width: 0;
+}
+.planner .kit .rule {
+  min-height: 28px;
+  margin-bottom: 8px;
+  border-color: color-mix(in srgb, var(--tint) 52%, transparent);
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.planner .kit .rule h3 {
+  font-size: clamp(16px, 2.25cqw, 21px);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+}
+.planner .kit-prism {
+  grid-area: prism;
+  width: calc(var(--cell) * 2 + var(--space));
+}
+.planner .kit-abilities {
+  grid-area: abilities;
+}
+.planner .kit-aspects {
+  grid-area: aspects;
+}
+.planner .kit-fragments {
+  grid-area: fragments;
+}
+.planner :is(.kit-pair, .kit-rest, .aspects, .fragments) {
+  display: grid;
+  gap: var(--space);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
 }
 .planner .kit-rest {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.planner .fragments {
+  grid-template-columns: repeat(auto-fill, var(--cell));
 }
 .planner .socket-tile {
-  position: relative;
-  display: flex;
+  display: grid;
+  align-content: start;
+  justify-items: stretch;
   min-width: 0;
-  border: 1px solid transparent;
-  background: #0f1826d9;
-}
-.planner .socket-tile:hover {
-  background: #172335e6;
-}
-.planner .socket-tile[data-active] {
-  border-color: var(--gold);
-}
-.planner .socket-tile[data-problem] {
-  border-color: var(--bad);
+  position: relative;
 }
 .planner .socket-open {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 13px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  align-content: start;
+  gap: 5px;
   min-width: 0;
-  padding: 9px 11px;
-  text-align: left;
+  text-align: center;
 }
 .planner .socket-open .glyph {
-  width: 56px;
+  width: 100%;
+  background-color: color-mix(in srgb, var(--tint) 9%, #0b111dc9);
 }
 .planner .socket-tile[data-state="planned"] .glyph:not([data-shape]) {
   border-color: var(--ice);
   box-shadow: 0 0 0 1px var(--ice);
 }
-.planner .socket-tile[data-empty] {
-  background: #0f182680;
-}
 .planner .socket-open[aria-disabled] {
   color: #93a0b2;
 }
+.planner .socket-open[aria-disabled] .glyph {
+  background: #090f197d;
+  border-color: #ffffff29;
+  color: #9aa6b9;
+}
+.planner .socket-open:not([aria-disabled]):is(:hover, :focus-visible) .glyph {
+  outline: 1px solid var(--paper);
+  outline-offset: 2px;
+}
+.planner .socket-tile[data-active] .glyph {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+.planner .socket-tile[data-problem] .glyph {
+  outline: 2px solid var(--bad);
+  outline-offset: 2px;
+}
 .planner .socket-name {
   display: grid;
-  flex: 1;
+  justify-items: center;
   gap: 2px;
   min-width: 0;
-  line-height: 1.25;
+  width: 100%;
+  line-height: 1.2;
 }
 .planner .socket-name small {
-  color: var(--soft);
+  font-size: 12px;
+  color: var(--paper);
 }
 .planner .socket-name strong {
-  font-size: 14.5px;
-  font-weight: 580;
+  font-size: 13px;
+  font-weight: 560;
   overflow-wrap: anywhere;
+}
+.planner .socket-name :is(.points, .state-mark) {
+  max-width: 100%;
 }
 .planner .socket-name .points,
 .planner .fragment-points {
@@ -736,46 +795,195 @@
 }
 .planner .socket-clear {
   display: grid;
-  flex: none;
   place-items: center;
-  width: 38px;
+  min-height: 30px;
   color: var(--soft);
 }
 .planner .socket-clear:hover {
   color: var(--bad);
 }
 .planner .socket-tile[data-role="super"] {
-  background: none;
+  grid-area: super;
+  align-self: center;
+  justify-self: center;
+  width: min(100%, 270px);
 }
 .planner .socket-tile[data-role="super"] .socket-open {
   gap: 16px;
 }
 .planner .socket-tile[data-role="super"] .glyph {
-  width: clamp(92px, 9vw, 116px);
+  background: transparent;
   filter: drop-shadow(
-    0 0 22px color-mix(in srgb, var(--tint) 70%, transparent)
+    0 0 24px color-mix(in srgb, var(--tint) 46%, transparent)
   );
 }
+.planner .socket-tile[data-role="super"] .glyph:not(.empty) {
+  outline: 0;
+}
+.planner .socket-tile[data-role="super"] .glyph:not(.empty)::after {
+  content: "";
+  position: absolute;
+  inset: 14.65%;
+  transform: rotate(45deg);
+  border: 1px solid #ffffff75;
+  outline: 1px solid #ffffff26;
+  outline-offset: 5px;
+}
+.planner
+  .socket-tile[data-role="super"]
+  .socket-open:is([aria-pressed="true"], :hover, :focus-visible)
+  .glyph::after {
+  outline-color: var(--gold);
+  border-color: var(--gold);
+}
 .planner .socket-tile[data-role="super"] strong {
-  font: 600 23px/1.08 var(--display);
+  font: 600 clamp(19px, 2.8cqw, 28px)/1.08 var(--display);
   letter-spacing: 0.02em;
 }
-.planner .aspects {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-  gap: 10px;
+.planner
+  .socket-tile[data-role="super"][data-problem]
+  .glyph:not(.empty)::after {
+  outline-color: var(--bad);
 }
-.planner .socket-tile[data-role="aspect"] .glyph {
-  width: 74px;
+.planner .socket-tile:not([data-role="super"]) .socket-name strong,
+.planner .kit-pair .socket-name small,
+.planner .socket-name .points > span:last-child,
+.planner .socket-tile[data-empty] .socket-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
-.planner .fragments {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 245px), 1fr));
-  gap: 10px;
+.planner
+  .socket-tile:not([data-empty], [data-role="super"])
+  .socket-open:is(:hover, :focus-visible)
+  strong {
+  inset: auto auto calc(100% + 8px) 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(220px, 55vw);
+  height: auto;
+  clip-path: none;
+  background: #111925;
+  border-top: 2px solid var(--tint);
+  padding: 7px 12px;
+  box-shadow: 0 4px 14px #0009;
+  pointer-events: none;
 }
-.planner .fragments .socket-tile .glyph {
-  width: 50px;
+.planner
+  .kit
+  :is(.kit-pair, .aspects, .fragments)
+  .socket-tile:nth-last-child(-n + 2)
+  .socket-open:is(:hover, :focus-visible)
+  strong {
+  left: auto;
+  right: 0;
+  transform: none;
 }
+.planner .socket-name .points {
+  min-height: 15px;
+}
+.planner .socket-name .points-used {
+  gap: 4px;
+}
+.planner .socket-name .points-used i {
+  width: 7px;
+  height: 7px;
+}
+.planner .socket-name .mini-stats {
+  font-size: 12px;
+  justify-content: center;
+  line-height: 1.25;
+}
+@container (max-width: 630px) {
+  .planner .kit {
+    --cell: clamp(44px, 14.7cqw, 75px);
+    grid-template-columns: minmax(0, 4fr) minmax(0, 2fr);
+    grid-template-areas: "super super" "abilities aspects" "fragments fragments";
+    --space: 4px;
+    gap: 12px 8px;
+  }
+  .planner .kit:has(.kit-prism) {
+    grid-template-areas: "super prism" "abilities aspects" "fragments fragments";
+  }
+  .planner .socket-tile[data-role="super"] {
+    width: min(100%, 210px);
+  }
+  .planner .socket-tile[data-role="super"] .glyph {
+    width: clamp(94px, 28cqw, 160px);
+  }
+  .planner .kit-prism {
+    width: auto;
+    align-self: center;
+  }
+  .planner .kit-prism .rule h3 {
+    font-size: clamp(13px, 4cqw, 16px);
+    letter-spacing: 0.025em;
+  }
+  .planner .socket-tile[data-role="super"] .socket-open {
+    gap: 9px;
+  }
+  .planner .socket-tile[data-role="super"] .socket-name small {
+    display: none;
+  }
+  .planner .kit-abilities {
+    max-width: calc(4 * var(--cell) + 3 * var(--space));
+  }
+  .planner .kit .socket-name .state-mark svg {
+    display: none;
+  }
+  .planner .kit .socket-name :is(.state-mark, small) {
+    font-size: clamp(10px, 3cqw, 12px);
+    overflow-wrap: anywhere;
+  }
+  .planner .kit .fragments {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .planner .kit .fragment-points {
+    font-size: 12px;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+  .planner .kit .rule .text-link {
+    padding: 0;
+  }
+  .planner .kit .mini-stats {
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+  .planner
+    .kit
+    .kit-rest
+    .socket-tile:nth-child(2)
+    .socket-open:is(:hover, :focus-visible)
+    strong {
+    left: 0;
+    transform: none;
+  }
+  .planner
+    .kit
+    .kit-rest
+    .socket-tile:first-child
+    .socket-open:is(:hover, :focus-visible)
+    strong,
+  .planner
+    .kit
+    .fragments
+    .socket-tile:nth-child(-n + 2)
+    .socket-open:is(:hover, :focus-visible)
+    strong {
+    left: 0;
+    transform: none;
+  }
+}
+@media (pointer: coarse) {
+  .planner .kit .socket-clear {
+    min-height: 44px;
+  }
+}
+
 .planner .suggest {
   display: grid;
   gap: 12px;
@@ -1231,9 +1439,6 @@
     grid-column: 2;
     justify-self: start;
   }
-  .planner .kit {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 /* ability-parts.tsx opens the choices in a sheet at this width. */
 @media (max-width: 940px) {
@@ -1318,25 +1523,6 @@
     padding: 0 6px;
     font-size: 16px;
     letter-spacing: 0.02em;
-  }
-  .planner .kit-rest {
-    grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
-    gap: 6px;
-  }
-  .planner .kit-rest .socket-open {
-    gap: 9px;
-    padding: 9px 7px;
-  }
-  .planner .fragments {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
-  }
-  .planner .socket-open .glyph,
-  .planner .fragments .socket-tile .glyph {
-    width: 46px;
-  }
-  .planner .socket-clear {
-    width: 46px;
   }
   .planner .ability-board .rule {
     flex-wrap: wrap;

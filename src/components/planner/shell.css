@@ -467,6 +467,23 @@ body:has(.planner) main {
   .planner .observatory .meta {
     margin-bottom: 6px;
   }
+  .planner .observatory .title-row {
+    gap: 6px;
+  }
+  .planner .observatory .build-title {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    justify-items: end;
+    gap: 2px 6px;
+  }
+  .planner .observatory .project-name {
+    grid-row: span 2;
+    justify-self: start;
+    gap: 6px;
+  }
+  .planner .observatory .project-name h1 {
+    font-size: clamp(22px, 7.1vw, 30px);
+  }
   .planner .meta {
     gap: 8px 12px;
   }

@@ -276,15 +276,20 @@ function stage() {
 }
 
 it("breaks the picture on hover and tears a wider trail on a drag", () => {
+  vi.stubGlobal("innerWidth", 1440);
   const { push, burst, send, tearing } = stage();
   send("move", "main", 10);
   send("move", "main", 40);
   const hover = push.mock.lastCall![4]!;
   send("down", "main", 40, { buttons: 1 });
   expect(burst).toHaveBeenCalledTimes(1);
+  // This stage uses 5px fallback cells. Distances are in screen pixels.
+  expect(hover * 5).toBeCloseTo(24);
+  expect(burst.mock.lastCall![2]! * 5).toBeCloseTo(72);
   expect(tearing()).toBe(true);
   send("move", "main", 80, { buttons: 1 });
   expect(push.mock.lastCall![4]).toBeGreaterThan(hover);
+  expect(push.mock.lastCall![4]! * 5).toBeCloseTo(42);
   send("up", "main", 80);
   expect(tearing()).toBe(false);
 });
@@ -658,6 +663,8 @@ it("breaks a paused picture and asks for frames only until it is whole", () => {
   act(() => void document.querySelector("main")!.dispatchEvent(press));
   run(300);
   expect(engine.draw.mock.lastCall![4]!.awake).toBe(true);
+  const [, view, , , pieces] = engine.draw.mock.lastCall!;
+  expect(pieces!.part * view.pixel).toBeLessThanOrEqual(5);
   run(4000);
   const { calls } = engine.draw.mock;
   expect(calls[calls.length - 1][4]!.awake).toBe(false);

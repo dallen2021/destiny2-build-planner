@@ -337,6 +337,38 @@ describe("the subclass editor", () => {
     expect(button(/^Grenade/).textContent).toContain("Healing Grenade");
   });
 
+  it("groups the four abilities in game order and gives Prismatic its own pair", async () => {
+    await start(wearing(subclass(gunslinger, hunter, fiveFragments)));
+    const roles = (selector: string) =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>(selector + " [data-role]"),
+        (el) => el.dataset.role,
+      );
+    expect(roles(".kit-prism")).toEqual([]);
+    for (const sub of [/^Gunslinger · Equipped/, "Prismatic Hunter"]) {
+      await press(sub);
+      expect(roles(".kit-abilities")).toEqual([
+        "classAbility",
+        "movement",
+        "melee",
+        "grenade",
+      ]);
+      expect(roles(".kit-aspects")).toEqual(["aspect", "aspect"]);
+      expect(roles(".kit-fragments")).toHaveLength(6);
+      expect(
+        document.querySelector(".kit > [data-role=super] button"),
+      ).not.toBeNull();
+    }
+    expect(roles(".kit-prism")).toEqual([
+      "transcendence",
+      "transcendenceGrenade",
+    ]);
+    await press(/^Transcendent grenade/);
+    expect(screen()).toContain("This subclass always uses this ability");
+    await press(/^Gunslinger · Equipped/);
+    expect(document.querySelector(".kit-prism")).toBeNull();
+  });
+
   it("forgets the plans that a reset threw away", async () => {
     await start(wearing(subclass(gunslinger, hunter, fiveFragments)));
     await choose(/^Grenade/, "Healing Grenade");

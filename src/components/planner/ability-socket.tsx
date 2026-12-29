@@ -98,6 +98,7 @@ export function SocketTile({
           plug?.name ??
             (locked ? "Locked, needs a fragment point" : "Empty, choose one"),
           plug && changes.map((c) => statText(c.index, c.value)).join(", "),
+          fixed ? "Fixed" : "",
           state,
           problem ? "Needs attention" : "",
         ]
@@ -121,12 +122,20 @@ export function SocketTile({
           </span>
         )}
         <span className="socket-name">
-          {!row && <small>{roleNames[role]}</small>}
+          {!row && (
+            <small>
+              {role === "classAbility"
+                ? "Class"
+                : role === "movement"
+                  ? "Move"
+                  : roleNames[role]}
+            </small>
+          )}
           <strong>{plug?.name ?? (locked ? "Locked" : "Choose")}</strong>
           {plug?.capacity != null && (
             <span className="points">
               <Pips used={0} capacity={plug.capacity} />
-              {plug.capacity} points
+              <span>{plug.capacity} points</span>
             </span>
           )}
           {changes.length > 0 && (

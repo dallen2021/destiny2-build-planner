@@ -11,11 +11,10 @@
   margin-top: 14px;
 }
 .planner .stage {
+  --rail-width: clamp(244px, 18.4vw, 320px);
+  --gear-size: clamp(68px, 5.25vw, 88px);
   display: grid;
-  grid-template-columns: minmax(196px, 236px) minmax(240px, 1fr) minmax(
-      196px,
-      236px
-    );
+  grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--rail-width);
   gap: 0 12px;
   min-height: clamp(500px, calc(100dvh - 330px), 700px);
 }
@@ -37,7 +36,8 @@
   grid-column: 3;
 }
 .planner .rail h2 {
-  padding: 6px 10px;
+  padding: 7px 11px;
+  font-size: clamp(17px, 1.3vw, 21px);
   background: #0a0f17e0;
   border-bottom: 1px solid var(--line-strong);
 }
@@ -68,7 +68,7 @@
 }
 .planner .slot .tile-icon,
 .planner .slot .tile-empty {
-  width: 56px;
+  width: var(--gear-size);
 }
 .planner .slot-text {
   display: grid;
@@ -80,11 +80,13 @@
   align-items: center;
   gap: 5px;
   color: var(--soft);
-  font-size: 12.5px;
+  font-size: clamp(13px, 0.96vw, 15px);
+  flex-wrap: wrap;
+  row-gap: 0;
 }
 .planner .slot-text small img {
-  width: 15px;
-  height: 15px;
+  width: 1.2em;
+  height: 1.2em;
 }
 .planner .slot-element {
   display: inline-flex;
@@ -93,14 +95,14 @@
   color: var(--gold);
 }
 .planner .slot-text strong {
-  font-size: 14.5px;
+  font-size: clamp(15px, 1.14vw, 19px);
   font-weight: 560;
   line-height: 1.22;
   overflow-wrap: anywhere;
 }
 .planner .slot-text em {
   color: var(--ice);
-  font-size: 12px;
+  font-size: clamp(12.5px, 0.94vw, 15px);
   font-style: normal;
   font-weight: 560;
   line-height: 1.2;
@@ -127,7 +129,7 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: 56px;
+  width: var(--gear-size);
   aspect-ratio: 1;
 }
 .planner .subclass-face img {
@@ -148,7 +150,7 @@
   position: relative;
   flex: 1;
   min-height: 0;
-  margin: -46px -70px 0;
+  margin: -20px -70px 0;
 }
 .planner .guardian-poster {
   position: absolute;
@@ -243,6 +245,24 @@
   flex: 1 1 130px;
   max-width: 172px;
   background: #0b1018f0;
+}
+@media (min-width: 721px) and (max-width: 1560px) {
+  .planner .stage-tools .planner-select {
+    flex-basis: 115px;
+  }
+  .planner .stage-tools .planner-select + .planner-select {
+    flex-basis: 143px;
+  }
+  .planner .stage-tools .planner-select select {
+    font-size: 13px;
+    padding-right: 22px;
+  }
+  .planner .stage-tools .planner-select svg + select {
+    padding-left: 7px;
+  }
+  .planner .stage-tools .planner-select svg:last-child {
+    right: 5px;
+  }
 }
 .planner .camera-tools {
   display: flex;
@@ -505,21 +525,19 @@
 
 @media (max-width: 1240px) {
   .planner .stage {
-    grid-template-columns: 200px minmax(170px, 1fr) 200px;
+    --rail-width: 20vw;
+    --gear-size: 5.45vw;
     gap: 0 6px;
   }
   .planner .workspace {
     grid-template-columns: minmax(0, 1fr) 300px;
     gap: 18px;
   }
-  .planner .slot :is(.tile-icon, .tile-empty) {
-    width: 50px;
+  .planner :is(.slot-open, .subclass-slot) {
+    gap: 9px;
   }
   .planner .slot-browse {
     width: 34px;
-  }
-  .planner .stage-tools .planner-select {
-    flex-basis: 100%;
   }
   .planner .stat-row {
     grid-template-columns: 20px 4.5em minmax(0, 1fr) 3.1em 2em;
@@ -534,11 +552,9 @@
     gap: 16px;
   }
   .planner .stage {
-    grid-template-columns: 220px minmax(200px, 1fr) 220px;
+    --rail-width: clamp(224px, 30vw, 274px);
+    --gear-size: clamp(60px, 8vw, 74px);
     min-height: 560px;
-  }
-  .planner .stage-tools .planner-select {
-    flex-basis: 130px;
   }
   .planner .stats-pane {
     align-self: stretch;
@@ -586,15 +602,45 @@
     color: var(--bad);
   }
 }
+/* Keep all five armor pieces reachable above the fold on shorter laptops. */
+@media (min-width: 1101px) and (max-height: 800px) {
+  .planner .observatory {
+    padding-top: 10px;
+  }
+  .planner .workspace {
+    margin-top: 8px;
+  }
+  .planner .stage {
+    --gear-size: clamp(60px, 9dvh, 72px);
+  }
+  .planner .stage-tools {
+    padding-top: 4px;
+    gap: 5px;
+  }
+  .planner .rail {
+    gap: 8px;
+  }
+  .planner .stats-pane {
+    padding-block: 8px;
+  }
+  .planner .stat-row {
+    min-height: 35px;
+  }
+  .planner .stat-status {
+    margin: 2px 0 6px;
+  }
+}
 /* Phone: the Guardian stands beside a readable gear list. */
 @media (max-width: 720px) {
   .planner .workspace {
     gap: 10px;
+    margin-top: 8px;
   }
   .planner .observatory {
-    padding-top: 12px;
+    padding-top: 6px;
   }
   .planner .stage {
+    --gear-size: clamp(46px, 12.5vw, 56px);
     position: relative;
     display: flex;
     flex-direction: column;
@@ -666,15 +712,12 @@
   .planner .subclass-slot {
     padding-left: 7px;
   }
-  .planner :is(.slot .tile-icon, .slot .tile-empty, .subclass-face) {
-    width: 44px;
-  }
   .planner .slot-text {
     gap: 0;
   }
   .planner .slot-text strong {
     line-height: 1.2;
-    font-size: 13.5px;
+    font-size: clamp(13.5px, 3.7vw, 15px);
   }
   .planner .slot-text small {
     line-height: 1.3;

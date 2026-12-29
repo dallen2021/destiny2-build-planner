@@ -451,8 +451,8 @@ function shaderStage(
   let waiting = false;
   const view = frameView(width, height, window.devicePixelRatio || 1, coarse);
   // Chunks are whole blocks too, so they fit the picture exactly.
-  const size = clamp(width / 160, 8, 16);
-  const part = Math.max(3, Math.round(size / view.pixel));
+  const size = clamp(width / 320, 4, 8);
+  const part = Math.max(1, Math.round(size / view.pixel));
   const cols = Math.ceil(view.cols / part);
   const rows = Math.ceil(view.rows / part);
   // A change of theme or pace leaves flying chunks alone.
@@ -659,8 +659,8 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
       const { chunk } = view.current!;
       const box = root.current!.getBoundingClientRect();
       return {
-        x: (e.clientX - box.left) / chunk,
-        y: (e.clientY - box.top) / chunk,
+        x: (e.clientX - box.left) / chunk - 0.5,
+        y: (e.clientY - box.top) / chunk - 0.5,
       };
     };
     // Lengths in chunks. The effect keeps its size on screen.
@@ -687,7 +687,7 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
       // most of the open space.
       if (!touched && onFigure(e)) return false;
       const { x, y } = spot(e);
-      view.current!.field.burst(x, y, reach(135));
+      view.current!.field.burst(x, y, reach(72));
       wake();
       return true;
     }
@@ -723,7 +723,7 @@ export function Horizon({ theme, moving }: { theme: Theme; moving: boolean }) {
       const dx = clamp(at.x - from.x, -60, 60);
       const dy = clamp(at.y - from.y, -60, 60);
       // Fast moves arrive as long jumps, so fill in the path between.
-      const r = reach(pressed ? 78 : 44);
+      const r = reach(pressed ? 42 : 24);
       const n = Math.ceil(Math.hypot(dx, dy) / (r * 0.6));
       for (let i = 1; i <= n; i++)
         field.push(
