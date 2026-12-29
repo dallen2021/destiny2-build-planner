@@ -382,6 +382,13 @@ it("falls back to the plain painter without WebGL and stays still when paused", 
   expect(canvases[0].hidden).toBe(false);
   expect(pixels.createField).toHaveBeenCalledTimes(1);
   expect(frames).not.toHaveBeenCalled();
+  // Calm behind the body, and as vivid as ever toward the edges.
+  const { calm, cols } = vi.mocked(pixels.createField).mock.calls[0][0];
+  const [x, y] = card.bodyOf(800, 600).map((v) => v / 5);
+  expect(calm!(x, y)).toBeGreaterThan(1.7);
+  expect(calm!(x + 30, y)).toBeLessThan(calm!(x, y) / 2);
+  expect(calm!(0, y)).toBeLessThan(0.01);
+  expect(calm!(cols, y)).toBeLessThan(0.01);
 });
 
 const toggle = () => document.querySelector<HTMLElement>("[role=switch]")!;

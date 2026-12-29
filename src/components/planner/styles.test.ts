@@ -9,6 +9,13 @@ const shared = [
   ".planner .arsenal[data-tray]",
 ];
 
+it("names every destination in full on phones too", () => {
+  const css = readFileSync(join(__dirname, "shell.css"), "utf8");
+  const hidden = [...css.matchAll(/([^{}]+)\{[^{}]*display: none/g)];
+  expect(hidden.some(([, rule]) => /nav \.short/.test(rule))).toBe(true);
+  expect(hidden.some(([, rule]) => /nav \.long/.test(rule))).toBe(false);
+});
+
 it("styles each class in one stylesheet", () => {
   const files = new Map<string, Set<string>>();
   for (const file of readdirSync(__dirname)) {

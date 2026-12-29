@@ -11,7 +11,9 @@ import {
 } from "react";
 import { flat, looks, themes, type Painted, type Theme } from "./pixel-scenes";
 import { createField, type PixelField } from "./pixel-field";
+import { calm } from "./pixel-shaders";
 import {
+  bodyOf,
   borrowEngine,
   frameView,
   middleOf,
@@ -356,6 +358,7 @@ function Thumb({ theme }: { theme: Painted }) {
             focus: cols * 0.5,
             place: thumbPlace(theme),
             phone: false,
+            body: [0, 0, 1],
             dim: 0,
           },
           thumbTime,
@@ -411,6 +414,7 @@ function paintedStage(
   const phone = width <= 720;
   const block = phone ? 4 : clamp(Math.round(width / 288), 5, 9);
   const middle = width * middleOf(width);
+  const [bodyX, bodyY, half] = bodyOf(width, height);
   const field = createField({
     scene: looks[theme].scene,
     cols: Math.max(1, Math.ceil(width / block)),
@@ -430,6 +434,12 @@ function paintedStage(
         (0.75 + 0.25 * top)
       );
     },
+    calm: (x, y) =>
+      calm *
+      Math.exp(
+        -(((x * block - bodyX) / half / 0.55) ** 2) -
+          ((y * block - bodyY) / half / 1.2) ** 2,
+      ),
   });
   element.style.width = field.cols * block + "px";
   element.style.height = field.rows * block + "px";

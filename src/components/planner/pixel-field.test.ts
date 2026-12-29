@@ -53,6 +53,29 @@ describe("pixel field", () => {
     expect(differing(before, draw(field))).toBe(0);
   });
 
+  it("softens only the bright colors, and only where it is asked to", () => {
+    // Motes dim as a whole, so leave them out.
+    const { motes, ...rest } = looks.europa.scene;
+    const scene = { ...rest, motes: { ...motes, count: 0 } };
+    const paint = (calm?: (x: number) => number) =>
+      draw(createField({ scene, cols: 120, rows: 80, focus: 45, calm }));
+    const light = (v: number) =>
+      ((v & 255) * 0.3 + ((v >> 8) & 255) * 0.6 + ((v >> 16) & 255) * 0.1) /
+      255;
+    const plain = paint();
+    const soft = paint((x) => (x < 60 ? 1.8 : 0));
+    const kept = { dark: [] as number[], bright: [] as number[] };
+    plain.forEach((v, i) => {
+      if (i % 120 >= 60) return expect(soft[i]).toBe(v);
+      const was = light(v);
+      if (was > 0.45) kept.bright.push(light(soft[i]) / was);
+      else if (was > 0.08 && was < 0.2) kept.dark.push(light(soft[i]) / was);
+    });
+    const mean = (n: number[]) => n.reduce((a, b) => a + b, 0) / n.length;
+    expect(mean(kept.bright)).toBeLessThan(0.65);
+    expect(mean(kept.dark)).toBeGreaterThan(mean(kept.bright) + 0.12);
+  });
+
   it("draws land and towers along the bottom", () => {
     const { scene } = looks.europa;
     const top = (towers: boolean) => {
