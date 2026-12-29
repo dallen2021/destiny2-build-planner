@@ -757,10 +757,7 @@ export function collectArmorItemHashes(
   return [...hashes];
 }
 
-export function collectInventoryDefinitionHashes(
-  profile: DestinyProfileResponse,
-  alternatives: "all" | "planner" = "all",
-): number[] {
+function installedHashes(profile: DestinyProfileResponse) {
   const hashes = new Set<number>();
 
   for (const inventory of Object.values(enabledData(profile.characterEquipment) ?? {})) {
@@ -790,6 +787,39 @@ export function collectInventoryDefinitionHashes(
     }
   }
 
+  return hashes;
+}
+
+export function collectInventoryDefinitionHashes(
+  profile: DestinyProfileResponse,
+  alternatives: "all" | "planner" = "all",
+): number[] {
+  const hashes = installedHashes(profile);
+  addReusableHashes(profile, hashes, alternatives);
+  return [...hashes];
+}
+
+// The first pass includes every installed plug. Only skip a reusable pool
+// when that same manifest proves it will be discarded by normalization.
+export function plannerDefinitionRequest(profile: DestinyProfileResponse) {
+  const hashes = installedHashes(profile);
+  const base = [...hashes];
+  function additional(
+    installed: Readonly<Record<string, DestinyItemDefinition>>,
+  ) {
+    addReusableHashes(profile, hashes, "planner", installed);
+    return [...hashes].slice(base.length);
+  }
+  return { base, additional, hashes };
+}
+
+function addReusableHashes(
+  profile: DestinyProfileResponse,
+  hashes: Set<number>,
+  alternatives: "all" | "planner",
+  definitions?: Readonly<Record<string, DestinyItemDefinition>>,
+) {
+  const sockets = enabledData(profile.itemComponents?.sockets);
   // The planner only expands alternatives for emitted, visible sockets.
   // Skip unused pools before reading their definitions from the world index.
   for (const [id, reusable] of Object.entries(
@@ -801,7 +831,11 @@ export function collectInventoryDefinitionHashes(
         alternatives === "planner" &&
         (!installed ||
           installed.isVisible === false ||
-          (installed.plugHash == null && !installed.isVisible))
+          (installed.plugHash == null && !installed.isVisible) ||
+          (installed.plugHash != null &&
+            cosmeticCategory(
+              definitions?.[installed.plugHash]?.plug?.plugCategoryIdentifier,
+            )))
       )
         continue;
       if (!Array.isArray(plugs)) continue;
@@ -812,8 +846,6 @@ export function collectInventoryDefinitionHashes(
       }
     }
   }
-
-  return [...hashes];
 }
 
 function getKindFromText(value: string | undefined): ItemKind | null {
@@ -1039,10 +1071,14 @@ function createPlugReader(definitions: DestinyDefinitionBundle) {
 
 // The planner never sends these alternatives. Skip expansion before walking
 // the often large cosmetic pools. Installed plugs always stay on the item.
+function cosmeticCategory(category?: string | null) {
+  return /shader|ornament|skin|tracker|memento/i.test(category ?? "");
+}
+
 function plannerNeedsAlternatives(kind: ItemKind, active: NormalizedPlug) {
   return (
     active.isVisible &&
-    !/shader|ornament|skin|tracker|memento/i.test(active.category ?? "") &&
+    !cosmeticCategory(active.category) &&
     (kind !== "armor" || /tuning.mods|v2_general/.test(active.category ?? ""))
   );
 }

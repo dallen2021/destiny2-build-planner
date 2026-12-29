@@ -46,6 +46,44 @@ it("projects every legal stat and tuning option without sharing display tables",
   expect(solverInput(request).items.every((i) => !i.sockets.length)).toBe(true);
 });
 
+it("shares only identical mod alternatives within one worker message", () => {
+  const source = equipped.find((i) => i.sockets[0]?.reusablePlugs.length)!;
+  const socket = source.sockets[0];
+  const plug = socket.reusablePlugs[0];
+  const project = (patch: Partial<typeof plug>) => {
+    const item = {
+      ...source,
+      sockets: [
+        {
+          ...socket,
+          reusablePlugs: [plug, { ...plug }, { ...plug, ...patch }],
+        },
+      ],
+    };
+    return solverInput({
+      ...request,
+      items: [item],
+      draft: { ...request.draft, allowMods: true },
+    }).items[0].sockets[0].reusablePlugs;
+  };
+  for (const patch of [
+    { index: plug.index + 1 },
+    { category: "different" },
+    { cost: (plug.cost ?? 0) + 1 },
+    { changes: { Health: -7 } },
+    { canInsert: !plug.canInsert },
+    { isEnabled: !plug.isEnabled },
+    { isVisible: !plug.isVisible },
+  ]) {
+    const alternatives = project(patch);
+    const [first, copy, changed] = structuredClone(alternatives);
+    expect(copy).toBe(first);
+    expect(changed).not.toBe(first);
+    expect(changed).toMatchObject(patch);
+    expect(alternatives[0]).not.toBe(project(patch)[0]);
+  }
+});
+
 it("keeps ranking, mod choices, Exotic pins and both trial outcomes", () => {
   compare(request);
   const exotic = items.find(

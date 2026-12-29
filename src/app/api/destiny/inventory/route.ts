@@ -10,7 +10,7 @@ import { readFailure, type ReadSource } from "@/lib/bungie/read-errors";
 import { getOptionalBungieConfig } from "@/lib/bungie/config";
 import { readWorld } from "@/lib/bungie/world";
 import {
-  collectInventoryDefinitionHashes,
+  plannerDefinitionRequest,
   normalizeDestinyInventory,
   protectedLoadoutItems,
   type DestinyProfileResponse,
@@ -86,10 +86,10 @@ export async function GET(request: NextRequest) {
           "Could not verify the Guardian roster. Retry the inventory refresh.",
           502,
         );
-      const hashes = collectInventoryDefinitionHashes(profile, "planner");
+      const { base, additional, hashes } = plannerDefinitionRequest(profile);
       let world;
       try {
-        world = await readWorld(config.apiKey, hashes);
+        world = await readWorld(config.apiKey, base, additional);
       } catch (error) {
         return upstream(error, "manifest");
       }
@@ -134,10 +134,11 @@ export async function GET(request: NextRequest) {
         manifestVersion: version,
         manifestLanguage: "en",
         manifestDefinitionCount: Object.keys(definitions.inventoryItems).length,
-        manifestMissingDefinitionCount: hashes.filter(
+        manifestMissingDefinitionCount: [...hashes].filter(
           (h) => !definitions.inventoryItems[h],
         ).length,
-        partial: stale || !hasInventoryCoverage(profile, data.items, definitions),
+        partial:
+          stale || !hasInventoryCoverage(profile, data.items, definitions),
         membershipId: membership.membershipId,
         membershipType: membership.membershipType,
         membershipDisplayName: membership.displayName,

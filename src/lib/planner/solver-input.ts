@@ -65,6 +65,27 @@ export type SolverItem = Pick<
 // and equipped items as well as unowned previews, even on a trial search.
 export function solverInput(request: Request): SolverRequest {
   const { allowMods } = request.draft;
+  // Structured clone preserves references within a message. Reuse the
+  // projection of identical alternatives for this search only. A matching
+  // hash alone cannot establish the item's socket state or stat changes.
+  const alternatives = new Map<number, SolverPlug>();
+  function reusable(p: Plug) {
+    const prior = alternatives.get(p.plugHash);
+    if (
+      prior &&
+      prior.index === p.index &&
+      prior.category === p.category &&
+      prior.cost === p.cost &&
+      prior.changes === p.changes &&
+      prior.canInsert === p.canInsert &&
+      prior.isVisible === p.isVisible &&
+      prior.isEnabled === p.isEnabled
+    )
+      return prior;
+    const next = mod(p);
+    alternatives.set(p.plugHash, next);
+    return next;
+  }
   return {
     ...request,
     items: request.items.map((item) => {
@@ -103,7 +124,7 @@ export function solverInput(request: Request): SolverRequest {
           allowMods && inspector?.energy
             ? item.sockets.filter(isStatSocket).map((s) => ({
                 ...mod(s),
-                reusablePlugs: s.reusablePlugs.map(mod),
+                reusablePlugs: s.reusablePlugs.map(reusable),
               }))
             : [],
       };

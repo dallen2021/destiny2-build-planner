@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
 import {
   normalizeDestinyInventory,
+  plannerDefinitionRequest,
+  collectInventoryDefinitionHashes,
   type DestinyItemDefinition,
   type DestinyProfileResponse,
 } from "./inventory";
@@ -103,6 +105,46 @@ it("matches the former inventory response, including order, empty sockets and in
   expect(actual.items.find((i) => i.id === "c")?.sockets[0].isEnabled).toBe(
     false,
   );
+});
+
+it("excludes cosmetic-only pools before manifest lookup without losing shared or unknown alternatives", () => {
+  const profile = makeProfile();
+  const plugs = profile.itemComponents!.reusablePlugs!.data!.b.plugs!;
+  for (let i = 0; i < 5; i++) {
+    plugs[i] = Array.from({ length: 200 }, (_, j) => ({
+      plugItemHash: 1000 + i * 200 + j,
+    }));
+  }
+  // One cosmetic option is also needed by a perk socket. Keep the
+  // definition even when another reference to it has been skipped.
+  plugs[8] = [{ plugItemHash: 1001 }, { plugItemHash: 16 }];
+  plugs[9] = [{ plugItemHash: 3000 }];
+  plugs[12] = [{ plugItemHash: 3001 }];
+  const all = collectInventoryDefinitionHashes(profile, "planner");
+  const request = plannerDefinitionRequest(profile);
+  const select = (ids: number[]) =>
+    Object.fromEntries(
+      ids.filter((id) => definitions[id]).map((id) => [id, definitions[id]]),
+    );
+  const initial = select(request.base);
+  const more = request.additional(initial);
+  expect(more).toEqual([4, 55, 1001, 3000, 3001]);
+  expect(request.hashes.size).toBe(all.length - 999);
+  expect([...request.hashes]).toEqual([...request.base, ...more]);
+  const available = Object.fromEntries(
+    all.map((id) => [
+      id,
+      definitions[id] ?? { displayProperties: { name: "Plug #" + id } },
+    ]),
+  );
+  const filtered = Object.fromEntries(
+    [...request.hashes].map((id) => [id, available[id]]),
+  );
+  expect(normalizeDestinyInventory(profile, filtered, "planner")).toStrictEqual(
+    normalizeDestinyInventory(profile, available, "planner"),
+  );
+  delete initial[10];
+  expect(plannerDefinitionRequest(profile).additional(initial)).toContain(1000);
 });
 
 it("never looks up unused cosmetic alternatives in a planner response", () => {

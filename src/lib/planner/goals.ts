@@ -73,15 +73,31 @@ export function rankedGoals({ priorities, targets }: ArmorGoals) {
   // Necessary (not sufficient) stat floors for matching a ranked cutoff.
   // A better earlier tier can win regardless of the later ones, so stop at
   // the first tier where the current cutoff still has room to improve.
-  function floors(cutoff: number[]) {
-    const result = STATS.map(() => -Infinity);
-    for (const { indices } of tiers) {
-      let worst = 0;
-      for (const i of indices) worst = Math.max(worst, desired[i] - cutoff[i]);
-      for (const i of indices) result[i] = desired[i] - worst;
-      if (worst > 0) break;
+  function floors(cutoff: number[], integral: boolean) {
+    let active = 0;
+    for (const { indices, mask } of tiers) {
+      active |= mask;
+      fill(lhs, indices, cutoff);
+      if (!lhs[0]) continue;
+      // A contender can tie the k worst gaps, or improve the first
+      // differing gap and tie all remaining gaps at that smaller value.
+      // For fractional inputs keep the conservative worst-gap bound.
+      const allowed = [0];
+      for (let k = 1; k <= indices.length; k++) {
+        let sum = 0,
+          largest = 0;
+        for (let j = 0; j < k; j++) {
+          largest = Math.max(
+            largest,
+            sum + (k - j) * (lhs[j] - (integral ? 1 : 0)),
+          );
+          sum += lhs[j];
+        }
+        allowed.push(Math.max(sum, largest));
+      }
+      return { active, mask, allowed };
     }
-    return result;
+    return { active, mask: 0, allowed: [0] };
   }
   // A single mod cannot be spent on two stats. Check the total points
   // available for each prefix of ranks. Only extend the prefix when no
