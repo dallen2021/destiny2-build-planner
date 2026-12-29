@@ -4,6 +4,7 @@
   --tile: 58px;
   --gap: 6px;
   --column: calc(4 * var(--tile) + 3 * var(--gap));
+  --gutter: clamp(14px, 1.7vw, 28px);
   --mw: #e2ad2f;
   position: relative;
   padding-bottom: 40px;
@@ -44,7 +45,7 @@
   grid-template-columns:
     repeat(var(--guardians), var(--column))
     minmax(0, 1fr);
-  gap: 0 clamp(14px, 1.7vw, 28px);
+  gap: 0 var(--gutter);
 }
 .planner .store-tabs {
   display: none;
@@ -59,6 +60,20 @@
   }
   .planner .standings .store > dl {
     grid-template-columns: repeat(3, auto);
+  }
+  .planner .banners .store:not([data-vault]) .banner {
+    gap: 5px;
+    padding: 0 8px;
+  }
+  .planner .banners .store:not([data-vault]) :is(strong, b) {
+    font-size: 17px;
+  }
+  .planner .banners .store:not([data-vault]) svg {
+    width: 18px;
+    margin-left: 34px;
+  }
+  .planner .board[data-size="L"] .banners .store:not([data-vault]) svg {
+    margin-left: 0;
   }
 }
 
@@ -175,9 +190,6 @@
   object-fit: cover;
   object-position: left;
 }
-.planner .banner > img + strong {
-  padding-left: 44px;
-}
 .planner .banner strong {
   font: 600 21px/1 var(--display);
   letter-spacing: 0.04em;
@@ -205,6 +217,37 @@
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.planner .banner > img ~ svg {
+  margin-left: 40px;
+}
+.planner .banner > svg {
+  flex: none;
+  filter: drop-shadow(0 0 3px #000);
+}
+/* The Guardian of the open build. One stripe runs down the gutter beside the
+   whole column, and the header carries it on while it sticks. */
+.planner .banner[data-active] {
+  overflow: visible;
+}
+.planner .banner[data-active] > svg {
+  color: var(--gold);
+}
+.planner .lane,
+.planner .banner[data-active]::before {
+  position: absolute;
+  border-left: 3px solid var(--gold);
+  pointer-events: none;
+}
+.planner .banner[data-active]::before {
+  inset: 0 auto -8px -9px;
+  content: "";
+}
+.planner .lane {
+  top: var(--top, 170px);
+  bottom: 40px;
+  left: calc(var(--lane) * (var(--column) + var(--gutter)) - 9px);
+  opacity: 0.6;
 }
 .planner .room {
   position: absolute;
@@ -300,6 +343,10 @@
     sans-serif;
   letter-spacing: 0;
   text-transform: none;
+}
+.planner .board-heading .mail-note {
+  color: var(--soft);
+  text-align: left;
 }
 .planner .board-heading button:hover {
   color: var(--gold);
@@ -593,7 +640,9 @@
   width: 100%;
   height: auto;
   aspect-ratio: 1;
-  box-shadow: 0 0 0 0.5px #000b, 0 0 2px 0.5px #0009;
+  box-shadow:
+    0 0 0 0.5px #000b,
+    0 0 2px 0.5px #0009;
 }
 .planner .pips i {
   width: 5px;
@@ -1653,6 +1702,12 @@
   }
   .planner .board-row > .store:not([data-current]) {
     display: none !important;
+  }
+  .planner .lane {
+    left: -9px;
+  }
+  .planner .lane:not([data-on]) {
+    display: none;
   }
   .planner .store-tabs {
     display: flex;

@@ -33,6 +33,7 @@ import { game, selectedRoll } from "@/lib/planner/gear";
 import { champion, champions, Face, tagOrder, type Champion } from "./marks";
 import { pieceTotal } from "./stat-check";
 import { GameImage, Select, statesBeyond } from "./parts";
+import { allClear, copyNotes, type CopyNotes } from "./vault-notes";
 import { ammoTypes, elements } from "./vault-view";
 
 export const slots = [...WEAPONS, ...SLOTS];
@@ -405,6 +406,37 @@ function RollNames({ item }: { item: Item }) {
   ));
 }
 
+// One copy's side of what differs. Its neighbors list the same labels.
+function Notes({
+  notes,
+  at,
+  id,
+}: {
+  notes: CopyNotes;
+  at: number;
+  id?: string;
+}) {
+  if (!notes.rows.length) return null;
+  const missing = notes.rows.filter((r) => r.values[at] === null);
+  return (
+    <dl className="copy-notes" id={id}>
+      {notes.rows.map(
+        (r, n) =>
+          r.values[at] !== null && (
+            <div key={n}>
+              <dt>{r.label}</dt> <dd>{r.values[at]}</dd>
+            </div>
+          ),
+      )}
+      {missing.length > 0 && (
+        <div>
+          <dt>Unknown</dt> <dd>{missing.map((r) => r.label).join(", ")}</dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
 export function Inventory({
   items,
   selected,
@@ -466,6 +498,12 @@ export function Inventory({
       counts.set(i.itemHash, [...(counts.get(i.itemHash) ?? []), i]);
     return counts;
   }, [items]);
+  const verdict = vault
+    ? allClear(
+        Array.from(reports.values(), (r) => r.group),
+        incomplete,
+      )
+    : undefined;
   const ids = new Set(selected.map((i) => i.id));
   const needle = plain(query.trim());
   const found = items.filter(
@@ -526,7 +564,7 @@ export function Inventory({
     ? cursor
     : shown.find((i) => section(i) === headings[0])?.id;
   const picking = pairing || chosen.length > 0;
-  function tile(i: Item) {
+  function tile(i: Item, notes?: ReactNode) {
     const report = reports.get(i.id);
     const pos = pair.indexOf(i.id);
     const pinned = draft.pins.includes(i.id);
@@ -570,6 +608,7 @@ export function Inventory({
           className="open-gear"
           data-id={i.id}
           aria-label={label}
+          aria-describedby={notes ? "notes-" + i.id : undefined}
           aria-haspopup="dialog"
           aria-expanded={open && openId === i.id}
           tabIndex={stop === i.id ? 0 : -1}
@@ -678,6 +717,7 @@ export function Inventory({
             {pos < 0 ? "+" : pos ? "B" : "A"}
           </button>
         )}
+        {notes}
       </article>
     );
   }
@@ -688,16 +728,17 @@ export function Inventory({
       groups.set(i.itemHash, [...(groups.get(i.itemHash) ?? []), i]);
     return Array.from(groups, ([hash, group]) => {
       const all = copies.get(hash) ?? group;
-      const cells = group.map(tile);
-      if (all.length < 2) return cells;
+      if (all.length < 2) return group.map((i) => tile(i));
+      const notes = copyNotes(all, tags);
+      const { rows, unknown } = notes;
+      const rest = all.filter((i) => !group.includes(i));
       return (
         <div className="copy-group" key={hash}>
           <div>
             <span>
               <Copy size={13} aria-hidden="true" /> {all.length} copies of{" "}
               {group[0].name}
-              {group.length < all.length &&
-                " · " + (all.length - group.length) + " not in this list"}
+              {rest.length > 0 && " · " + rest.length + " not in this list"}
             </span>
             <button
               className="text-link"
@@ -710,7 +751,33 @@ export function Inventory({
               Compare
             </button>
           </div>
-          {cells}
+          {(!rows.length || unknown.length > 0) && (
+            <p className="copy-same">
+              {[
+                !rows.length && "Nothing visible differs.",
+                unknown.length > 0 &&
+                  "Unknown on every copy: " + unknown.join(", ") + ".",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            </p>
+          )}
+          {group.map((i) =>
+            tile(
+              i,
+              rows.length > 0 && (
+                <Notes notes={notes} at={all.indexOf(i)} id={"notes-" + i.id} />
+              ),
+            ),
+          )}
+          {rows.length > 0 &&
+            rest.map((i) => (
+              <div className="copy-else" key={i.id}>
+                <strong>{identify(i)}</strong>
+                <small> {reports.get(i.id)?.group} · Not in this list</small>
+                <Notes notes={notes} at={all.indexOf(i)} />
+              </div>
+            ))}
         </div>
       );
     });
@@ -731,10 +798,17 @@ export function Inventory({
       {vault && (
         <div className="review">
           <p>
-            Advice only. This app can’t dismantle, move or lock anything.
+            Vault Clean only recommends what to review. It never changes your
+            items.
             {incomplete &&
-              " Some protections couldn’t be checked, so suggestions are paused."}
+              " Some gear or protections couldn’t be checked, so suggestions are paused."}
           </p>
+          {verdict && (
+            <p className="all-clear" role="status">
+              <ShieldCheck size={17} aria-hidden="true" />
+              {verdict}
+            </p>
+          )}
           <div className="review-groups" role="group" aria-label="Review group">
             {reviewGroups.map(([g, hint]) => (
               <button
@@ -906,7 +980,7 @@ export function Inventory({
                 </div>
               )}
               <div className="gear-matrix">
-                {vault ? clusters(list) : list.map(tile)}
+                {vault ? clusters(list) : list.map((i) => tile(i))}
               </div>
             </section>
           );
