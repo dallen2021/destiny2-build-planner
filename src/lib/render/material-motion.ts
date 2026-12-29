@@ -3,6 +3,26 @@
 const cycleMs = 48_000;
 const intervalMs = 1000 / 30;
 
+// The item viewer unmounts its dialog as it closes. Its later "toggle"
+// event can fire on a detached node and never reach the document. Listen
+// before the change, then read the final state after the DOM commit.
+export function watchDialogs(update: () => void) {
+  let request: number | undefined;
+  function changing(event: Event) {
+    if (!(event.target instanceof HTMLDialogElement) || request !== undefined)
+      return;
+    request = requestAnimationFrame(() => {
+      request = undefined;
+      update();
+    });
+  }
+  document.addEventListener("beforetoggle", changing, true);
+  return () => {
+    document.removeEventListener("beforetoggle", changing, true);
+    if (request !== undefined) cancelAnimationFrame(request);
+  };
+}
+
 export function materialMotion(draw: () => void) {
   const phase = { value: 0 };
   let request: number | undefined;

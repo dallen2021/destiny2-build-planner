@@ -1,5 +1,6 @@
+// @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { materialMotion } from "./material-motion";
+import { materialMotion, watchDialogs } from "./material-motion";
 
 function setup() {
   const frames = new Map<number, FrameRequestCallback>();
@@ -22,6 +23,38 @@ function setup() {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it("resumes when a closing dialog detaches before its toggle event", () => {
+  const { motion, tick, draw, frames } = setup();
+  const dialog = document.createElement("dialog");
+  document.body.append(dialog);
+  const stop = watchDialogs(() =>
+    motion.animate(!document.querySelector("dialog[open]")),
+  );
+  try {
+    motion.animate(true);
+    tick(0);
+    dialog.dispatchEvent(new Event("beforetoggle"));
+    dialog.open = true;
+    tick(40);
+    expect(frames.size).toBe(0);
+    const count = draw.mock.calls.length;
+    dialog.dispatchEvent(new Event("beforetoggle"));
+    dialog.open = false;
+    dialog.remove();
+    dialog.dispatchEvent(new Event("toggle"));
+    tick(80);
+    tick(120);
+    expect(draw).toHaveBeenCalledTimes(count + 1);
+    document.body.append(dialog);
+    dialog.dispatchEvent(new Event("beforetoggle"));
+  } finally {
+    stop();
+    motion.dispose();
+    dialog.remove();
+  }
+  expect(frames.size).toBe(0);
 });
 
 it("draws static, paused and reduced-motion armor only on demand", () => {

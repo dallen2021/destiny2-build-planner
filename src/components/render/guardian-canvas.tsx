@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { loadGear, loadPalette } from "@/lib/render/gear-model";
-import { materialMotion } from "@/lib/render/material-motion";
+import { materialMotion, watchDialogs } from "@/lib/render/material-motion";
 import { poseTransforms, type Pose } from "@/lib/render/pose";
 
 export type GearItem = {
@@ -124,18 +124,13 @@ function createScene(
           !!mount.closest("dialog[open]")),
     );
   }
-  // A full-screen item viewer can cover an intersecting canvas. Check
-  // when dialogs change instead of querying the page on each frame.
-  function dialogChanged(event: Event) {
-    if (event.target instanceof HTMLDialogElement) updateMotion();
-  }
+  const stopWatching = watchDialogs(updateMotion);
   const visibility = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     updateMotion();
   });
   visibility.observe(mount);
   document.addEventListener("visibilitychange", updateMotion);
-  document.addEventListener("toggle", dialogChanged, true);
   reduced.addEventListener("change", updateMotion);
   let female = false;
   let height = 1.87;
@@ -261,7 +256,7 @@ function createScene(
       motion.dispose();
       visibility.disconnect();
       document.removeEventListener("visibilitychange", updateMotion);
-      document.removeEventListener("toggle", dialogChanged, true);
+      stopWatching();
       reduced.removeEventListener("change", updateMotion);
       observer.disconnect();
       controls.removeEventListener("change", render);
