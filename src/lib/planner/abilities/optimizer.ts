@@ -40,12 +40,17 @@ export function abilitySource(
   )
     return;
 
-  const { plan, artifactPoints } = saved.value;
-  const { issues, stats: preview } = evaluatePlan(plan, {
+  const { plan, artifactPoints, simulateArtifact } = saved.value;
+  const {
+    issues,
+    stats: preview,
+    artifact,
+  } = evaluatePlan(plan, {
     characterClass: classType,
     equipped: { item, manifestVersion: data.manifestVersion },
     artifactProgress,
     artifactPoints,
+    simulateArtifact,
   });
   const source = {
     character: { id, classType, stats },
@@ -56,6 +61,12 @@ export function abilitySource(
       ...source,
       error:
         "Review your ability plan before optimizing (" + issues[0].code + ").",
+    };
+  if (artifact?.budget === null && artifact.pointsUsed > 0)
+    return {
+      ...source,
+      error:
+        "Refresh the equipped artifact or enter a manual budget before optimizing with artifact picks.",
     };
   if (!preview?.adjustmentDelta)
     return {

@@ -14,7 +14,6 @@ import {
 } from "@/lib/planner/abilities";
 import type { ArmorGoals, Item } from "@/lib/planner/model";
 import {
-  artifact,
   elementOf,
   outdated,
   snapshot,
@@ -304,7 +303,14 @@ function ArtifactTab({ board, setTab }: PlannerProps & { board: Board }) {
   const [hash, select] = useState<number>();
   const aside = useAside();
   const shown =
-    hash ?? (narrow ? undefined : artifact?.tiers[0]?.perks[0]?.hash);
+    hash &&
+    board.evaluation.artifact?.tiers.some((t) =>
+      t.perks.some((p) => p.hash === hash),
+    )
+      ? hash
+      : narrow
+        ? undefined
+        : board.evaluation.artifact?.tiers[0]?.perks[0]?.hash;
   const detail = shown && (
     <PerkDetail
       board={board}
@@ -567,7 +573,10 @@ export function AbilityPlanner(props: PlannerProps) {
                   ? evaluation.issues.length + " to fix"
                   : bad
                     ? bad + (bad > 1 ? " mismatches" : " mismatch")
-                    : "No conflicts found"}
+                    : evaluation.artifact?.budget === null &&
+                        evaluation.artifact.pointsUsed > 0
+                      ? "Artifact unverified"
+                      : "No conflicts found"}
               </span>
             )}
           </p>

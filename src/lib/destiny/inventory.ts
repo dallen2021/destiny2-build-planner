@@ -1,3 +1,6 @@
+import { weaponContributions } from "../planner/weapon-contributions";
+import { gameLoadouts, type GameLoadout } from "./loadout-read";
+import { installedTracker } from "./tracker";
 import type { ItemActionsState } from "./action-contract";
 import type { ItemSpace } from "./item-space";
 import { characterIds, enabledData } from "./profile-coverage";
@@ -41,6 +44,7 @@ export type DestinyItemDefinition = {
   iconWatermarkShelved?: string;
   inventory?: {
     bucketTypeHash?: number;
+    maxStackSize?:number;
     tierType?: number;
     tierTypeHash?: number;
     tierTypeName?: string;
@@ -59,6 +63,7 @@ export type DestinyItemDefinition = {
   itemTypeAndTierDisplayName?: string;
   itemTypeDisplayName?: string;
   plug?: {
+    uiPlugLabel?: string;
     energyCost?: { energyCost?: number };
     plugCategoryHash?: number;
     plugCategoryIdentifier?: string;
@@ -130,6 +135,8 @@ export type DestinyEquipableItemSetDefinition = {
 };
 
 export type DestinyDefinitionBundle = {
+  loadoutNames?:Record<string,{name?:string}>;
+  loadoutIcons?:Record<string,{iconImagePath?:string}>;
   statGroups?: Record<string,{scaledStats?:{statHash:number; maximumValue:number; displayAsNumeric:boolean; displayInterpolation?:{value:number;weight:number}[]}[]}>;
   buckets?: Record<string, DestinyInventoryBucketDefinition>;
   damageTypes?: Record<string, DestinyDamageTypeDefinition>;
@@ -180,7 +187,8 @@ export type DestinyProfileResponse = {
     data?: Record<string, { seasonalArtifact?: unknown }>;
   };
   characterLoadouts?: {
-    data?:Record<string,{loadouts?:{items?:{itemInstanceId?:string}[]}[]}>;
+    disabled?:boolean;
+    data?:Record<string,{loadouts?:{nameHash?:number;iconHash?:number;items?:{itemInstanceId?:string}[]}[]}>;
   };
   characters?: {
     data?: Record<
@@ -215,6 +223,10 @@ export type DestinyProfileResponse = {
     data?: Record<string, { items?: DestinyInventoryItem[] }>;
   };
   itemComponents?: {
+    plugObjectives?: {
+      disabled?:boolean;
+      data?: Record<string,{objectivesPerPlug?: Record<string,{objectiveHash?:number; progress?:number;visible?:boolean}[]>}>;
+    };
     instances?: {
       data?: Record<string, DestinyItemInstanceComponent>;
     };
@@ -247,6 +259,12 @@ export type DestinyProfileResponse = {
 };
 
 export type NormalizedStat = {
+  /** Installed socket index and its signed marginal display points. */
+  sources?: [number,number][];
+  tierBonus?: number;
+  reported?: number;
+  capped?: boolean;
+  description?: string;
   icon?: string | null;
   maximum?: number;
   linear?: boolean;
@@ -260,6 +278,7 @@ export type NormalizedStat = {
 };
 
 export type CharacterSummary = {
+  gameLoadouts?:GameLoadout[];
   /** Only present when both Bungie components agree with the catalog. */
   artifactProgress?: ArtifactProgress;
   genderType?: number;
@@ -271,11 +290,12 @@ export type CharacterSummary = {
   stats: NormalizedStat[];
 };
 
-export type ItemLocation = "catalog" | "equipped" | "carried" | "vault" | "postmaster";
+export type ItemLocation = "account" | "catalog" | "equipped" | "carried" | "vault" | "postmaster";
 export type GearLocation = ItemLocation;
 export type ItemKind =
   | "weapon"
   | "armor"
+  | "finisher"
   | "ghost"
   | "ship"
   | "vehicle"
@@ -362,6 +382,8 @@ export type NormalizedItemState = {
 };
 
 export type NormalizedDestinyItem = {
+  tracker?: ReturnType<typeof installedTracker>;
+  stackLimit?:number;
   art?: string | null;
   baseArt?: string | null;
   family?: string;
@@ -455,12 +477,12 @@ export type NormalizedDestinyInventory = {
   };
   vaultSummary: {
     itemCount: number;
+    capacity?:number;
   };
   weapons: NormalizedWeaponItem[];
 };
 
-// Loadouts are private. Only return the instance IDs needed for advisory
-// protection. If a character's loadouts cannot be read, withhold suggestions.
+// Keep advisory protection independent of the read-only loadout summary. If a character's loadouts cannot be read, withhold suggestions.
 export function protectedLoadoutItems(profile: DestinyProfileResponse) {
   const characters = characterIds(profile);
   const data = enabledData(profile.characterLoadouts);
@@ -832,6 +854,12 @@ function getItemKind({
     return "weapon";
   }
 
+  const home=definition.inventory?.bucketTypeHash;
+  if(home===3683254069 || definition.itemType===29)return "finisher";
+  if(home===1469714392 || bucketHash===1469714392)
+    return definition.itemTypeDisplayName==="Currency"?"currency":"consumable";
+  if(home===3313201758 || bucketHash===3313201758)return "mod";
+
   if (definition.itemType === DESTINY_ITEM_TYPE_ENGRAM) {
     return "engram";
   }
@@ -1189,7 +1217,14 @@ function getItemLocation({
     return "postmaster";
   }
 
-  return source === "profile" ? "vault" : "carried";
+  // ProfileInventories includes both the General vault and account buckets.
+  // The instance's current bucket wins over its definition's destination.
+  if(source==="profile"){
+    if(bucketLocation===2 || item.bucketHash===138197802)return "vault";
+    if(bucket.scope==="account" || item.bucketHash===1469714392 || item.bucketHash===3313201758)return "account";
+    return "vault"; // legacy definitions without bucket metadata
+  }
+  return "carried";
 }
 
 /**
@@ -1206,37 +1241,40 @@ function applyArmorStatBases({
   sockets: NormalizedSocket[];
   stats: NormalizedStat[];
 }): void {
-  const contributions = new Map<number, number>();
-  for (const socket of sockets) {
-    if (!socket.isEnabled || !socket.isVisible) {
-      continue;
-    }
-    // Only stat-bearing mod/masterwork plugs add to base; the intrinsic
-    // archetype roll and cosmetics do not.
-    if (
-      !categoryIncludes(socket, /mod|masterwork|enhancement/) ||
-      categoryIncludes(socket, /shader|ornament|intrinsic/)
-    ) {
-      continue;
-    }
-    const plugDefinition = getInventoryDefinition(definitions, socket.plugHash);
-    for (const investment of plugDefinition?.investmentStats ?? []) {
-      if (
-        investment.isConditionallyActive ||
-        investment.statTypeHash == null ||
-        investment.value == null
-      ) {
-        continue;
-      }
-      contributions.set(
-        investment.statTypeHash,
-        (contributions.get(investment.statTypeHash) ?? 0) + investment.value,
-      );
+  // Hidden armor_stats rolls are intrinsic. Armor 3.0 masterwork and
+  // Balanced Tuning affect only the zero-base stats, before any other mods.
+  const active = sockets.filter(s=>s.isEnabled && s.plugHash);
+  const rolls = active.filter(s=>s.category==="armor_stats");
+  const intrinsic = new Map<number,number>();
+  for(const roll of rolls){
+    for(const [hash,n] of Object.entries(roll.investments??{})){
+      if(ARMOR_3_STAT_NAME_BY_HASH[hash]&&n>0)
+        intrinsic.set(Number(hash), (intrinsic.get(Number(hash))??0)+n);
     }
   }
-
+  const complete = rolls.length===3 && intrinsic.size===3;
   for (const stat of stats) {
-    stat.base = Math.max(0, stat.value - (contributions.get(stat.hash) ?? 0));
+    const sources: [number,number][]=[];
+    let unknown=false;
+    for(const socket of active){
+      if(!categoryIncludes(socket,/mod|masterwork|enhancement/) ||
+        categoryIncludes(socket,/shader|ornament|intrinsic/))continue;
+      const def=getInventoryDefinition(definitions,socket.plugHash);
+      for(const inv of def?.investmentStats??[]){
+        if(inv.statTypeHash!==stat.hash||!inv.value)continue;
+        if(inv.isConditionallyActive){
+          if(!complete || (socket.category!=="v460.plugs.armor.masterworks" && socket.plugHash!==3122197216)){
+            unknown=true;break;
+          }
+          if(intrinsic.has(stat.hash))continue;
+        }
+        sources.push([socket.index,inv.value]);
+      }
+    }
+    const base=stat.value-sources.reduce((n,[,v])=>n+v,0);
+    if(unknown||base<0||(complete && base!==(intrinsic.get(stat.hash)??0)))continue;
+    stat.base=base;
+    if(sources.length)stat.sources=sources;
   }
 }
 
@@ -1359,9 +1397,20 @@ function normalizeItem({
   for(const stat of stats){
     const info=scale?.scaledStats?.find(s=>s.statHash===stat.hash);
     if (!info) continue;
-    stat.maximum=info.maximumValue;
+    // The investment ceiling and the end of an offset display scale differ
+    // (Cooling Efficiency is displayed as 40–140 for 0–100 investment).
+    const curve = info.displayInterpolation;
+    const end = curve?.at(-1);
+    stat.maximum = kind === "weapon" && !info.displayAsNumeric &&
+      end?.value === info.maximumValue && end.weight > end.value &&
+      curve?.every(p => p.weight - p.value === end.weight - end.value)
+      ? end.weight : info.maximumValue;
     stat.display=info.displayAsNumeric?"number":"bar";
     stat.linear=!!info.displayInterpolation?.length&&info.displayInterpolation.every(p=>p.value===p.weight);
+  }
+  if (kind === "weapon") {
+    weaponContributions(stats,definition,definitions,sockets,
+      hasStateBit(item.state, ITEM_STATE_MASTERWORK), instance?.gearTier ?? null);
   }
   if (kind === "armor") {
     applyArmorStatBases({ definitions, sockets, stats });
@@ -1375,6 +1424,11 @@ function normalizeItem({
   });
   const classType = definition.classType ?? null;
   const gearTier = instance?.gearTier ?? null;
+  const tracker = kind === "weapon" ? installedTracker(profile,itemInstanceId,sockets) : undefined;
+  const ornament = kind === "weapon" ? sockets.find(s =>
+    s.isEnabled && s.isVisible &&
+    definitions.inventoryItems[s.plugHash]?.itemCategoryHashes?.includes(3124752623)
+  ) ?? null : findPlugByCategory(sockets, /ornament|skin/);
   const rarity = definition.inventory?.tierTypeName ?? null;
 
   return {
@@ -1412,7 +1466,9 @@ function normalizeItem({
     location,
     masterwork: findPlugByCategory(sockets, /masterwork/),
     name: definition.displayProperties?.name ?? `Unknown item ${item.itemHash}`,
-    ornament: findPlugByCategory(sockets, /ornament|skin/),
+    ornament,
+    ...(tracker && { tracker }),
+    ...((definition.inventory?.maxStackSize ?? 0)>1 && {stackLimit:definition.inventory?.maxStackSize}),
     perks: normalizePerks(sockets),
     power: instance?.primaryStat?.value ?? null,
     quantity: item.quantity ?? 1,
@@ -1438,6 +1494,9 @@ function normalizeCharacterStats(
     definitions,
     isArmor: true,
     rawStats: rawStats ?? {},
+  }).map(s=>{
+    const description=definitions.stats?.[s.hash]?.displayProperties?.description;
+    return description?{...s,description}:s;
   });
 }
 
@@ -1578,6 +1637,7 @@ export function normalizeDestinyInventory(
         genderType: character.genderType,
         light: character.light ?? null,
         stats: normalizeCharacterStats(definitions, character.stats),
+        gameLoadouts:gameLoadouts(profile,character.characterId??"",definitions),
       };
     },
   );
@@ -1645,6 +1705,14 @@ export function normalizeDestinyInventory(
     .filter((item): item is CurrencySummary => Boolean(item));
 
   applySetBonuses(items, definitions);
+  // One physical stack consumes one slot. Do not infer the denominator by
+  // adding the number of cards we happened to render to the free space.
+  const storage=Object.values(definitions.buckets??{}).filter(b=>b.scope===1&&b.location===2);
+  const vault=storage.length===1?storage[0]:undefined;
+  const stored=enabledData(profile.profileInventory)?.items;
+  const counted=vault?.hash && vault.itemCount && Array.isArray(stored) && stored.every(i=>Number.isInteger(i?.bucketHash))
+    ? {itemCount:stored.filter(i=>i.bucketHash===vault.hash).length,capacity:vault.itemCount}
+    : undefined;
 
   return {
     armor: items.filter(
@@ -1658,7 +1726,7 @@ export function normalizeDestinyInventory(
       itemCount: postmasterItems.length,
       quantity: postmasterItems.reduce((total, item) => total + item.quantity, 0),
     },
-    vaultSummary: {
+    vaultSummary: counted??{
       itemCount: items.filter((item) => item.location === "vault").length,
     },
     weapons: items.filter(

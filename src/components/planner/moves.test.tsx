@@ -496,8 +496,14 @@ it("switches everything off again when the server says so", async () => {
 it("keeps the result in view when moves are switched off halfway", async () => {
   await show({ location: "carried", characterId: first.id });
   server.replies = [undefined, refuse("off")];
+  // Don't race the 100 ms transfer gap. Hold the in-flight response until
+  // the next inventory read is guaranteed to reflect the server switch.
+  let release = () => {};
+  server.gate = new Promise((done) => (release = done));
   await press(button("Pull to " + second.className));
+  expect(server.steps).toHaveLength(1);
   server.actions = "off";
+  release();
   await until(() => status().includes("Dismiss"));
   expect(status()).toContain("In the vault. In-game item actions are off.");
   expect(blocked("Lock")).toBe(true);

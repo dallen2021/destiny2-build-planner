@@ -8,7 +8,14 @@ import type { Draft } from "@/lib/planner/model";
 // An edited plan belongs to the draft, so saving, undo and searches all use it.
 // This only adds its own undo steps and what the user is still typing. The
 // points are the total artifact budget the user typed in.
-export type Setup = { plan: AbilityPlan; points?: number };
+export type Setup = {
+  plan: AbilityPlan;
+  points?: number;
+  simulateArtifact?: true;
+  // Preserve an explicit "clear" across reloads without saving the default
+  // empty template when only the subclass was edited.
+  keepEmptyArtifact?: boolean;
+};
 // Without a setup the view follows the equipped subclass. The first edit pins
 // the plan, so a later sync can't replace it.
 export type Abilities = {
@@ -45,14 +52,21 @@ export function undo(from: Abilities): Abilities {
     : from;
 }
 
-// An artifact without picks says nothing, and could name another season's. Points
-// that aren't a number yet stay out as well.
+// Don't persist a default template or a partially typed point total.
 export function attach(draft: Draft, setup: Setup | null): Draft {
   if (!setup) return withAbilityDraft(draft, null);
   const { artifact, ...plan } = setup.plan;
   const { points } = setup;
   return withAbilityDraft(draft, {
-    plan: artifact?.perkHashes.length ? { ...plan, artifact } : plan,
+    ...(setup.simulateArtifact && { simulateArtifact: true }),
+    plan:
+      artifact &&
+      (artifact.perkHashes.length ||
+        setup.keepEmptyArtifact ||
+        setup.simulateArtifact ||
+        points != null)
+        ? { ...plan, artifact }
+        : plan,
     ...(Number.isInteger(points) &&
       points! >= 0 &&
       points! <= 0x7fffffff && { artifactPoints: points }),
@@ -70,5 +84,13 @@ export function attached(draft: Draft, memory = untouched): Abilities {
   if (memory.setup && sameAbilities(attach(draft, memory.setup), draft))
     return memory;
   const { plan, artifactPoints } = stored.value;
-  return { ...memory, setup: { plan, points: artifactPoints } };
+  return {
+    ...memory,
+    setup: {
+      plan,
+      points: artifactPoints,
+      simulateArtifact: stored.value.simulateArtifact,
+      keepEmptyArtifact: plan.artifact?.perkHashes.length === 0,
+    },
+  };
 }

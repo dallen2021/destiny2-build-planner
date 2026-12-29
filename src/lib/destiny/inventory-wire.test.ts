@@ -56,7 +56,10 @@ function fixture(name = "Enhanced trait") {
         plug: { energyCost: { energyCost: 0 } },
       },
       13: { plug: { plugCategoryIdentifier: "masterwork" } },
-      14: { plug: { plugCategoryIdentifier: "ornament" } },
+      14: {
+        itemCategoryHashes: [3124752623],
+        plug: { plugCategoryIdentifier: "v900_pinnacle_pulse_rifle0_skins" },
+      },
     },
     "planner",
   );

@@ -337,8 +337,8 @@ it("keeps the enhanced mark on the owned perk through summary, popup, inspection
   await click(tile(w.id));
   const active = popup()!.querySelector(".pop-perk[data-enhanced][data-on]")!;
   expect(active.getAttribute("aria-pressed")).toBe("true");
-  expect(active.querySelector(".perk-enhanced")).toBeTruthy();
-  expect(active.querySelector(".perk-check")).toBeTruthy();
+  expect(active.querySelector(".tier-arrow")).toBeTruthy();
+  expect(active.querySelector(".perk-check")).toBeNull();
   expect(
     button("Other Trait", popup()!).querySelector(".perk-enhanced"),
   ).toBeNull();
@@ -1164,7 +1164,7 @@ it("shows a dash and a partial total for a missing reading", async () => {
   expect(readings(box, "dl > div")).toContain("Grenade—");
   expect(readings(box, ".peek-total")).toEqual(["5 of 6 stats" + sum]);
   await click(tile(piece.id));
-  expect(readings(popup()!, ".pop-stats > div")).toContain("Grenade—");
+  expect(readings(popup()!, ".pop-stats > .measure")).toContain("Grenade—");
   expect(readings(popup()!, ".pop-total")).toEqual(["5 of 6 stats" + sum]);
   await click(button("Full details"));
   expect(
@@ -1203,4 +1203,234 @@ it("puts the game’s icon beside a weapon stat, and none where it has none", as
     )!;
   expect(row("Range").querySelector("img")!.src).toContain("range");
   expect(row("Zoom").querySelector("img")).toBeNull();
+});
+
+it("separates account material searches and vault-only results, independently of raw capacity", async () => {
+  const add = (
+    hash: number,
+    name: string,
+    quantity: number,
+    account: boolean,
+  ): Item => ({
+    ...weapon(),
+    itemInstanceId: null,
+    itemHash: hash,
+    characterId: null,
+    id: hash + ":profile",
+    isEquipped: false,
+    location: account ? "account" : "vault",
+    bucketHash: account ? 1469714392 : 138197802,
+    sockets: [],
+    name,
+    quantity,
+    kind: "currency",
+  });
+  items = [
+    ...items,
+    add(1, "Dark Fragment", 85, true),
+    add(2, "Spoils of Conquest", 240, true),
+    add(3, "Ascendant Alloy", 17, true),
+    add(4, "Scout Report: EDZ", 1, false),
+  ];
+  sync = { vaultSummary: { itemCount: 1004, capacity: 1300 } };
+  await open();
+  expect(text(".banner[data-full],.store[data-vault] .banner")).toContain(
+    "1004/ 1300",
+  );
+  await click(button("Consumables"));
+  for (const name of ["Dark Fragment", "Spoils of Conquest"]) {
+    await type(name);
+    expect(all(".stack-stores .tile").some((t) => t.title === name)).toBe(true);
+  }
+  await type("");
+  expect(text(".stack-stores h3")).toContain("Account · 3");
+  expect(
+    all(".stack-stores [aria-label='Vault Consumables'] .tile").map(
+      (t) => t.title,
+    ),
+  ).toEqual(["Scout Report: EDZ"]);
+  await click(button("Materials ›"));
+  expect(text(".power-report")).toContain("Account 17");
+});
+it("explains a character stat, a subclass, active set and a currency, and shows the slot breakdown read only", async () => {
+  const c = SAMPLE.characters[0];
+  const worn = items.find(
+    (i) => i.isEquipped && i.kind === "armor" && i.characterId === c.id,
+  )!;
+  const bonus = {
+    name: "Luminopotent",
+    equippedCount: 2,
+    requiredForFull: 4,
+    perks: [
+      {
+        name: "Ionic Overclock",
+        active: true,
+        description: "Example description",
+        requiredCount: 2,
+      },
+    ],
+  };
+  items = [
+    ...items.map((i) =>
+      i === worn ? { ...i, inspector: { ...i.inspector, setBonus: bonus } } : i,
+    ),
+    {
+      ...worn,
+      id: "subclass",
+      slotName: "Subclass",
+      kind: "unknown",
+      name: "Stormcaller",
+    },
+  ];
+  sync = {
+    characters: [
+      {
+        ...c,
+        stats: [
+          {
+            hash: 4244567218,
+            name: "Melee",
+            value: 75,
+            description: "Reduces your melee cooldown.",
+          },
+        ],
+        gameLoadouts: [
+          { slot: 1, gear: [worn.id], missing: 0, name: "Support" },
+        ],
+      },
+      ...SAMPLE.characters.slice(1),
+    ],
+    currencies: [
+      { itemHash: 321, name: "Fixture currency", icon: null, quantity: 9 },
+    ],
+  };
+  await open();
+  const melee = button("Melee 75");
+  await act(async () => melee.focus());
+  expect(text('[role="tooltip"]')).toContain("75 / 200");
+  expect(text('[role="tooltip"]')).toContain("melee cooldown");
+  await act(async () => {
+    melee.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+  });
+  expect(document.querySelector('[role="tooltip"]')).toBeNull();
+  await click(button("Luminopotent · 2 equipped"));
+  expect(text('[role="tooltip"]')).toContain(
+    "2 Piece · Ionic Overclock · Active",
+  );
+  await click(button("Fixture currency 9"));
+  expect(text('[role="tooltip"]')).toContain("Fixture currency · 9");
+  await click(all("button.banner")[0]);
+  expect(text(".power-report")).toContain("Kinetic Weapons");
+  expect(all(".power-slots .report-name")).toHaveLength(8);
+  expect(all(".power-slots [data-low]")).toHaveLength(0);
+  expect(text(".live-loadouts")).toContain("Loadout 1 · Support");
+  expect(calls.every((url) => url.includes("/inventory"))).toBe(true);
+});
+
+it("explains verified tuning and masterwork contributions in the popup and full details", async () => {
+  const piece = storedArmor();
+  const example =
+    piece.sockets[0] ?? items.find((i) => i.sockets.length)!.sockets[0];
+  const armor: Item = {
+    ...piece,
+    gearTier: 5,
+    sockets: [
+      {
+        ...example,
+        index: 50,
+        name: "Balanced Tuning",
+        category: "armor.tuning",
+      },
+      {
+        ...example,
+        index: 51,
+        name: "MW Stat",
+        category: "v460.plugs.armor.masterworks",
+      },
+    ],
+    stats: piece.stats.map((s) =>
+      s.name === "Health"
+        ? {
+            ...s,
+            value: 6,
+            base: 0,
+            sources: [
+              [50, 1],
+              [51, 5],
+            ],
+          }
+        : s,
+    ),
+  };
+  items = items.map((i) => (i === piece ? armor : i));
+  await open();
+  await click(tile(armor.id));
+  for (const selector of [".pop-stats", ".measures"]) {
+    const row = button("Health 6", document.querySelector(selector)!);
+    expect(row.querySelector(".bonus")).not.toBeNull();
+    await click(row);
+    const detail = text('[role="tooltip"]');
+    expect(detail).toContain("0 base");
+    expect(detail).toContain("+1 Balanced Tuning");
+    expect(detail).toContain("+5 Masterwork · MW Stat");
+    await click(row);
+    if (selector === ".pop-stats") await click(button("Full details"));
+  }
+  expect(text(".item-identity .specs")).toContain("Tier 5");
+  expect(all(".item-identity .pips i")).toHaveLength(5);
+});
+
+it("shows the positive part of a weapon reading even when another plug takes more away", async () => {
+  const piece = items.find(
+    (i) =>
+      i.kind === "weapon" &&
+      i.location === "vault" &&
+      i.stats.some((s) => s.name === "Handling"),
+  )!;
+  const example =
+    piece.sockets[0] ?? items.find((i) => i.sockets.length)!.sockets[0];
+  const gun: Item = {
+    ...piece,
+    sockets: [
+      { ...example, index: 50, name: "Stock" },
+      {
+        ...example,
+        index: 51,
+        name: "MW Stat",
+        category: "weapons.masterworks.stat.handling",
+      },
+    ],
+    stats: piece.stats.map((s) =>
+      s.name === "Handling"
+        ? {
+            ...s,
+            maximum: 100,
+            value: 31,
+            sources: [
+              [50, -9],
+              [51, 5],
+            ],
+            tierBonus: 5,
+            reported: 26,
+          }
+        : s,
+    ),
+  };
+  items = items.map((i) => (i === piece ? gun : i));
+  await open();
+  await click(tile(gun.id));
+  for (const selector of [".pop-stats", ".measures"]) {
+    const row = button("Handling 31", document.querySelector(selector)!);
+    expect(row.querySelector<HTMLElement>(".bonus")?.style.width).toBe("5%");
+    await click(row);
+    const detail = text('[role="tooltip"]');
+    expect(detail).toContain("35 base");
+    expect(detail).toMatch(/[-−]9 Stock/);
+    expect(detail).toContain("+5 Masterwork");
+    expect(detail).toContain("Bungie reading 26");
+    await click(row);
+    if (selector === ".pop-stats") await click(button("Full details"));
+  }
 });

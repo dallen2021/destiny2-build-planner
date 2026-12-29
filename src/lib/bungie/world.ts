@@ -134,6 +134,14 @@ function createAssembler(db: DatabaseSync) {
     buckets: rows("InventoryBucket"),
     damageTypes: rows("DamageType"),
   };
+  // Older or reduced manifests may omit either loadout table.
+  const has = db.prepare(
+    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+  );
+  if (has.get("DestinyLoadoutNameDefinition"))
+    definitions.loadoutNames = rows("LoadoutName");
+  if (has.get("DestinyLoadoutIconDefinition"))
+    definitions.loadoutIcons = rows("LoadoutIcon");
   const perks = Object.values(definitions.equipableItemSets ?? {}).flatMap(
     (set) =>
       set.setPerks?.flatMap((perk) =>
