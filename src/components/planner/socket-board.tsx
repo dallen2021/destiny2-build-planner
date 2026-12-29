@@ -15,6 +15,7 @@ import {
 import { selectedOption, type Item, type Mod } from "@/lib/planner/model";
 import { PlugButton, usePlugPopover } from "./plug-popover";
 import { GameImage, StatIcon } from "./parts";
+import { EnhancedMark, PerkIcon } from "./perk-icon";
 
 // Several sockets share the "Mod" role. An empty one names its real purpose.
 // Live items carry only a plug category. These have a more exact name than
@@ -465,7 +466,7 @@ export function useSocketBoard({
         aria-label={[
           plug.plugHash ? title(plug) : "No " + label(slot).toLowerCase(),
           // Both versions of these have the same name.
-          catalog && plug.enhanced && plug.name.startsWith("Enhanced ")
+          plug.enhanced && plug.name.startsWith("Enhanced ")
             ? "Enhanced version"
             : "",
           effect,
@@ -477,9 +478,7 @@ export function useSocketBoard({
         onClick={() => pick(slot, plug)}
       >
         <Face plug={plug} round={round} />
-        {(plug.enhanced || tiered(plug)) && (
-          <ChevronsUp className="perk-enhanced" size={13} aria-hidden="true" />
-        )}
+        {(plug.enhanced || tiered(plug)) && <EnhancedMark />}
         {picked && (
           <Check
             className="perk-check"
@@ -722,7 +721,7 @@ export function useSocketBoard({
       key={slot.index}
       className={className}
     >
-      <GameImage path={slot.icon} />
+      <PerkIcon plug={slot} />
       <span>{title(slot)}</span>
     </PlugButton>
   );
@@ -855,7 +854,7 @@ export function PlugDescription({
   return (
     <>
       <div className="effect-title">
-        <GameImage path={p.icon} />
+        <PerkIcon plug={p} />
         <div>
           <strong>{p.plugHash ? title(p) : "No selection"}</strong>
           <small>

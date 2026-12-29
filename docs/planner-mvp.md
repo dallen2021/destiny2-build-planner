@@ -68,5 +68,11 @@ a sample Guardian for an account.
 Gear requests use `format=rig1` to opt into joint data. The model uses measured
 joint pivots and static skin weights. Some armor may intersect a cloak or glove.
 Only the upper body is posed. Lighting, shader effects and cloth are approximate.
+For Luminous Void, Bungie's mobile asset supplies a star wisp texture and
+dye colors. The viewer approximates its motion with two flowing samples
+in armor UVs. Only a resolved wisp layer with a decoded pattern animates.
+The gold finish, other materials and areas outside the dye mask stay still.
+Pause and reduced motion also freeze the material. Hiding the tab or scrolling
+the model out of view stops the animation. Static gear still draws on demand.
 Keep the unmodified pose available for inspection. Test against actual player
 sets before production rollout.

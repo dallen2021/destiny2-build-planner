@@ -205,6 +205,42 @@ it("opens a popup and not the full page", async () => {
   expect(document.querySelector(".item-screen")).toBeTruthy();
 });
 
+it("keeps the enhanced mark on the owned perk through summary, popup, inspection and comparison", async () => {
+  const w = withChoice();
+  const sockets = w.sockets.map((s) =>
+    s.category === "frames" ? { ...s, enhanced: true } : s,
+  );
+  items = items.map((i) => (i === w ? { ...w, sockets } : i));
+  await open();
+  const peek = await summary(w.id);
+  expect(peek.querySelector(".perk-emblem .perk-enhanced")).toBeTruthy();
+  await click(tile(w.id));
+  const active = popup()!.querySelector(".pop-perk[data-enhanced][data-on]")!;
+  expect(active.getAttribute("aria-pressed")).toBe("true");
+  expect(active.querySelector(".perk-enhanced")).toBeTruthy();
+  expect(active.querySelector(".perk-check")).toBeTruthy();
+  expect(
+    button("Other Trait", popup()!).querySelector(".perk-enhanced"),
+  ).toBeNull();
+  await click(button("Full details"));
+  expect(document.querySelector(".item-screen .planner-top")).toBeNull();
+  expect(
+    document.querySelector(
+      ".item-screen .perk[data-enhanced][data-original] .perk-check",
+    ),
+  ).toBeTruthy();
+  const compare = document.querySelector<HTMLSelectElement>(
+    'select[aria-label="Comparison gear"]',
+  )!;
+  await act(async () => {
+    compare.selectedIndex = 1;
+    compare.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(
+    document.querySelector(".pair-plug .perk-emblem .perk-enhanced"),
+  ).toBeTruthy();
+});
+
 it("swaps to another tile, and closes on Escape or a click outside", async () => {
   await open();
   const [a, b] = gear().filter((i) => i.location === "vault");

@@ -45,6 +45,9 @@ export function Stage3D({
   poster?: string;
 }) {
   const { moving, toggleMotion } = useSkyMotion(theme);
+  const motionLabel = moving
+    ? "Pause background and shaders"
+    : "Animate background and shaders";
   const [pose, setPose] = useState<Pose>("relaxed");
   const [zoom, setZoom] = useState(false);
   const [reset, setReset] = useState(0);
@@ -87,6 +90,7 @@ export function Stage3D({
           )}
           <GearCanvas
             items={pieces}
+            moving={moving}
             pose={pose}
             female={female}
             fill={1.075}
@@ -141,8 +145,8 @@ export function Stage3D({
             <button
               className="tool-icon motion-switch"
               onClick={toggleMotion}
-              aria-label={moving ? "Pause background" : "Animate background"}
-              title={moving ? "Pause background" : "Animate background"}
+              aria-label={motionLabel}
+              title={motionLabel}
             >
               {moving ? <Pause size={15} /> : <Play size={15} />}
             </button>

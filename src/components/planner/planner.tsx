@@ -1688,72 +1688,81 @@ function Workbench({
   // What stops the open save dialog, worked out again on every sync.
   const saving = prepare(false).check;
   const blocked = [...problems, ...saveBlocks(saving, issues)];
+  // A modal makes the underlying page inert. Give Database details the
+  // same live header, with the current tab returning to the existing list.
+  const topBar = (backToResults?: () => void) => (
+    <header className="planner-top">
+      <div className="planner-wrap top-row">
+        <button className="wordmark" onClick={() => nav("planner")}>
+          <Image src="/icon.svg" width={34} height={34} alt="" />
+          <span>
+            D2 <b>Build Planner</b>
+          </span>
+        </button>
+        <nav aria-label="Main">
+          {views.map(([id, label, short], i) => {
+            const Glyph = viewIcons[i];
+            return (
+              <button
+                key={id}
+                onClick={
+                  id === "catalog" && backToResults
+                    ? backToResults
+                    : () => nav(id)
+                }
+                aria-current={view === id ? "page" : undefined}
+              >
+                <Glyph size={17} aria-hidden="true" />
+                <span className="long">{label}</span>
+                <span className="short">{short}</span>
+              </button>
+            );
+          })}
+        </nav>
+        <div className="account-tools">
+          {signedIn ? (
+            <>
+              {player && (
+                <span className="player" title={player}>
+                  {player}
+                </span>
+              )}
+              <button
+                title="Refresh inventory"
+                aria-label="Refresh inventory"
+                className="square subtle"
+                onClick={reload}
+                disabled={busy}
+              >
+                <RefreshCw className={busy ? "spinning" : ""} size={17} />
+              </button>
+              <form method="post" action="/api/auth/logout">
+                <button className="ghost" aria-label="Sign out">
+                  <LogOut size={15} />
+                  <span className="long">Sign out</span>
+                </button>
+              </form>
+            </>
+          ) : (
+            <a className="ghost connect" href="/api/auth/login">
+              <Link2 size={17} aria-hidden="true" />
+              <span>
+                <span>
+                  Connect<span className="long"> Bungie</span>
+                </span>
+              </span>
+            </a>
+          )}
+        </div>
+      </div>
+    </header>
+  );
   return (
     <>
       <a className="skip" href="#planner-content">
         Skip to content
       </a>
-      <header className="planner-top">
-        <div className="planner-wrap top-row">
-          <button className="wordmark" onClick={() => nav("planner")}>
-            <Image src="/icon.svg" width={34} height={34} alt="" />
-            <span>
-              D2 <b>Build Planner</b>
-            </span>
-          </button>
-          <nav aria-label="Main">
-            {views.map(([id, label, short], i) => {
-              const Glyph = viewIcons[i];
-              return (
-                <button
-                  key={id}
-                  onClick={() => nav(id)}
-                  aria-current={view === id ? "page" : undefined}
-                >
-                  <Glyph size={17} aria-hidden="true" />
-                  <span className="long">{label}</span>
-                  <span className="short">{short}</span>
-                </button>
-              );
-            })}
-          </nav>
-          <div className="account-tools">
-            {signedIn ? (
-              <>
-                {player && (
-                  <span className="player" title={player}>
-                    {player}
-                  </span>
-                )}
-                <button
-                  title="Refresh inventory"
-                  aria-label="Refresh inventory"
-                  className="square subtle"
-                  onClick={reload}
-                  disabled={busy}
-                >
-                  <RefreshCw className={busy ? "spinning" : ""} size={17} />
-                </button>
-                <form method="post" action="/api/auth/logout">
-                  <button className="ghost" aria-label="Sign out">
-                    <LogOut size={15} />
-                    <span className="long">Sign out</span>
-                  </button>
-                </form>
-              </>
-            ) : (
-              <a className="ghost connect" href="/api/auth/login">
-                <Link2 size={17} aria-hidden="true" />
-                <span>
-                  <span>
-                    Connect<span className="long"> Bungie</span>
-                  </span>
-                </span>
-              </a>
-            )}
-          </div>
-        </div>
-      </header>
+      {topBar()}
       <div
         className="planner-wrap planner-body"
         data-view={view}
@@ -2177,6 +2186,7 @@ function Workbench({
         {view === "catalog" ? (
           <Database
             key={catalogQuery}
+            topBar={topBar}
             draft={draft}
             gear={checked}
             items={pool}

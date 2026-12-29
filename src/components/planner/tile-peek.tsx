@@ -25,6 +25,7 @@ import {
   Tier,
 } from "./marks";
 import { GameImage, StatIcon } from "./parts";
+import { PerkIcon } from "./perk-icon";
 import { pieceTotal } from "./stat-check";
 import { frameOf } from "./vault-view";
 
@@ -263,13 +264,17 @@ function Summary({
       </p>
       {frame && (
         <p className="peek-perk">
-          <GameImage path={frame.icon} />
+          {"plugHash" in frame ? (
+            <PerkIcon plug={frame} />
+          ) : (
+            <GameImage path={frame.icon} />
+          )}
           {frame.name}
         </p>
       )}
       {perks.map((p) => (
         <p className="peek-perk" key={p.index}>
-          <GameImage path={p.icon} />
+          <PerkIcon plug={p} />
           {p.name}
         </p>
       ))}

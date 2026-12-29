@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { loadGear, loadPalette } from "@/lib/render/gear-model";
+import { materialMotion, watchDialogs } from "@/lib/render/material-motion";
 import { poseTransforms, type Pose } from "@/lib/render/pose";
 
 export type GearItem = {
@@ -15,7 +16,7 @@ export type GearItem = {
 
 type Piece = Awaited<ReturnType<typeof loadGear>>;
 type Colors = Awaited<ReturnType<typeof loadPalette>>;
-type View = { pose: Pose; zoom: boolean; reset: number };
+type View = { pose: Pose; zoom: boolean; reset: number; moving?: boolean };
 function gearUrl(item: GearItem, female: boolean) {
   const params = new URLSearchParams({
     format: "rig1",
@@ -104,19 +105,33 @@ function createScene(
   group.add(model);
   scene.add(group);
 
-  // Draw once when idle, including after a resize. No permanent render loop.
-  let pending = 0;
-  const render = () => {
-    if (pending) return;
-    pending = requestAnimationFrame(() => {
-      pending = 0;
-      renderer.render(scene, camera);
-    });
-  };
+  const motion = materialMotion(() => renderer.render(scene, camera));
+  const { render } = motion;
   controls.addEventListener("change", render);
   let assets = new Map<string, Piece>();
   let palettes = new Map<string, Colors>();
   let view: View = { pose: "relaxed", zoom: false, reset: 0 };
+  let animated = false;
+  let visible = true;
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+  function updateMotion() {
+    motion.animate(
+      animated &&
+        visible &&
+        !document.hidden &&
+        (view.moving ?? !reduced.matches) &&
+        (!document.querySelector("dialog[open]") ||
+          !!mount.closest("dialog[open]")),
+    );
+  }
+  const stopWatching = watchDialogs(updateMotion);
+  const visibility = new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    updateMotion();
+  });
+  visibility.observe(mount);
+  document.addEventListener("visibilitychange", updateMotion);
+  reduced.addEventListener("change", updateMotion);
   let female = false;
   let height = 1.87;
   const frame = (reset = false) => {
@@ -153,9 +168,11 @@ function createScene(
     render();
   }
   return {
+    stop: motion.dispose,
     change(next: View) {
       const previous = view;
       view = next;
+      updateMotion();
       if (view.pose !== previous.pose) pose();
       if (view.reset !== previous.reset || view.zoom !== previous.zoom)
         frame(view.reset !== previous.reset);
@@ -181,7 +198,10 @@ function createScene(
       const shaders = new Set(requests.map((r) => r.shader).filter(Boolean));
       await Promise.allSettled([
         ...Array.from(new Set(requests.map((r) => r.key)), async (key) => {
-          incoming.set(key, assets.get(key) ?? (await loadGear(key, signal)));
+          incoming.set(
+            key,
+            assets.get(key) ?? (await loadGear(key, signal, motion.phase)),
+          );
         }),
         ...Array.from(shaders, async (hash) => {
           colors.set(
@@ -202,12 +222,14 @@ function createScene(
       assets = incoming;
       palettes = colors;
       female = body;
+      animated = false;
       for (const { key, shader, applied } of requests) {
         const asset = assets.get(key);
         if (!asset) continue;
-        asset.shade(colors.get(shader), applied);
+        if (asset.shade(colors.get(shader), applied)) animated = true;
         model.add(asset.model);
       }
+      updateMotion();
       if (!assets.size) {
         render();
         return "No matching 3D assets";
@@ -231,7 +253,11 @@ function createScene(
         : assets.size + " of " + urls.length + " pieces loaded";
     },
     dispose() {
-      cancelAnimationFrame(pending);
+      motion.dispose();
+      visibility.disconnect();
+      document.removeEventListener("visibilitychange", updateMotion);
+      stopWatching();
+      reduced.removeEventListener("change", updateMotion);
       observer.disconnect();
       controls.removeEventListener("change", render);
       controls.dispose();
@@ -251,6 +277,7 @@ type Props = {
   fill?: number;
   female?: boolean;
   pose?: Pose;
+  moving?: boolean;
   zoom?: boolean;
   reset?: number;
 };
@@ -262,6 +289,7 @@ export function GearCanvas({
   fill = 1.13,
   female = false,
   pose = "relaxed",
+  moving,
   zoom = false,
   reset = 0,
 }: Props) {
@@ -281,6 +309,7 @@ export function GearCanvas({
       stage.current = scene;
       const lost = (event: Event) => {
         event.preventDefault();
+        scene.stop();
         setStatus("3D paused");
       };
       container.addEventListener("webglcontextlost", lost, true);
@@ -296,8 +325,8 @@ export function GearCanvas({
     }
   }, [fill, interactive, retry]);
   useEffect(() => {
-    stage.current?.change({ pose, zoom, reset });
-  }, [pose, zoom, reset, fill, interactive, retry]);
+    stage.current?.change({ pose, zoom, reset, moving });
+  }, [pose, zoom, reset, moving, fill, interactive, retry]);
   useEffect(() => {
     const current = stage.current;
     if (!current) return;

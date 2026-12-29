@@ -634,6 +634,7 @@
   margin-top: 7px;
 }
 .planner .show-perks span {
+  position: relative;
   display: grid;
   place-items: center;
   width: var(--size);

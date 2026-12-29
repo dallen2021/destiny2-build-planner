@@ -93,15 +93,19 @@ export function bindDyes(
   material: THREE.MeshStandardMaterial,
   stack: THREE.Texture,
   slots: THREE.Texture | null,
+  phase: THREE.IUniform<number> = { value: 0 },
 ) {
   const surfaces = { value: layersFor([undefined, undefined, undefined]) };
   const pattern = { value: null as THREE.Texture | null };
+  const hasPattern = { value: false };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
       gearChannels: { value: stack },
       dyeCodes: { value: slots },
       dyeMaterials: surfaces,
       starPattern: pattern,
+      hasStarPattern: hasPattern,
+      wispPhase: phase,
     });
     shader.vertexShader =
       "attribute float aDyeIndex; varying float vDyeIndex; varying vec2 vPatternUv;\n" +
@@ -114,6 +118,8 @@ export function bindDyes(
       varying float vDyeIndex;
       varying vec2 vPatternUv;
       uniform sampler2D gearChannels, dyeCodes, starPattern;
+      uniform bool hasStarPattern;
+      uniform float wispPhase;
       struct ArmorLayer {
         vec3 tint, worn, glow;
         vec2 metal;
@@ -124,6 +130,21 @@ export function bindDyes(
       float mapGear(float value, vec4 bounds) {
         float t = value * bounds.y + bounds.x;
         return clamp(t, min(bounds.z, bounds.z+bounds.w), max(bounds.z, bounds.z+bounds.w));
+      }
+      // The mobile plate supplies stars and filaments, but no game shader
+      // program. Two shears curl the clouds past one another in armor UVs.
+      // Integer harmonics and repeat wrapping keep the loop continuous.
+      float flowingWisp(vec2 uv, vec2 dx, vec2 dy) {
+        float t = 6.2831853 * wispPhase;
+        vec2 flow = uv;
+        flow.x += 0.074 * sin(6.0 * flow.y + 4.0 * t);
+        flow.y += 0.065 * sin(7.0 * flow.x - 3.0 * t);
+        flow.x += 0.022 * sin(12.0 * flow.y - 5.0 * t);
+        vec2 drift = vec2(1., 2.) * wispPhase;
+        float cloud = textureGrad(starPattern, flow + drift, dx, dy).r;
+        vec2 counter = (2.0 * uv - flow) * 1.72 + vec2(0.38, 0.61);
+        float veil = textureGrad(starPattern, counter - drift.yx, dx * 1.72, dy * 1.72).r;
+        return 0.76 * cloud * cloud + 0.25 * veil * veil + 0.18 * cloud * veil;
       }
     ` +
       shader.fragmentShader
@@ -181,18 +202,27 @@ export function bindDyes(
           `
       #include <emissivemap_fragment>
       float lightMask = saturate((packedGear.b * 255.0 - 40.0) / 215.0);
-      float stars = texture2D(starPattern, vPatternUv * 2.0).r * dye.wisp * mask;
-      totalEmissiveRadiance += dye.glow * lightMask + dye.tint * stars * stars;
+      totalEmissiveRadiance += dye.glow * lightMask;
+      if (hasStarPattern) {
+        vec2 uv = vPatternUv * 2.0;
+        // Take derivatives before the per-pixel branch at dye boundaries.
+        vec2 dx = dFdx(uv), dy = dFdy(uv);
+        if (dye.wisp * mask > 0.0) {
+          totalEmissiveRadiance += dye.tint * flowingWisp(uv, dx, dy);
+        }
+      }
     `,
         );
   };
   material.customProgramCacheKey = () =>
-    slots ? "armor-layer-1" : "armor-vertex-1";
+    slots ? "armor-layer-2" : "armor-vertex-2";
   return (
     layers: ReturnType<typeof layersFor>,
     texture: THREE.Texture | null,
   ) => {
     surfaces.value = layers;
     pattern.value = texture;
+    hasPattern.value = !!texture && layers.some((l) => l.valid && l.wisp);
+    return hasPattern.value;
   };
 }
