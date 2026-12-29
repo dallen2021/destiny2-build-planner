@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useState,
   useMemo,
   useRef,
@@ -521,6 +522,17 @@ export function Inventory({
   const [filtering, showFilters] = useState(false);
   const [cursor, moveCursor] = useState("");
   const root = useRef<HTMLElement>(null);
+  const tools = useRef<HTMLDivElement>(null);
+  // Keeps shared advice and focused items clear of the search, whatever it holds.
+  useLayoutEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const search = tools.current!;
+    const watch = new ResizeObserver(() =>
+      root.current?.style.setProperty("--tools", search.offsetHeight + "px"),
+    );
+    watch.observe(search);
+    return () => watch.disconnect();
+  }, []);
   const reports = useMemo(
     () =>
       vault
@@ -867,7 +879,7 @@ export function Inventory({
           </div>
         </div>
       )}
-      <div className="browser-tools">
+      <div className="browser-tools" ref={tools}>
         <div className="search-row">
           <SearchBox value={query} change={(query) => update({ query })} />
           <FilterToggle

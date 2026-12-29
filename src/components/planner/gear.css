@@ -19,8 +19,8 @@
     position: sticky;
     top: 0;
   }
-  .planner .arsenal:not([data-tray]) .open-gear {
-    scroll-margin-top: 170px;
+  .planner .arsenal:not([data-tray], [data-filtering]) .open-gear {
+    scroll-margin-top: calc(var(--tools, 162px) + 8px);
   }
 }
 .planner .search-row {
@@ -403,16 +403,16 @@
 .planner .gear-matrix[data-said] .open-gear {
   scroll-margin-top: 90px;
 }
-/* Below the search, which stays in view here and grows with a filter on. */
+/* Below the search, which stays in view here and grows with its filters. */
 @media (min-width: 1001px) and (min-height: 700px) {
   .planner .arsenal:not([data-filtering]) .gear-matrix > .reasons {
-    top: 104px;
+    top: var(--tools, 104px);
   }
-  .planner .arsenal:not([data-filtering]):has(.chips) .gear-matrix > .reasons {
-    top: 166px;
-  }
-  .planner .arsenal .gear-matrix[data-said] .open-gear {
-    scroll-margin-top: 215px;
+  .planner
+    .arsenal:not([data-tray], [data-filtering])
+    .gear-matrix[data-said]
+    .open-gear {
+    scroll-margin-top: calc(var(--tools, 166px) + 49px);
   }
 }
 .planner .gear-matrix[data-said] + .gear-matrix {

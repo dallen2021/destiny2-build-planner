@@ -133,3 +133,32 @@ it("names each protection beside a shield, and gives advice no shield", () => {
     "It doesn’t judge perk rolls",
   );
 });
+
+it("keeps shared advice below the search however tall its filters make it", () => {
+  let resized = () => {};
+  let height = 104;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(done: () => void) {
+        resized = done;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const size = vi
+    .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+    .mockImplementation(() => height);
+  show([copy("1")]);
+  const tools = () =>
+    document
+      .querySelector<HTMLElement>(".arsenal")!
+      .style.getPropertyValue("--tools");
+  resized();
+  expect(tools()).toBe("104px");
+  height = 208;
+  resized();
+  expect(tools()).toBe("208px");
+  size.mockRestore();
+});
