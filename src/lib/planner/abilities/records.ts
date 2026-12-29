@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import type { DestinyInventoryApiPayload } from "../../destiny/inventory";
 import type { Draft } from "../model";
 import type { AbilityDraft } from "./types";
