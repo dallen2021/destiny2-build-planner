@@ -599,7 +599,7 @@
     opacity: 0;
   }
 }
-/* One column per socket, all standing on the same line. */
+/* Use the same heading and first-option alignment as full inspection. */
 .planner .show-perks {
   --most: 34px;
   --pitch: calc((100cqh - 28px) / var(--tall));
@@ -610,7 +610,7 @@
 }
 .planner .show-perks > div {
   display: flex;
-  flex-direction: column-reverse;
+  flex-direction: column;
 }
 .planner :is(.show-perks > div, .perk-column):not(:first-child) {
   border-left: 1px solid;
@@ -631,7 +631,7 @@
   display: grid;
   justify-items: center;
   gap: var(--gap);
-  margin-bottom: 7px;
+  margin-top: 7px;
 }
 .planner .show-perks span {
   display: grid;
