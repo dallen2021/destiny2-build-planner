@@ -9,6 +9,9 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { gearPower } from "@/lib/destiny/power";
+import { PowerLink, PowerDialog, SetMarks, MaterialDialog } from "./gear-power";
+import { Info } from "./info-popover";
 import { Archive, ArrowLeftRight, ChevronDown, Copy, X } from "lucide-react";
 import type {
   CharacterSummary,
@@ -52,7 +55,7 @@ import { groupId, groupItems, sortItems } from "./vault-view";
 import { SortTools, useView, ViewMenu } from "./view-menu";
 
 const storeOf = (i: Item) =>
-  i.location === "vault" ? vaultId : (i.characterId ?? "");
+  i.location === "vault" || inAccount(i) ? vaultId : (i.characterId ?? "");
 // Stacks of one material share an ID, so each also counts its place among
 // them. Only for what is on screen. Never save it.
 export function tileKeys(items: Item[]) {
@@ -94,9 +97,20 @@ const sections: Section[] = [
       kindRow("Ghosts", "ghost"),
       kindRow("Vehicles", "vehicle"),
       kindRow("Ships", "ship"),
+      kindRow("Finishers", "finisher"),
     ],
   },
-  { name: "Consumables", rows: [kindRow("", "consumable")], closed: true },
+  {
+    name: "Consumables",
+    rows: [
+      {
+        name: "",
+        holds: (i) => i.kind === "consumable" || i.kind === "currency",
+      },
+    ],
+    closed: true,
+  },
+  { name: "Modifications", rows: [kindRow("", "mod")], closed: true },
 ];
 // A live account also returns subclasses, emblems, quests and materials.
 const onBoard = (i: Item) =>
@@ -313,6 +327,40 @@ const Rows = memo(function Rows({
                 shown(stores.get(id)!.rows.get(row)!),
               );
               if (hidden && !lists.some((l) => l.length)) return null;
+              if (row.name === "Finishers" && !lists.some((l) => l.length))
+                return null;
+              if (!row.name) {
+                const all = lists.flat();
+                const account = all.filter(inAccount);
+                const vault = all.filter(
+                  (i) => i.location === "vault" && !inAccount(i),
+                );
+                const carried = all.filter(
+                  (i) => i.location === "carried" || i.location === "equipped",
+                );
+                return (
+                  <div className="stack-stores" key={name}>
+                    {[
+                      { title: "Account", list: account },
+                      { title: "Vault", list: vault },
+                      ...(carried.length
+                        ? [{ title: "Carried", list: carried }]
+                        : []),
+                    ].map(({ title, list }) => (
+                      <div
+                        key={title}
+                        role="group"
+                        aria-label={title + " " + name}
+                      >
+                        <h3>
+                          {title} · {list.length}
+                        </h3>
+                        <div className="tiles">{list.map(tile)}</div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              }
               return (
                 <div
                   key={row.name}
@@ -392,7 +440,10 @@ export function Board({
   refuse,
   children,
 }: {
-  data: Snapshot & { manifestMissingDefinitionCount: number };
+  data: Snapshot & {
+    manifestMissingDefinitionCount: number;
+    vaultSummary?: { itemCount: number; capacity?: number };
+  };
   moves: Moves;
   // One key for each tile, from tileKeys.
   keys: Map<Item, string>;
@@ -621,7 +672,15 @@ export function Board({
       for (const s of sections)
         if (!closed.includes(s.name))
           for (const row of s.rows)
-            if (id !== vaultId) add(rows.get(row)!);
+            if (!row.name) {
+              if (id === (narrow ? current : vaultId)) {
+                const batch = Array.from(stores.values()).flatMap((store) =>
+                  store.rows.get(row)!,
+                );
+                add(batch.filter(inAccount));
+                add(batch.filter((i) => !inAccount(i)));
+              }
+            } else if (id !== vaultId) add(rows.get(row)!);
             else
               for (const g of groups.get(row)!) {
                 if (g.name && (!here || g.items.some((i) => here.has(i))))
@@ -692,10 +751,26 @@ export function Board({
   );
   const clear = () =>
     update({ query: "", filters: [], active: false, matches: false });
-  const vaulted = stores.get(vaultId)!.all.filter((i) => !inAccount(i)).length;
-  // Bungie sends the free space. The total holds only if every item is known.
+  const [report, setReport] = useState<string>();
+  const powers = useMemo(
+    () =>
+      new Map(characters.map((c) => [c.id, gearPower(items, c, incomplete)])),
+    [items, characters, incomplete],
+  );
+  const accountPower = useMemo(
+    () => gearPower(items, undefined, incomplete),
+    [items, incomplete],
+  );
+  const selectedCharacter = characters.find((c) => c.id === report);
+  const vaulted = data.vaultSummary?.capacity
+    ? data.vaultSummary.itemCount
+    : stores
+        .get(vaultId)!
+        .all.filter((i) => i.location === "vault" && !inAccount(i)).length;
+  // Older snapshots report only free space.
   const free = incomplete ? undefined : data.itemSpace?.vault;
-  const size = free == null ? undefined : vaulted + free;
+  const size =
+    data.vaultSummary?.capacity ?? (free == null ? undefined : vaulted + free);
   const doubles = filters.includes("Duplicates");
   const lane = characters.findIndex((c) => c.id === guardian);
   return (
@@ -804,7 +879,16 @@ export function Board({
           {characters.map((c) =>
             column(
               c.id,
-              <div
+              <button
+                type="button"
+                onClick={() => setReport(c.id)}
+                aria-haspopup="dialog"
+                aria-label={
+                  c.className +
+                  " · " +
+                  c.light +
+                  " Power · View gear and in-game loadouts"
+                }
                 className="banner"
                 data-active={c.id === guardian || undefined}
                 title={c.id === guardian ? "Your active Guardian" : undefined}
@@ -814,7 +898,7 @@ export function Board({
                 <strong>{c.className}</strong>
                 {c.id === guardian && <span className="sr-only">Active</span>}
                 <b aria-label={c.light + " Power"}>{c.light}</b>
-              </div>,
+              </button>,
             ),
           )}
           {column(
@@ -845,6 +929,38 @@ export function Board({
           )}
         </div>
       </div>
+      <div className="board-row power-links">
+        {characters.map((c) =>
+          column(
+            c.id,
+            <PowerLink view={powers.get(c.id)!} open={() => setReport(c.id)} />,
+          ),
+        )}
+        {column(
+          vaultId,
+          <PowerLink
+            view={accountPower}
+            account
+            open={() => setReport("account")}
+          />,
+        )}
+      </div>
+      {report === "materials" ? (
+        <MaterialDialog
+          items={items}
+          characters={characters}
+          partial={incomplete}
+          close={() => setReport(undefined)}
+        />
+      ) : report && (selectedCharacter || report === "account") ? (
+        <PowerDialog
+          character={selectedCharacter}
+          characters={characters}
+          view={powers.get(report) ?? accountPower}
+          items={items}
+          close={() => setReport(undefined)}
+        />
+      ) : null}
       <div className="board-row standings">
         {characters.map((c) => {
           const subclass = stores
@@ -857,21 +973,52 @@ export function Board({
                 {order.map((n) => {
                   const stat = c.stats.find((s) => s.name === STATS[n]);
                   return (
-                    <div key={n} title={STATS[n]}>
-                      <dt>
-                        <StatIcon index={n} />
+                    <div key={n}>
+                      <dt className="sr-only">
                         <span className="sr-only">{STATS[n]}</span>
                       </dt>
-                      <dd>{stat?.value ?? "—"}</dd>
+                      <dd>
+                        <Info
+                          label={
+                            STATS[n] + " " + (stat?.value ?? "unavailable")
+                          }
+                          detail={
+                            <>
+                              <strong>
+                                {STATS[n]} · {stat?.value ?? "—"} / 200
+                              </strong>
+                              {stat?.description ??
+                                (stat
+                                  ? "Equipped Guardian stat from the latest sync."
+                                  : "No stat reading this sync.")}
+                            </>
+                          }
+                        >
+                          <StatIcon index={n} />
+                          {stat?.value ?? "—"}
+                        </Info>
+                      </dd>
                     </div>
                   );
                 })}
               </dl>
               {subclass && (
-                <span className="subclass-mark" title={subclass.name}>
+                <Info
+                  className="subclass-mark"
+                  label={"Subclass · " + subclass.name}
+                  detail={
+                    <>
+                      <strong>{subclass.name}</strong>Equipped subclass
+                      {!subclass.description
+                        ? ""
+                        : " · " + subclass.description}
+                    </>
+                  }
+                >
                   <GameImage path={subclass.icon} alt={subclass.name} />
-                </span>
+                </Info>
               )}
+              <SetMarks items={stores.get(c.id)!.all} partial={incomplete} />
             </>,
           );
         })}
@@ -879,11 +1026,33 @@ export function Board({
           vaultId,
           <ul role="list" className="currencies">
             {currencies.map((c) => (
-              <li key={c.itemHash} title={c.name}>
-                <GameImage path={c.icon} alt={c.name} />
-                {c.quantity.toLocaleString("en-US")}
+              <li key={c.itemHash}>
+                <Info
+                  label={c.name + " " + c.quantity}
+                  detail={
+                    <>
+                      <strong>
+                        {c.name} · {c.quantity.toLocaleString("en")}
+                      </strong>
+                      Account currency · Bungie profile
+                    </>
+                  }
+                >
+                  <GameImage path={c.icon} alt={c.name} />
+                  {c.quantity.toLocaleString("en-US")}
+                </Info>
               </li>
             ))}
+            <li>
+              <button
+                type="button"
+                className="material-link"
+                aria-haspopup="dialog"
+                onClick={() => setReport("materials")}
+              >
+                Materials ›
+              </button>
+            </li>
           </ul>,
         )}
       </div>

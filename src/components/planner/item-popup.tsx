@@ -55,7 +55,7 @@ import {
   type Snapshot,
 } from "./moves";
 import { ClassIcon, GameImage, Icon } from "./parts";
-import { EnhancedMark, PerkIcon } from "./perk-icon";
+import { PerkIcon } from "./perk-icon";
 import {
   options,
   reason,
@@ -469,14 +469,20 @@ export function ItemPopup({
           path={p.icon}
           fallback={<span aria-hidden="true">{p.name.slice(0, 2)}</span>}
         />
-        {p.enhanced && <EnhancedMark />}
-        {p.enhanced && on && (
-          <Check
-            className="perk-check"
-            size={11}
-            strokeWidth={3.5}
+        {p.enhanced && (
+          <svg
             aria-hidden="true"
-          />
+            className="tier-arrow"
+            viewBox="0 0 12 20"
+            width="12"
+            height="20"
+          >
+            <path
+              fill="currentColor"
+              stroke="#131a26"
+              d="M0 9 6 0 12 9H8V20H4V9Z"
+            />
+          </svg>
         )}
       </button>
     );
@@ -782,6 +788,12 @@ export function ItemPopup({
                   .join(" · ")}
               </span>
             </p>
+            {!gear && item.stackLimit && (
+              <p>
+                Stack · {item.quantity.toLocaleString("en")} /{" "}
+                {item.stackLimit.toLocaleString("en")}
+              </p>
+            )}
             {!gear && item.description && <p>{item.description}</p>}
             {gear && (
               <StatTable
@@ -790,6 +802,17 @@ export function ItemPopup({
                 compact
                 framed={intrinsic.length > 0}
               />
+            )}
+            {item.tracker && (
+              <p className="tracker-reading">
+                {item.tracker.label} ·{" "}
+                <b>{item.tracker.count.toLocaleString("en")}</b>
+              </p>
+            )}
+            {item.kind === "weapon" && intrinsic.length > 0 && (
+              <h3 className="pop-section intrinsic-heading">
+                Intrinsic Traits
+              </h3>
             )}
             {intrinsic.map((s) => (
               <button
@@ -824,6 +847,9 @@ export function ItemPopup({
                 </span>
               </div>
             )}
+            {item.kind === "weapon" && perks.length > 0 && (
+              <h3 className="pop-section">Weapon Perks</h3>
+            )}
             {perks.length > 0 && (
               <div className="pop-perks">
                 {perks.map((s) => (
@@ -853,6 +879,10 @@ export function ItemPopup({
                 {energy.note && <p className="quiet">{energy.note}</p>}
               </div>
             )}
+            {item.kind === "weapon" &&
+              extras.some((s) => socketGroup(s) === "Mods & upgrades") && (
+                <h3 className="pop-section">Weapon Mods</h3>
+              )}
             {extras.length > 0 && (
               <div
                 className="pop-mods"

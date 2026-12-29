@@ -914,6 +914,14 @@ export function PlugDescription({
         <PerkIcon plug={p} />
         <div>
           <strong>{p.plugHash ? title(p) : "No selection"}</strong>
+          {item.tracker?.index === p.index &&
+            item.sockets.some(
+              (s) => s.index === p.index && s.plugHash === p.plugHash,
+            ) && (
+              <p>
+                {item.tracker.label} · {item.tracker.count.toLocaleString("en")}
+              </p>
+            )}
           <small>
             {label}
             {p.cost != null ? " · " + p.cost + " energy" : ""}

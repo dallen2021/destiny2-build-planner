@@ -9,6 +9,7 @@ import {
   type Role,
   type Socket,
 } from "@/lib/planner/abilities";
+import { slotted } from "@/lib/planner/abilities/socket-artifacts";
 import { armorHashes, choice, order } from "@/lib/planner/gear";
 import { SLOTS, STATS, type Item, type Mod } from "@/lib/planner/model";
 import { unproven, type StatRows } from "./stat-check";
@@ -25,8 +26,8 @@ export const roleNames: Record<Role, string> = {
   aspect: "Aspect",
   fragment: "Fragment",
 };
-// The snapshot has one artifact. Its presence doesn't make it the live one.
-export const artifact = Object.values(catalog.artifacts)[0];
+// Only a planning template until equipment confirms a specific artifact.
+export const artifact = slotted[0];
 export const withArtifact = (plan: AbilityPlan): AbilityPlan =>
   plan.artifact || !artifact
     ? plan
@@ -128,6 +129,8 @@ export function explainIssue(
         plural(-fragments!.remaining, "fragment") +
         " or change an aspect."
       );
+    case "artifact-slots":
+      return "Those perks need the same limited sockets. Remove a pick from the more restricted groups.";
     case "tier-locked": {
       const tier = preview?.tiers.find((t) => t.tierHash === issue.tierHash);
       return (
@@ -192,7 +195,7 @@ export function evidenceFor({ gear = [], mods = {} }: AbilityContext) {
   }
   for (const plug of Object.values(catalog.plugs))
     add({ ...plug, kind: roleNames[plug.role] });
-  for (const a of Object.values(catalog.artifacts))
+  for (const a of [...slotted, ...Object.values(catalog.artifacts)])
     for (const tier of a.tiers)
       for (const perk of tier.perks)
         add({ ...perk, kind: "Artifact · " + tier.title });
