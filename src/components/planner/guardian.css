@@ -269,61 +269,155 @@
 }
 .planner .stage-tools {
   position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
   padding-top: 10px;
+  container: stage-tools / inline-size;
 }
-.planner .stage-tools .planner-select svg:first-child {
-  display: none;
-}
-.planner .stage-tools .planner-select svg + select {
-  padding-left: 12px;
-}
-.planner .stage-tools .planner-select {
-  flex: 1 1 130px;
-  max-width: 172px;
-  background: #0b1018f0;
-}
-@media (min-width: 721px) and (max-width: 1560px) {
-  .planner .stage-tools .planner-select {
-    flex-basis: 115px;
-  }
-  .planner .stage-tools .planner-select + .planner-select {
-    flex-basis: 143px;
-  }
-  .planner .stage-tools .planner-select select {
-    font-size: 13px;
-    padding-right: 22px;
-  }
-  .planner .stage-tools .planner-select svg + select {
-    padding-left: 7px;
-  }
-  .planner .stage-tools .planner-select svg:last-child {
-    right: 5px;
-  }
-}
-.planner .camera-tools {
+.planner .stage-strip {
   display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
   border: 1px solid var(--line-strong);
   border-radius: 2px;
   background: #0b1018f0;
 }
-.planner .tool-icon {
+.planner .stage-strip .planner-select {
+  flex: 0 1 auto;
+  border: 0;
+  background: none;
+}
+.planner .stage-strip .planner-select:hover :is(select, svg) {
+  color: var(--gold);
+}
+.planner .stage-strip select {
+  padding: 0 24px 0 34px;
+  font-size: 13px;
+}
+.planner .stage-strip option {
+  color: var(--paper);
+}
+.planner .stage-strip .planner-select > svg:first-child {
+  left: 10px;
+}
+.planner .stage-strip .planner-select > svg:last-child {
+  right: 6px;
+}
+.planner .shader-swatch {
+  position: absolute;
+  left: 8px;
   display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  pointer-events: none;
+}
+.planner .shader-swatch :is(svg, img) {
+  position: static;
+  width: 100%;
+  height: 100%;
+}
+.planner .shader-swatch svg {
+  padding: 2px;
+}
+.planner :is(.tool-icon, .stage-restore) {
+  display: grid;
+  flex: none;
   place-items: center;
   width: var(--control);
   height: var(--control);
   color: var(--soft);
 }
-.planner .tool-icon:hover {
+.planner .stage-restore {
+  display: flex;
+  gap: 6px;
+  width: auto;
+  padding: 0 10px;
+  color: var(--paper);
+  font-size: 13px;
+}
+.planner :is(.tool-icon, .stage-restore):focus-visible {
+  outline-offset: -2px;
+}
+/* The pose shows on the Guardian, so its name gives way first. */
+@container stage-tools (max-width: 490px) {
+  .planner .stage-strip .planner-select ~ .planner-select {
+    flex: none;
+    width: 46px;
+  }
+  .planner .stage-strip .planner-select ~ .planner-select select {
+    padding: 0;
+    color: transparent;
+  }
+  .planner .stage-restore {
+    padding: 0 6px;
+  }
+}
+@container stage-tools (max-width: 400px) {
+  .planner .stage-restore {
+    padding: 0 5px;
+  }
+  .planner .stage-restore svg {
+    display: none;
+  }
+  .planner .stage-strip select {
+    padding: 0 17px 0 31px;
+    font-size: 12.5px;
+  }
+  .planner .stage-strip .planner-select > svg:last-child {
+    right: 1px;
+  }
+}
+/* Two rows, so that a shader keeps its whole name. */
+@container stage-tools (max-width: 380px) {
+  .planner .stage-strip {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+  .planner .stage-strip .planner-select:first-child {
+    flex: 1 1 calc(100% - 90px);
+  }
+  .planner .stage-strip .planner-select ~ .planner-select {
+    flex: 1 1 100px;
+    width: auto;
+  }
+  .planner .stage-strip .planner-select ~ .planner-select select {
+    padding: 0 20px 0 32px;
+    color: var(--paper);
+  }
+}
+/* Short laptops keep one row, for the Guardian's height. */
+@media (min-width: 1101px) and (max-height: 800px) and (pointer: fine) {
+  @container stage-tools (min-width: 311px) and (max-width: 380px) {
+    .planner .stage-strip .tool-icon {
+      width: 30px;
+    }
+    .planner .stage-strip {
+      flex-wrap: nowrap;
+      width: fit-content;
+    }
+    .planner .stage-strip .planner-select:first-child {
+      flex: 0 1 auto;
+    }
+    .planner .stage-strip .planner-select ~ .planner-select {
+      flex: none;
+      width: 46px;
+    }
+    .planner .stage-strip .planner-select ~ .planner-select select {
+      padding: 0;
+      color: transparent;
+    }
+  }
+}
+.planner :is(.tool-icon, .stage-restore):hover {
   color: var(--gold);
 }
 .showcase:has([data-unavailable="true"])
-  :is(.planner-select, .tool-icon:not(.motion-switch)) {
+  :is(.planner-select, .stage-restore, .tool-icon:not(.motion-switch)) {
   display: none;
+}
+.showcase:has([data-unavailable="true"]) .stage-strip {
+  width: fit-content;
 }
 
 /* Totals */
@@ -704,29 +798,7 @@
     --gear-size: clamp(60px, 9dvh, 72px);
   }
   .planner .stage-tools {
-    flex-wrap: nowrap;
     padding-top: 4px;
-    gap: 5px;
-  }
-  .planner
-    .stage-tools
-    :is(.planner-select, .planner-select + .planner-select) {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  .planner .stage-tools .planner-select + .planner-select {
-    flex-grow: 1.2;
-  }
-  .planner .stage-tools .planner-select select {
-    padding-right: 17px;
-    font-size: 12.5px;
-    text-overflow: ellipsis;
-  }
-  .planner .stage-tools .planner-select svg:last-child {
-    right: 2px;
-  }
-  .planner .tool-icon {
-    width: 30px;
   }
   .planner .rail {
     gap: 8px;
@@ -757,8 +829,8 @@
     flex-direction: column;
     gap: 5px;
     min-height: 0;
-    padding: 0 0 54px 36%;
-    --figure: min(100% - 54px, 116vw);
+    padding: 0 0 98px 36%;
+    --figure: min(100% - 98px, 116vw);
   }
   .planner .showcase {
     position: static;
@@ -794,30 +866,11 @@
   }
   .planner .stage-tools {
     position: absolute;
-    right: 0;
     bottom: 0;
-    left: 0;
-    flex-wrap: nowrap;
-    justify-content: flex-end;
+    left: 50%;
+    width: min(100%, 308px);
     padding: 0;
-  }
-  .planner .stage-tools .planner-select {
-    flex: 1;
-    max-width: none;
-    height: 46px;
-  }
-  .planner .stage-tools select {
-    padding: 0 22px 0 10px;
-    font-size: 13px;
-  }
-  .planner .stage-tools .planner-select svg:first-child {
-    display: none;
-  }
-  .planner .stage-tools .planner-select svg + select {
-    padding-left: 10px;
-  }
-  .planner .stage-tools .planner-select svg:last-child {
-    right: 6px;
+    transform: translateX(-50%);
   }
   .planner .rail {
     gap: 4px;

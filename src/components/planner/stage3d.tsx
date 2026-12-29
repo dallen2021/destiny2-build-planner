@@ -8,12 +8,13 @@ import {
   Palette,
   Rotate3D,
   PersonStanding,
+  RotateCcw,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import type { Pose } from "@/lib/render/pose";
 import type { Item } from "@/lib/planner/model";
-import { ClassIcon, Select } from "./parts";
+import { ClassIcon, GameImage, Select } from "./parts";
 
 // Curated visual previews from the public item manifest. Ownership is irrelevant.
 const shaders = [
@@ -62,6 +63,19 @@ export function Stage3D({
       })),
     [armor, shader],
   );
+  // The armor may be a draft, so nothing here says equipped.
+  // The shader on every piece, or none when they differ or Bungie names none.
+  const worn = armor.map((i) =>
+    i.sockets.find((s) => s.isEnabled && s.category === "shader"),
+  );
+  const own = worn.every((s) => s?.plugHash === worn[0]?.plugHash)
+    ? worn[0]
+    : undefined;
+  const mixed = !own && worn.some(Boolean);
+  // Only the game's own icon. The list above has names and no pictures.
+  const swatch = shader
+    ? worn.find((s) => String(s?.plugHash) === shader)?.icon
+    : own?.icon;
   return (
     <>
       <Horizon theme={theme} moving={moving} />
@@ -94,30 +108,54 @@ export function Stage3D({
           />
         </div>
         <div className="stage-tools">
-          <Select
-            label="Guardian pose"
-            value={pose}
-            onChange={(v) => setPose(v as Pose)}
-            icon={<PersonStanding size={18} />}
-          >
-            <option value="relaxed">Relaxed pose</option>
-            <option value="ready">Ready pose</option>
-            <option value="original">Original pose</option>
-          </Select>
-          <Select
-            label="Preview shader"
-            value={shader}
-            onChange={setShader}
-            icon={<Palette size={15} />}
-          >
-            <option value="">Equipped shader</option>
-            {shaders.map(([hash, name]) => (
-              <option key={hash} value={hash}>
-                {name}
+          <div className="stage-strip" role="group" aria-label="Guardian view">
+            <Select
+              label="Preview shader"
+              value={shader}
+              onChange={setShader}
+              icon={
+                <span className="shader-swatch">
+                  <GameImage path={swatch} fallback={<Palette size={16} />} />
+                </span>
+              }
+            >
+              <option value="">
+                {own?.name
+                  ? own.name + " (on armor)"
+                  : mixed
+                    ? "Armor’s shaders"
+                    : "Armor’s shader"}
               </option>
-            ))}
-          </Select>
-          <span className="camera-tools">
+              {shaders.map(([hash, name]) => (
+                <option key={hash} value={hash}>
+                  {name}
+                </option>
+              ))}
+            </Select>
+            <button
+              type="button"
+              className="stage-restore"
+              title="Restore the armor’s shader, relaxed pose and default view"
+              onClick={() => {
+                setShader("");
+                setPose("relaxed");
+                setZoom(false);
+                setReset((n) => n + 1);
+              }}
+            >
+              <RotateCcw size={15} aria-hidden="true" />
+              Restore
+            </button>
+            <Select
+              label="Guardian pose"
+              value={pose}
+              onChange={(v) => setPose(v as Pose)}
+              icon={<PersonStanding size={18} />}
+            >
+              <option value="relaxed">Relaxed</option>
+              <option value="ready">Ready</option>
+              <option value="original">Original</option>
+            </Select>
             <button
               className="tool-icon"
               aria-label={zoom ? "Zoom out" : "Zoom in"}
@@ -145,7 +183,7 @@ export function Stage3D({
             >
               {moving ? <Pause size={15} /> : <Play size={15} />}
             </button>
-          </span>
+          </div>
         </div>
       </section>
     </>

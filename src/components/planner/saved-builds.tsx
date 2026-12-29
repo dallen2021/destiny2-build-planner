@@ -1,10 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import {
+  ArrowDown,
   ArrowRight,
   Bookmark,
   CircleQuestionMark,
   Download,
+  Ellipsis,
   Eye,
   FileUp,
   Search,
@@ -78,6 +80,75 @@ function Emblem({ path }: { path: string }) {
       src={"https://www.bungie.net" + path}
       onError={() => setFailed(true)}
     />
+  );
+}
+
+// Deleting is one step away from the everyday actions. The popover is in the top
+// layer, so the card doesn’t clip it. Its words stay in the page either way.
+function CardMenu({
+  name,
+  readOnly,
+  onDelete,
+}: {
+  name: string;
+  readOnly: boolean;
+  onDelete: () => void;
+}) {
+  const id = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const place = () => {
+    const at = toggle.current!.getBoundingClientRect();
+    const { style, dataset } = panel.current!;
+    const below = at.top < 160;
+    dataset.below = String(below);
+    style.top = scrollY + (below ? at.bottom + 6 : at.top - 6) + "px";
+    style.right = document.documentElement.clientWidth - at.right + "px";
+  };
+  useEffect(() => {
+    if (!open) return;
+    addEventListener("resize", place);
+    return () => removeEventListener("resize", place);
+  }, [open]);
+  return (
+    <>
+      <button
+        ref={toggle}
+        type="button"
+        className={styles.tool}
+        aria-label={"More for " + name}
+        title={readOnly ? "Saved builds can’t be changed" : "More"}
+        data-more=""
+        disabled={readOnly}
+        popoverTarget={id}
+      >
+        <Ellipsis size={18} aria-hidden="true" />
+      </button>
+      <div
+        ref={panel}
+        id={id}
+        popover="auto"
+        className={styles.menu}
+        onBeforeToggle={(e) => {
+          setOpen(e.newState === "open");
+          if (e.newState === "open") place();
+        }}
+      >
+        <button
+          type="button"
+          disabled={readOnly}
+          onClick={() => {
+            // Gives focus back to the card, where the dialog returns it.
+            panel.current?.hidePopover?.();
+            onDelete();
+          }}
+        >
+          <Trash2 size={16} aria-hidden="true" />
+          <span>Delete {name}</span>
+        </button>
+      </div>
+    </>
   );
 }
 
@@ -565,17 +636,7 @@ function BuildCard({
         >
           <Download size={17} aria-hidden="true" />
         </button>
-        <button
-          type="button"
-          className={styles.tool}
-          aria-label={"Delete " + name}
-          title={readOnly ? "Saved builds can’t be changed" : "Delete build"}
-          data-delete=""
-          disabled={readOnly}
-          onClick={onDelete}
-        >
-          <Trash2 size={17} aria-hidden="true" />
-        </button>
+        <CardMenu name={name} readOnly={readOnly} onDelete={onDelete} />
       </div>
     </li>
   );
@@ -658,6 +719,7 @@ export function SavedBuilds({
   const root = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  const inGame = useRef<HTMLDetailsElement>(null);
   const deleting = useRef<{ id: string; index: number } | null>(null);
   // The build behind an open preview or "Replace your draft?" dialog.
   const previewing = useRef<{ id: string; index: number } | null>(null);
@@ -743,7 +805,7 @@ export function SavedBuilds({
     );
     const card = cards.find((c) => c.dataset.build === target.id);
     const next =
-      card?.querySelector<HTMLElement>("[data-delete]:not(:disabled)") ??
+      card?.querySelector<HTMLElement>("[data-more]:not(:disabled)") ??
       card ??
       cards[Math.min(target.index, cards.length - 1)] ??
       heading.current;
@@ -777,6 +839,23 @@ export function SavedBuilds({
             {sample ? "Sample library" : "Account library"}
           </h2>
           <p>Saved on this device only. Your in-game loadouts don’t change.</p>
+          {!sample && entries.length > 0 && (
+            <button
+              type="button"
+              className={styles.jump}
+              onClick={() => {
+                const loadouts = inGame.current!;
+                loadouts.open = true;
+                loadouts.scrollIntoView?.({ block: "start" });
+                loadouts
+                  .querySelector("summary")!
+                  .focus({ preventScroll: true });
+              }}
+            >
+              In-game loadouts
+              <ArrowDown size={14} aria-hidden="true" />
+            </button>
+          )}
         </div>
         <div className={styles.files}>
           <input
@@ -837,16 +916,6 @@ export function SavedBuilds({
         )}
       </div>
 
-      {!sample && (
-        <details className="saved-game-loadouts">
-          <summary>In-game loadouts · Read only</summary>
-          <GameLoadouts
-            characters={characters}
-            items={items}
-            partial={partial}
-          />
-        </details>
-      )}
       {readOnly && entries.length > 0 && (
         <p className={styles.note}>
           Saved builds can’t be changed right now. You can still open and export
@@ -935,6 +1004,16 @@ export function SavedBuilds({
             Back to planner
           </button>
         </div>
+      )}
+      {!sample && (
+        <details className="saved-game-loadouts" ref={inGame}>
+          <summary>In-game loadouts · Read only</summary>
+          <GameLoadouts
+            characters={characters}
+            items={items}
+            partial={partial}
+          />
+        </details>
       )}
       {file && !readOnly && (
         <ImportBuilds

@@ -239,3 +239,71 @@ it("says when the gear of a build is what the Guardian has equipped", async () =
   await show({ entries, items: taken });
   expect(text("[data-build]")).not.toContain("Gear equipped");
 });
+
+it("keeps Open, Preview and Export on the card and Delete in its menu", async () => {
+  const build = entry("Raid");
+  const onDelete = vi.fn();
+  await show({ entries: [build], onDelete });
+  const menu = document.querySelector("[data-build] [popover]")!;
+  expect(
+    all("[data-build] button")
+      .filter((b) => !menu.contains(b))
+      .map((b) => b.getAttribute("aria-label")),
+  ).toEqual(["Open Raid", "Preview Raid", "Export Raid", "More for Raid"]);
+  const toggle = all('[aria-label="More for Raid"]')[0];
+  expect(toggle.getAttribute("popovertarget")).toBe(menu.id);
+  expect(menu.textContent).toBe("Delete Raid");
+  await act(async () => menu.querySelector("button")!.click());
+  expect(onDelete).toHaveBeenCalledWith(build);
+  await show({ entries: [build], readOnly: true });
+  expect(all("[data-build] button:disabled")).toHaveLength(2);
+});
+
+it("puts the builds right after the search, and in-game loadouts below", async () => {
+  await show({ entries: [entry("Raid"), entry("Dungeon")] });
+  const top = document
+    .querySelector("[type=search]")!
+    .closest("div")!.parentElement!;
+  expect(top.nextElementSibling?.querySelector("[data-build]")).toBeTruthy();
+  const loadouts = document.querySelector("details")!;
+  expect(loadouts.open).toBe(false);
+  await act(async () =>
+    all("section button")
+      .find((b) => b.textContent === "In-game loadouts")!
+      .click(),
+  );
+  expect(loadouts.open).toBe(true);
+  expect(document.activeElement).toBe(loadouts.querySelector("summary"));
+  await type("dung");
+  expect(text('[role="status"]')).toBe("1 of 2 builds");
+  await show({ entries: [entry("Raid")], sample: true });
+  expect(document.querySelector("details")).toBeNull();
+});
+
+it("keeps an open card menu beside its button when the window resizes", async () => {
+  await show({ entries: [entry("Raid")] });
+  const menu = document.querySelector<HTMLElement>("[data-build] [popover]")!;
+  const more = all('[aria-label="More for Raid"]')[0];
+  const at = (top: number) =>
+    vi
+      .spyOn(more, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(400, top, 44, 44));
+  const toggle = (newState: string) =>
+    act(async () =>
+      menu.dispatchEvent(
+        Object.assign(new Event("beforetoggle"), { newState }),
+      ),
+    );
+  const resize = () =>
+    act(async () => window.dispatchEvent(new Event("resize")));
+  at(500);
+  await toggle("open");
+  expect(menu.style.top).toBe("494px");
+  at(300);
+  await resize();
+  expect(menu.style.top).toBe("294px");
+  await toggle("closed");
+  at(200);
+  await resize();
+  expect(menu.style.top).toBe("294px");
+});
