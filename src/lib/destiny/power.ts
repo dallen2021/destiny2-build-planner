@@ -3,7 +3,7 @@ import type {
   NormalizedDestinyItem as Item,
 } from "./inventory";
 import { indexItemCopies } from "./item-copies";
-import { SLOTS, WEAPONS } from "../planner/model";
+import { reachableForPlan, SLOTS, WEAPONS } from "../planner/model";
 
 const slots = [...WEAPONS, ...SLOTS];
 
@@ -16,15 +16,7 @@ function wearable(i: Item, c: CharacterSummary) {
   // re-equipping or moving it still apply to every other Guardian.
   if (i.isEquipped && i.characterId === c.id) return true;
   if (s.notEquippable || s.missingEquipUnlock) return false;
-  // A move could require making room or taking the currently worn piece off.
-  // Allow only replaceable restrictions. Nothing is transferred or equipped.
-  if (
-    i.characterId !== c.id &&
-    !s.canTransfer &&
-    s.transferStatus !== 1 &&
-    s.transferStatus !== 4
-  )
-    return false;
+  if (!reachableForPlan(i, c.id)) return false;
   const flags = s.cannotEquipReason ?? 0;
   return (
     s.canEquip ||
@@ -37,15 +29,9 @@ function wearable(i: Item, c: CharacterSummary) {
   );
 }
 function tie(i: Item, c?: CharacterSummary) {
-  return i.characterId === c?.id
-    ? i.isEquipped
-      ? 6
-      : 5
-    : i.location === "vault"
-      ? 4
-      : i.location === "postmaster"
-        ? 1
-        : 2;
+  if (i.location === "postmaster") return 1;
+  if (i.characterId === c?.id) return i.isEquipped ? 6 : 5;
+  return i.location === "vault" ? 4 : 2;
 }
 type Picks = (Item | undefined)[];
 function score(p: Picks, c?: CharacterSummary) {
@@ -84,37 +70,52 @@ function family(ordinary: Picks, exotic: Picks, c: CharacterSummary) {
   }
   return best;
 }
-export function gearPower(
-  items: readonly Item[],
-  character?: CharacterSummary,
-  partial = false,
-) {
-  const copies = indexItemCopies(items);
+function candidates(character?: CharacterSummary) {
   const unrestricted: Picks = slots.map(() => undefined);
   const exotics: Picks = slots.map(() => undefined);
+  return { character, unrestricted, exotics };
+}
+
+// One shared identity check across every report. Filter before distributing
+// candidates, but index all sightings, including those outside gear buckets.
+function collect(
+  items: readonly Item[],
+  reports: ReturnType<typeof candidates>[],
+) {
+  const copies = indexItemCopies(items);
   for (const i of items) {
     const slot = slots.indexOf(i.slotName);
     if (
       slot === -1 ||
       i.kind !== (slot < WEAPONS.length ? "weapon" : "armor") ||
       !i.itemInstanceId ||
+      i.itemInstanceId === "0" ||
       copies.get(i.itemInstanceId) !== i ||
       i.location === "catalog" ||
       i.location === "account" ||
       !Number.isSafeInteger(i.power) ||
-      i.power! <= 0 ||
-      (character && !wearable(i, character))
+      i.power! <= 0
     )
       continue;
-    const bucket = character && i.rarity === "Exotic" ? exotics : unrestricted;
-    const old = bucket[slot];
-    if (
-      !old ||
-      old.power! < i.power! ||
-      (old.power === i.power && tie(i, character) > tie(old, character))
-    )
-      bucket[slot] = i;
+    for (const { character, unrestricted, exotics } of reports) {
+      if (character && !wearable(i, character)) continue;
+      const bucket =
+        character && i.rarity === "Exotic" ? exotics : unrestricted;
+      const old = bucket[slot];
+      if (
+        !old ||
+        old.power! < i.power! ||
+        (old.power === i.power && tie(i, character) > tie(old, character))
+      )
+        bucket[slot] = i;
+    }
   }
+}
+
+function summarize(
+  { character, unrestricted, exotics }: ReturnType<typeof candidates>,
+  partial: boolean,
+) {
   const best = character
     ? [
         ...family(unrestricted.slice(0, 3), exotics.slice(0, 3), character),
@@ -132,5 +133,34 @@ export function gearPower(
       item,
       delta: item && power != null ? item.power! - power : null,
     })),
+  };
+}
+
+export function gearPower(
+  items: readonly Item[],
+  character?: CharacterSummary,
+  partial = false,
+) {
+  const report = candidates(character);
+  collect(items, [report]);
+  return summarize(report, partial);
+}
+
+export function powerReports(
+  items: readonly Item[],
+  characters: readonly CharacterSummary[],
+  partial = false,
+) {
+  const account = candidates();
+  const reports = characters.map(candidates);
+  collect(items, [account, ...reports]);
+  return {
+    accountPower: summarize(account, partial),
+    powers: new Map(
+      characters.map((character, i) => [
+        character.id,
+        summarize(reports[i], partial),
+      ]),
+    ),
   };
 }

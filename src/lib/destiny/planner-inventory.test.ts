@@ -201,3 +201,56 @@ it("reads each reusable definition once per sync and keeps placement state per c
   expect(reads).toBe(2);
   expect(enabled.name).toBe("Original");
 });
+
+it("resolves a set once and counts distinct equipped slots separately per Guardian", () => {
+  let reads = 0;
+  const make = (itemHash: number, itemInstanceId: string) => ({
+    itemHash,
+    itemInstanceId,
+  });
+  const profile = {
+    characterEquipment: {
+      data: {
+        one: { items: [make(1, "a"), make(2, "b")] },
+        two: { items: [make(1, "c"), make(3, "d")] },
+      },
+    },
+    profileInventory: { data: { items: [make(3, "vault")] } },
+  };
+  const helmet = { itemType: 2, inventory: { bucketTypeHash: 3448274439 } };
+  const definitions = {
+    inventoryItems: {
+      1: helmet,
+      2: helmet,
+      3: { itemType: 2, inventory: { bucketTypeHash: 3551918588 } },
+    },
+    equipableItemSets: {
+      17: {
+        setItems: [1, 1, 2, 3],
+        setPerks: [
+          { requiredSetCount: 2, sandboxPerkHash: 18 },
+          { sandboxPerkHash: 19 },
+          { requiredSetCount: 0 },
+        ],
+      },
+    },
+    sandboxPerks: {
+      get 18() {
+        reads++;
+        return { displayProperties: { name: "Pair" } };
+      },
+    },
+  };
+  const result = normalizeDestinyInventory(profile, definitions, "planner");
+  expect(reads).toBe(1);
+  const bonuses = result.items.map((i) => i.inspector!.setBonus!);
+  expect(bonuses.map((s) => s.equippedCount)).toEqual([1, 1, 2, 2, 0]);
+  expect(bonuses.map((s) => s.perks.map((p) => p.active))).toEqual([
+    [false],
+    [false],
+    [true],
+    [true],
+    [false],
+  ]);
+  expect(bonuses[0].perks[0]).not.toBe(bonuses[1].perks[0]);
+});

@@ -77,8 +77,15 @@ export function hasInventoryCoverage(
   const sockets = enabledData(profile.itemComponents?.sockets);
   const stats = enabledData(profile.itemComponents?.stats);
   if (!instances || !stats || !sockets) return false;
+  const seen = new Set<string>();
   for (const { kind, location, itemInstanceId, itemHash } of items) {
     if (kind !== "weapon" && kind !== "armor") continue;
+    // Conflicting sightings can straddle an equipment or inventory change.
+    // Never reuse these pages as a complete snapshot for duplicate advice.
+    if (itemInstanceId) {
+      if (itemInstanceId === "0" || seen.has(itemInstanceId)) return false;
+      seen.add(itemInstanceId);
+    }
     if (location === "postmaster" || !itemInstanceId) continue;
     // A map may be present while an individual copy has no socket data.
     // Some older items have no sockets in the manifest at all.

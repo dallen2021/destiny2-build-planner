@@ -118,18 +118,36 @@ function completeStats(item: SolverItem) {
   return STATS.every((_, index) => reportedStat(item, index) !== null);
 }
 
-// Vault instances have no Guardian context (Bungie-net/api#674). For a
-// plan, check the proposed wearer and loadout. Never authorize an action here.
-function armorRestriction(item: SolverItem) {
+// The same copy can be usable locally and permanently bound to its owner.
+// Being equipped or short on space is temporary. This is for planning only.
+export function reachableForPlan(item: SolverItem, character?: string) {
+  if (
+    item.location !== "vault" &&
+    (!character || item.characterId === character)
+  )
+    return true;
+  const { canTransfer, transferStatus } = item.state;
+  return (
+    canTransfer ||
+    transferStatus === 4 ||
+    (transferStatus === 1 && item.isEquipped && item.location === "equipped")
+  );
+}
+
+// Vault instances have no Guardian context (Bungie-net/api#674). Use
+// the proposed wearer and loadout without changing live equip eligibility.
+function gearRestriction(item: SolverItem, character?: string) {
   const { state } = item;
-  if (item.isEquipped) return null;
+  if (!reachableForPlan(item, character))
+    return item.location === "vault"
+      ? "Cannot transfer out of the Vault"
+      : "Cannot transfer from another Guardian";
+  if (item.isEquipped && (!character || item.characterId === character))
+    return null;
   if (state.notEquippable)
     return "Not wearable according to the item definition";
   if (state.missingEquipUnlock) return "Missing an equip unlock";
   const vault = item.location === "vault" && item.characterId === null;
-  // TransferStatuses.NoRoomInDestination is temporary. A plan moves nothing.
-  if (vault && !state.canTransfer && state.transferStatus !== 4)
-    return "Cannot transfer out of the Vault";
   if (state.canEquip) return null;
 
   // Destiny.EquipFailureReason is a bit mask. Don't drop a hard restriction
@@ -153,8 +171,19 @@ function armorRestriction(item: SolverItem) {
     : "Bungie did not confirm equip eligibility";
 }
 
-export function planningIssue(item: SolverItem, cls: number | null) {
-  if (!item.itemInstanceId) return "Missing item instance";
+export function planningIssue(
+  item: SolverItem,
+  cls: number | null,
+  character?: string,
+) {
+  if (
+    !item.itemInstanceId ||
+    item.itemInstanceId === "0" ||
+    item.id !== item.itemInstanceId
+  )
+    return "Missing item instance";
+  if (item.location === "account" || item.location === "catalog")
+    return "Not owned gear";
   if (item.location === "postmaster") return "In the Postmaster";
   if (
     item.classType !== cls &&
@@ -162,16 +191,15 @@ export function planningIssue(item: SolverItem, cls: number | null) {
     !(item.kind === "weapon" && item.classType == null)
   )
     return "For another class";
-  if (item.kind === "weapon")
-    return item.state.canEquip || item.isEquipped ? null : "Weapon unavailable";
+  if (item.kind === "weapon") return gearRestriction(item, character);
   if (item.kind !== "armor") return "Not gear";
   if (!STATS.some((_, index) => normalizedStat(item, index) !== null))
     return "No armor stat readings";
-  return armorRestriction(item);
+  return gearRestriction(item, character);
 }
 
-export function eligible(item: Item, cls: number | null) {
-  return planningIssue(item, cls) === null;
+export function eligible(item: Item, cls: number | null, character?: string) {
+  return planningIssue(item, cls, character) === null;
 }
 
 export function swapIssue(
@@ -179,8 +207,9 @@ export function swapIssue(
   selected: Item[],
   cls: number | null,
   draft: Draft,
+  character?: string,
 ) {
-  if (!eligible(item, cls)) return "Unavailable for this character";
+  if (!eligible(item, cls, character)) return "Unavailable for this character";
   if (
     selected.some(
       (i) =>

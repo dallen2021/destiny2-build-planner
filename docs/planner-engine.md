@@ -125,16 +125,23 @@ The compact rows share repeated labels, icons, facets and watermarks. A pool
 reference in two sockets still denotes two independent choices. Keep the
 legacy index URL and response stable.
 
-Inventory v2 is an optional representation for the current tab. Every refresh
-still authenticates, reads the profile and rebuilds the inventory. For a complete
-snapshot the server groups the compact items in pages of 64. A page key covers
-the account scope, manifest and language, entire plug table, page position and
-exact item JSON. A matching key lets the server omit that page and the shared
-table. The browser resolves references against the snapshot that made the
-request. It always takes current metadata from the response, including character
-stats, loadout protections and action availability, subject to the existing
-older-profile guard. Partial snapshots and inventories over 32 pages transfer
-in full. Older servers can answer with ordinary or v1 compact JSON.
+Inventory v3 is an optional representation for the current tab. Every refresh
+authenticates, reads the profile and rebuilds the inventory. The server groups
+the compact items in pages of 64 and numbers each page's plugs in first-use
+order. A page key covers the membership, manifest, language, page position,
+local plug definitions and exact item JSON. A new plug on one page can shift
+the shared table without invalidating unrelated pages.
+
+The first key in the v3 request header identifies the complete shared plug
+table. The remaining keys identify individual pages. A response can omit
+the table and any unchanged pages independently. For each changed page,
+`pagePlugs` maps local positions to entries in the response's shared table.
+The browser validates the scope and resolves references only against the
+snapshot that made the request. It still receives fresh character stats,
+artifact progress, loadout protections and action availability, subject to
+the older-profile guard. Missing gear definitions or conflicting gear sightings
+can make a snapshot partial. Partial snapshots and inventories over 32 pages
+transfer in full. Ordinary JSON, compact v1 and global-table v2 remain available.
 
 Keep snapshots and page keys in memory only. The page header is private.
 Never put it in a URL or logs, forward it to Bungie, or use it to authorize

@@ -7,6 +7,7 @@ import {
   inventoryHeaders,
   pageHeader,
   pageAccept,
+  independentPageAccept,
   reconcileInventory,
   type InventorySync,
 } from "@/lib/destiny/reconcile-inventory";
@@ -150,8 +151,8 @@ async function inventory(
   expect(components).not.toContain("ItemPlugStates");
   expect(components).not.toContain("ItemPerks");
   expect(response.headers.get("content-type")).toBe(
-    accept === pageAccept
-      ? pageAccept
+    accept === pageAccept || accept === independentPageAccept
+      ? accept
       : accept === inventoryAccept
         ? inventoryAccept
         : "application/json",
@@ -160,9 +161,11 @@ async function inventory(
   expect(response.headers.get("cache-control")).toBe("private, no-store");
   const json = await response.json();
   expect("plugTable" in json).toBe(
-    accept === inventoryAccept || accept === pageAccept,
+    accept === inventoryAccept ||
+      accept === pageAccept ||
+      accept === independentPageAccept,
   );
-  if (accept === pageAccept) {
+  if (accept === pageAccept || accept === independentPageAccept) {
     expect(response.headers.get("vary")).toContain(pageHeader);
     expect(JSON.stringify(network.mock.calls[0])).not.toContain(pageHeader);
   }
@@ -428,6 +431,64 @@ describe("Inventory coverage for Vault Clean", () => {
     );
     expect(report.get(saved)?.group).toBe("Protected");
     expect(report.get(other)?.group).toBe("Review");
+  });
+
+  it.each([
+    [
+      "missing Vault definition",
+      {
+        profileInventory: {
+          data: {
+            items: [
+              ...profile.profileInventory.data.items,
+              { itemHash: 903, itemInstanceId: "103", bucketHash: 138197802 },
+            ],
+          },
+        },
+      },
+    ],
+    [
+      "unresolved equipped helmet",
+      {
+        characterEquipment: {
+          data: {
+            a: {
+              items: [
+                {
+                  itemHash: 904,
+                  itemInstanceId: "104",
+                  bucketHash: 3448274439,
+                },
+              ],
+            },
+            b: empty,
+          },
+        },
+      },
+    ],
+    [
+      "conflicting gear sightings",
+      {
+        characterEquipment: {
+          data: {
+            a: { items: [profile.profileInventory.data.items[0]] },
+            b: empty,
+          },
+        },
+      },
+    ],
+  ])("invalidates page reuse and duplicate advice for %s", async (_, patch) => {
+    const initial = await inventory({}, pageAccept);
+    const { payload, report, pages, sync } = await inventory(
+      patch,
+      pageAccept,
+      initial.sync,
+    );
+    expect(payload.partial).toBe(true);
+    expect(pages.every(Array.isArray)).toBe(true);
+    expect(sync.keys).toEqual([]);
+    expect(report.get(other)?.group).toBe("Verify");
+    expect(report.get(saved)?.group).toBe("Protected");
   });
 
   it("distinguishes explicit empty loadouts from unavailable coverage", async () => {
@@ -712,29 +773,32 @@ describe("read-only seasonal artifact progression", () => {
   });
 });
 
-it("refreshes loadout protections without resending unchanged gear", async () => {
-  const first = await inventory({}, pageAccept);
-  expect(first.sync.keys).toHaveLength(1);
-  const next = await inventory(
-    { characterLoadouts: undefined },
-    pageAccept,
-    first.sync,
-  );
-  expect(next.pages).toEqual([null]);
-  expect(next.payload.items).toBe(first.payload.items);
-  expect(first.payload.characters[0].gameLoadouts?.[0].gear).toEqual([saved]);
-  expect(next.payload.characters[0].gameLoadouts).toBeUndefined();
-  expect(next.payload.loadoutItems).toBeNull();
-  expect(next.payload).not.toBe(first.payload);
-  const incomplete = await inventory(
-    { characterInventories: { data: { a: empty } } },
-    pageAccept,
-    next.sync,
-  );
-  expect(incomplete.payload.partial).toBe(true);
-  expect(incomplete.pages[0]).not.toBeNull();
-  expect(incomplete.sync.keys).toEqual([]);
-});
+it.each([pageAccept, independentPageAccept])(
+  "refreshes loadout protections without resending unchanged gear for %s",
+  async (accept) => {
+    const first = await inventory({}, accept);
+    expect(first.sync.keys).toHaveLength(1);
+    const next = await inventory(
+      { characterLoadouts: undefined },
+      accept,
+      first.sync,
+    );
+    expect(next.pages).toEqual([null]);
+    expect(next.payload.items).toBe(first.payload.items);
+    expect(first.payload.characters[0].gameLoadouts?.[0].gear).toEqual([saved]);
+    expect(next.payload.characters[0].gameLoadouts).toBeUndefined();
+    expect(next.payload.loadoutItems).toBeNull();
+    expect(next.payload).not.toBe(first.payload);
+    const incomplete = await inventory(
+      { characterInventories: { data: { a: empty } } },
+      accept,
+      next.sync,
+    );
+    expect(incomplete.payload.partial).toBe(true);
+    expect(incomplete.pages[0]).not.toBeNull();
+    expect(incomplete.sync.keys).toEqual([]);
+  },
+);
 
 it("prefers equipped artifact sockets over unrelated legacy unlocks, never borrowing another Guardian's choices", async () => {
   const { socketLayout } = await import(

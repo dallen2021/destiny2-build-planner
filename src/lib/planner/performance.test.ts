@@ -106,7 +106,7 @@ it("bounds a 250-piece fewest-edits search without changing the winners", () => 
   request.draft.targets = [90, 100, 0, 120, 0, 0];
   const result = solve(solverInput(request), 30_000);
   expect(result.complete).toBe(true);
-  expect(result.visited).toBeLessThan(100_000);
+  expect(result.visited).toBeLessThan(35_000);
   expect(result.matches.map((m) => [m.missing, m.edits, m.stats])).toEqual([
     [0, 5, [90, 102, 33, 124, 37, 49]],
     [0, 5, [90, 102, 34, 123, 36, 52]],
@@ -119,10 +119,25 @@ it("bounds simultaneous maximization of six equally ranked stats", () => {
   request.draft.priorities = STATS.map(() => 1);
   const result = solve(solverInput(request), 30_000);
   expect(result.complete).toBe(true);
-  expect(result.visited).toBeLessThan(250_000);
+  expect(result.visited).toBeLessThan(65_000);
   expect(result.matches.map((m) => m.stats)).toEqual([
     [82, 81, 81, 81, 82, 81],
     [81, 80, 84, 82, 84, 84],
     [81, 80, 86, 81, 84, 81],
+  ]);
+}, 30_000);
+
+it("proves the top three on the 250-piece six-stat fixture", () => {
+  const request = vault(50);
+  request.draft.priorities = STATS.map(() => 1);
+  const result = solve(solverInput(request), 30_000);
+  expect(result.complete).toBe(true);
+  expect(result.visited).toBeLessThan(200_000);
+  expect(
+    result.matches.map((m) => [m.stats, m.edits, m.moves, m.energy]),
+  ).toEqual([
+    [[85, 86, 83, 86, 85, 84], 9, 4, 6],
+    [[86, 85, 84, 83, 85, 84], 10, 5, 5],
+    [[83, 84, 84, 86, 87, 84], 10, 5, 8],
   ]);
 }, 30_000);

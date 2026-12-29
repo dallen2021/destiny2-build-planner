@@ -808,7 +808,7 @@ function Workbench({
     !panel &&
     view === "planner" &&
     preview.kind === "armor" &&
-    !swapIssue(preview, selected, character.classType, draft) &&
+    !swapIssue(preview, selected, character.classType, draft, character.id) &&
     !selected.includes(preview);
   const shown = canPreview
     ? [...selected.filter((i) => i.slotName !== preview.slotName), preview]
@@ -1434,7 +1434,7 @@ function Workbench({
     const discarded = () => (pending.current ? ". Preview discarded" : "");
     return {
       issue: items.some((x) => x.id === i.id)
-        ? swapIssue(i, selected, character.classType, draft)
+        ? swapIssue(i, selected, character.classType, draft, character.id)
         : "Not in your latest inventory",
       tags: tagMap[i.id] ?? [],
       toggle: tagsReady

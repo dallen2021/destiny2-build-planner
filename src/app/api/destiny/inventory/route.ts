@@ -3,7 +3,11 @@ import { z } from "zod";
 import { itemActionsState } from "@/lib/bungie/item-actions";
 import { itemSpace } from "@/lib/destiny/item-space";
 import { inventoryPages } from "@/lib/destiny/inventory-pages";
-import { pageAccept, pageHeader } from "@/lib/destiny/reconcile-inventory";
+import {
+  independentPageAccept,
+  pageAccept,
+  pageHeader,
+} from "@/lib/destiny/reconcile-inventory";
 import { encodeInventory, inventoryAccept } from "@/lib/destiny/inventory-wire";
 import { getDestinyProfile } from "@/lib/bungie/client";
 import { readFailure, type ReadSource } from "@/lib/bungie/read-errors";
@@ -117,10 +121,11 @@ export async function GET(request: NextRequest) {
       }
       const accept = request.headers.get("accept");
       const compact = accept === inventoryAccept;
-      const paged = accept === pageAccept;
+      const independent = accept === independentPageAccept;
+      const paged = independent || accept === pageAccept;
       headers.set(
         "Content-Type",
-        paged ? pageAccept : compact ? inventoryAccept : "application/json",
+        paged ? accept : compact ? inventoryAccept : "application/json",
       );
       headers.append("Vary", "Accept");
       const snapshot = {
@@ -138,7 +143,9 @@ export async function GET(request: NextRequest) {
           (h) => !definitions.inventoryItems[h],
         ).length,
         partial:
-          stale || !hasInventoryCoverage(profile, data.items, definitions),
+          stale ||
+          data.partial ||
+          !hasInventoryCoverage(profile, data.items, definitions),
         membershipId: membership.membershipId,
         membershipType: membership.membershipType,
         membershipDisplayName: membership.displayName,
@@ -151,7 +158,11 @@ export async function GET(request: NextRequest) {
       };
       if (paged) {
         headers.append("Vary", pageHeader);
-        const body = inventoryPages(snapshot, request.headers.get(pageHeader));
+        const body = inventoryPages(
+          snapshot,
+          request.headers.get(pageHeader),
+          independent,
+        );
         return new NextResponse(body.stream(), { headers });
       }
       const payload = JSON.stringify(

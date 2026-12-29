@@ -75,7 +75,22 @@ type Choice = Pick<Match, "stats" | "energy" | "edits" | "moves"> & {
   mods: Mod[];
   setIndex: number;
   exotic: boolean;
+  effect: number;
+  earlier: number;
+  variants: { offered: number; seen: number };
 };
+
+// A swap with an earlier assignment preserves the IDs, stats, energy and
+// edit count. Both variants must actually exist on the opposite piece.
+// Keep the first assignment in search order, just like the final scorer.
+function canSwapEarlier(stack: Choice[], row: Choice) {
+  for (let i = 0; i < stack.length; i++) {
+    const prior = stack[i];
+    if (prior.earlier & row.effect && row.variants.offered & prior.effect)
+      return true;
+  }
+  return false;
+}
 
 // Six stats give 64 subsets, indexed by a bit per stat. A slot may offer
 // either +10 Health or +10 Grenade, but cannot necessarily supply both.
@@ -83,6 +98,8 @@ const subsets = STATS.reduce<number[][]>(
   (all, _, i) => [...all, ...all.map((indices) => [...indices, i])],
   [[]],
 );
+
+const highestBit = subsets.map((_, mask) => 31 - Math.clz32(mask));
 
 const MAX_MATCHES = 3;
 const BLOCK = 16;
@@ -101,7 +118,7 @@ type Plan = {
   maxNet: number;
   visits: number;
   candidates?: Uint32Array;
-  screens?: Map<number, Uint32Array>[];
+  screens?: { ceilings: Float64Array; byNeed: Map<number, Uint32Array> }[];
 };
 
 // At a given slot, the outstanding set counts and the Exotic flag determine
@@ -118,6 +135,9 @@ function buildPlan(
   const masks = subsets.flatMap((indices, mask) =>
     indices.length === 1 || (mask && !(mask & ~active)) ? [mask] : [],
   );
+  // The smaller subset is always earlier. This vector is only used after
+  // the child plan has returned, so all depths can share it.
+  const sums = new Float64Array(subsets.length);
   const end: Plan = {
     visits: 0,
     matchLimit: 1,
@@ -192,8 +212,9 @@ function buildPlan(
         );
       }
       for (const mask of masks) {
-        let sum = next.maxPoints[mask];
-        for (const j of subsets[mask]) sum += row.stats[j];
+        const j = highestBit[mask];
+        sums[mask] = sums[mask ^ (1 << j)] + row.stats[j];
+        const sum = next.maxPoints[mask] + sums[mask];
         plan.maxPoints[mask] = Math.max(plan.maxPoints[mask], sum);
         block[mask] = Math.max(block[mask], sum);
       }
@@ -233,7 +254,7 @@ function createRowScreen(
   ranked: ReturnType<typeof rankedGoals>,
   integral: boolean,
 ) {
-  let wordsLeft = 1 << 20; // At most 4 MiB of cached row masks per solve.
+  let wordsLeft = 1 << 20; // At most 4 MiB of cached masks and ceilings per solve.
   let previous: Match | undefined;
   let requirements: { mask: number; min: number }[] = [];
   let finalRequirements = requirements;
@@ -293,20 +314,33 @@ function createRowScreen(
       for (const i of subsets[mask]) need -= stats[i];
       if (!Number.isSafeInteger(need)) continue;
       if (need > plan.maxPoints[mask]) return null;
-      const byNeed = (screens[mask] ??= new Map());
-      let allowed = byNeed.get(need);
-      if (!allowed) {
-        // Charge a minimum even for short masks to limit map overhead.
-        const charge = Math.max(count, 32);
+      let index = screens[mask];
+      if (!index) {
+        // A different partial build changes the requirement, but never
+        // the most a particular choice and its legal suffix can supply.
+        const charge = 2 * plan.choices.length;
         if (wordsLeft < charge) continue;
         wordsLeft -= charge;
-        allowed = new Uint32Array(count);
+        const ceilings = new Float64Array(plan.choices.length);
         for (let k = 0; k < plan.choices.length; k++) {
           const { row, next } = plan.choices[k];
           let high = next.maxPoints[mask];
           for (const j of subsets[mask]) high += row.stats[j];
-          if (high >= need) allowed[k >>> 5] |= 1 << (k & 31);
+          ceilings[k] = high;
         }
+        index = { ceilings, byNeed: new Map() };
+        screens[mask] = index;
+      }
+      const { byNeed, ceilings } = index;
+      let allowed = byNeed.get(need);
+      if (!allowed) {
+        // Charge a minimum even for short masks to limit map overhead.
+        const charge = Math.max(count, 24);
+        if (wordsLeft < charge) continue;
+        wordsLeft -= charge;
+        allowed = new Uint32Array(count);
+        for (let k = 0; k < ceilings.length; k++)
+          if (ceilings[k] >= need) allowed[k >>> 5] |= 1 << (k & 31);
         byNeed.set(need, allowed);
       }
       if (!candidates) {
@@ -355,6 +389,20 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
     );
   }
   const active = requiredStats(draft).reduce((mask, i) => mask | (1 << i), 0);
+  // Equal net changes can be exchanged between items only when both
+  // assignments were independently verified by options(). Bound the index
+  // to one word. Unindexed variants take the normal exhaustive path.
+  const effects = new Map<string, number>();
+  function effectOf(stats: number[], energy: number, edits: number) {
+    const key = stats.join() + "/" + energy + "/" + edits;
+    let bit = effects.get(key);
+    if (bit === undefined) {
+      if (effects.size >= 32) return 0;
+      bit = 1 << effects.size;
+      effects.set(key, bit);
+    }
+    return bit;
+  }
   const groups = SLOTS.map((slot) => {
     let size = 0;
     const rows: Choice[] = [];
@@ -376,6 +424,7 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
       // (possibly increasing overflow) without freeing any energy.
       size += variants.length;
       const base = variants[0];
+      const changes = { offered: 0, seen: 0 };
       for (const { stats, mods, free } of variants) {
         if (
           mods.length &&
@@ -389,8 +438,20 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
           )
         )
           continue;
+        const effect =
+          variants.length > 1 && free != null && base.free != null
+            ? effectOf(
+                stats.map((value, i) => value - base.stats[i]),
+                free - base.free,
+                mods.length,
+              )
+            : 0;
+        changes.offered |= effect;
         rows.push({
           id,
+          effect,
+          variants: changes,
+          earlier: 0,
           preference: preference(stats),
           stats,
           mods,
@@ -413,6 +474,10 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
         a.mods.length - b.mods.length ||
         a.id.localeCompare(b.id),
     );
+    for (const row of rows) {
+      row.earlier = row.variants.seen;
+      row.variants.seen |= row.effect;
+    }
     return { slot, rows, size };
   }).sort((a, b) => a.size - b.size);
   const empty = groups.filter((g) => !g.rows.length);
@@ -467,7 +532,7 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
   // their own copy of the actual stats and preserve the original tiebreakers.
   const bestStats = stats.slice();
   const integral =
-    !!ranked &&
+    (draft.allowMods || !!ranked) &&
     stats.every(Number.isSafeInteger) &&
     groups.every((g) =>
       g.rows.every((r) => r.stats.every(Number.isSafeInteger)),
@@ -664,6 +729,7 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
             continue;
         }
       }
+      if (integral && row.effect && canSwapEarlier(stack, row)) continue;
       for (let j = 0; j < STATS.length; j++) stats[j] += row.stats[j];
       stack.push(row);
       visit(

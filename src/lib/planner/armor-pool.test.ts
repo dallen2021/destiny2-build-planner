@@ -249,6 +249,31 @@ describe("Candidate sources and constraints", () => {
       expect(boots.state.canEquip).toBe(false);
     },
   );
+  it("respects permanent transfer restrictions even for another Guardian of the same class", () => {
+    const bound = piece(0, "bound", [90, 90, 90], {
+      isEquipped: false,
+      location: "carried",
+      characterId: "another",
+      state: { ...worn[0].state, canTransfer: false, transferStatus: 2 },
+    });
+    const r = req(bound);
+    expect(armorPool(r).rows.at(-1)?.reason).toBe("unavailable");
+    expect(solve(r).matches[0].ids).not.toContain(bound.id);
+    expect(swapIssue(bound, [], r.cls, r.draft, hero.id)).toMatch(
+      /Unavailable/,
+    );
+    expect(swapIssue(bound, [], r.cls, r.draft, "another")).toBeNull();
+    const wornElsewhere = {
+      ...bound,
+      isEquipped: true,
+      location: "equipped" as const,
+      state: { ...bound.state, transferStatus: 1 },
+    };
+    expect(solve(req(wornElsewhere)).matches[0].ids).toContain(bound.id);
+    const full = { ...bound, state: { ...bound.state, transferStatus: 4 } };
+    expect(solve(req(full)).matches[0].ids).toContain(bound.id);
+  });
+
   it("keeps explicit restrictions, unknown flags and unverifiable copies out of the Vault fallback", () => {
     const blocked = [1, 2, 4, 6, 8, 16, 32, 64, 128 + 4, 256, -1, 2 ** 32];
     const state = { ...worn[0].state, canEquip: false };

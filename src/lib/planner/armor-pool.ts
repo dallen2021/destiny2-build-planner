@@ -147,7 +147,7 @@ export function searchPool<T extends SolverItem>(request: Request<T>) {
       continue;
     } else {
       const restriction = SLOTS.includes(item.slotName)
-        ? planningIssue(item, cls)
+        ? planningIssue(item, cls, character)
         : "Unknown armor slot";
       if (restriction) {
         rows.push({ id, item, source, reason: "unavailable", restriction });

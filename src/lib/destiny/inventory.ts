@@ -482,6 +482,7 @@ export type CurrencySummary = {
 };
 
 export type NormalizedDestinyInventory = {
+  partial?: boolean;
   armor: NormalizedArmorItem[];
   characters: CharacterSummary[];
   currencies: CurrencySummary[];
@@ -537,7 +538,6 @@ export type DestinyInventoryApiPayload = NormalizedDestinyInventory & {
   itemActions: ItemActionsState;
   mintedAt: string | null;
   itemSpace?: ItemSpace;
-  partial?: boolean;
 };
 
 export const ARMOR_SLOT_BY_BUCKET_HASH: Record<number, string> = {
@@ -1686,56 +1686,71 @@ function applySetBonuses(
     return;
   }
 
-  const equippedByCharacter = new Map<string, Set<number>>();
+  // Count distinct equipped slots per Guardian, as the draft does. A
+  // duplicate manifest entry or a second sighting cannot add another slot.
+  type Definition = DestinyEquipableItemSetDefinition;
+  const worn = new Map<Definition, Map<string, Set<string>>>();
   for (const item of items) {
-    if (item.kind === "armor" && item.isEquipped && item.characterId) {
-      const equipped = equippedByCharacter.get(item.characterId) ?? new Set<number>();
-      equipped.add(item.itemHash);
-      equippedByCharacter.set(item.characterId, equipped);
-    }
+    if (item.kind !== "armor" || !item.isEquipped || !item.characterId)
+      continue;
+    const set = setByItemHash.get(item.itemHash);
+    if (!set) continue;
+    let guardians = worn.get(set);
+    if (!guardians) worn.set(set, (guardians = new Map()));
+    let slots = guardians.get(item.characterId);
+    if (!slots) guardians.set(item.characterId, (slots = new Set()));
+    slots.add(item.slotName);
   }
 
+  // Resolve and sort each set once per snapshot. A missing threshold
+  // cannot establish an active bonus, even on a fully equipped Guardian.
+  function describe(set: Definition) {
+    const perks = (set.setPerks ?? [])
+      .flatMap((perk) => {
+        const n = perk.requiredSetCount;
+        if (n == null || !Number.isSafeInteger(n) || n <= 0) return [];
+        const display =
+          perk.sandboxPerkHash == null
+            ? undefined
+            : definitions.sandboxPerks?.[perk.sandboxPerkHash]
+                ?.displayProperties;
+        return [
+          {
+            requiredCount: n,
+            icon: display?.icon,
+            description: display?.description ?? "",
+            name: display?.name,
+          },
+        ];
+      })
+      .sort((a, b) => a.requiredCount - b.requiredCount);
+    return {
+      perks,
+      name: set.displayProperties?.name ?? "Armor Set",
+      requiredForFull:
+        perks.at(-1)?.requiredCount ?? new Set(set.setItems).size,
+    };
+  }
+  const templates = new Map<Definition, ReturnType<typeof describe>>();
   for (const item of items) {
-    if (item.kind !== "armor") {
-      continue;
-    }
-    const setDefinition = setByItemHash.get(item.itemHash);
-    if (!setDefinition) {
-      continue;
-    }
-
-    const equipped = equippedByCharacter.get(item.characterId ?? "") ?? new Set<number>();
-    const equippedCount = (setDefinition.setItems ?? []).filter((hash) =>
-      equipped.has(hash),
-    ).length;
-    const perks = (setDefinition.setPerks ?? [])
-      .slice()
-      .sort((a, b) => (a.requiredSetCount ?? 0) - (b.requiredSetCount ?? 0))
-      .map((perk) => {
-        const sandbox =
-          perk.sandboxPerkHash != null
-            ? definitions.sandboxPerks?.[String(perk.sandboxPerkHash)]
-            : undefined;
-        const required = perk.requiredSetCount ?? 0;
-        return {
-          active: equippedCount >= required,
-          icon: sandbox?.displayProperties?.icon,
-          description: sandbox?.displayProperties?.description ?? "",
-          name: sandbox?.displayProperties?.name,
-          requiredCount: required,
-        };
-      });
-    const requiredForFull =
-      perks.reduce((max, perk) => Math.max(max, perk.requiredCount), 0) ||
-      (setDefinition.setItems?.length ?? 0);
-
+    if (item.kind !== "armor") continue;
+    const set = setByItemHash.get(item.itemHash);
+    if (!set) continue;
+    let template = templates.get(set);
+    if (!template) templates.set(set, (template = describe(set)));
+    const equippedCount = item.characterId
+      ? (worn.get(set)?.get(item.characterId)?.size ?? 0)
+      : 0;
     item.inspector = {
-      ...(item.inspector ?? {}),
+      ...item.inspector,
       setBonus: {
         equippedCount,
-        name: setDefinition.displayProperties?.name ?? "Armor Set",
-        perks,
-        requiredForFull,
+        name: template.name,
+        requiredForFull: template.requiredForFull,
+        perks: template.perks.map((p) => ({
+          ...p,
+          active: equippedCount >= p.requiredCount,
+        })),
       },
     };
   }
@@ -1743,7 +1758,9 @@ function applySetBonuses(
 
 export function normalizeDestinyInventory(
   profile: DestinyProfileResponse,
-  inputDefinitions: Record<string, DestinyItemDefinition> | DestinyDefinitionBundle,
+  inputDefinitions:
+    | Record<string, DestinyItemDefinition>
+    | DestinyDefinitionBundle,
   alternatives: "all" | "planner" = "all",
 ): NormalizedDestinyInventory {
   const definitions = normalizeDefinitions(inputDefinitions);
@@ -1761,69 +1778,60 @@ export function normalizeDestinyInventory(
         genderType: character.genderType,
         light: character.light ?? null,
         stats: normalizeCharacterStats(definitions, character.stats),
-        gameLoadouts:gameLoadouts(profile,character.characterId??"",definitions),
+        gameLoadouts: gameLoadouts(
+          profile,
+          character.characterId ?? "",
+          definitions,
+        ),
       };
     },
   );
   const items: NormalizedDestinyItem[] = [];
+  let missingGear = false;
+  // An unresolved definition is absent from the normalized items and
+  // cannot be caught by checking their instance components afterwards.
+  function include(
+    item: DestinyInventoryItem,
+    characterId: string | null,
+    isEquipped: boolean,
+  ) {
+    const normalized = normalizeItem({
+      characterId,
+      definitions,
+      readPlug,
+      isEquipped,
+      item,
+      plannerOnly,
+      profile,
+      source: characterId === null ? "profile" : "character",
+    });
+    if (normalized) items.push(normalized);
+    else if (
+      isGearBucketHash(item.bucketHash) ||
+      (item.itemInstanceId && (characterId === null || item.bucketHash == null))
+    )
+      missingGear = true;
+  }
 
   for (const [characterId, equipment] of Object.entries(
     enabledData(profile.characterEquipment) ?? {},
   )) {
-    for (const item of equipment.items ?? []) {
-      const normalized = normalizeItem({
-        characterId,
-        definitions,
-        readPlug,
-        isEquipped: true,
-        item,
-        plannerOnly,
-        profile,
-        source: "character",
-      });
-      if (normalized) {
-        items.push(normalized);
-      }
-    }
+    for (const item of equipment.items ?? []) include(item, characterId, true);
   }
 
   for (const [characterId, inventory] of Object.entries(
     enabledData(profile.characterInventories) ?? {},
   )) {
-    for (const item of inventory.items ?? []) {
-      const normalized = normalizeItem({
-        characterId,
-        definitions,
-        readPlug,
-        isEquipped: false,
-        item,
-        plannerOnly,
-        profile,
-        source: "character",
-      });
-      if (normalized) {
-        items.push(normalized);
-      }
-    }
+    for (const item of inventory.items ?? []) include(item, characterId, false);
   }
 
   for (const item of enabledData(profile.profileInventory)?.items ?? []) {
-    const normalized = normalizeItem({
-      characterId: null,
-      definitions,
-      readPlug,
-      isEquipped: false,
-      item,
-      plannerOnly,
-      profile,
-      source: "profile",
-    });
-    if (normalized) {
-      items.push(normalized);
-    }
+    include(item, null, false);
   }
 
-  const postmasterItems = items.filter((item) => item.location === "postmaster");
+  const postmasterItems = items.filter(
+    (item) => item.location === "postmaster",
+  );
   const currencies = (enabledData(profile.profileCurrencies)?.items ?? [])
     .map((item) => normalizeCurrency(item, definitions))
     .filter((item): item is CurrencySummary => Boolean(item));
@@ -1831,14 +1839,24 @@ export function normalizeDestinyInventory(
   applySetBonuses(items, definitions);
   // One physical stack consumes one slot. Do not infer the denominator by
   // adding the number of cards we happened to render to the free space.
-  const storage=Object.values(definitions.buckets??{}).filter(b=>b.scope===1&&b.location===2);
-  const vault=storage.length===1?storage[0]:undefined;
-  const stored=enabledData(profile.profileInventory)?.items;
-  const counted=vault?.hash && vault.itemCount && Array.isArray(stored) && stored.every(i=>Number.isInteger(i?.bucketHash))
-    ? {itemCount:stored.filter(i=>i.bucketHash===vault.hash).length,capacity:vault.itemCount}
-    : undefined;
+  const storage = Object.values(definitions.buckets ?? {}).filter(
+    (b) => b.scope === 1 && b.location === 2,
+  );
+  const vault = storage.length === 1 ? storage[0] : undefined;
+  const stored = enabledData(profile.profileInventory)?.items;
+  const counted =
+    vault?.hash &&
+    vault.itemCount &&
+    Array.isArray(stored) &&
+    stored.every((i) => Number.isInteger(i?.bucketHash))
+      ? {
+          itemCount: stored.filter((i) => i.bucketHash === vault.hash).length,
+          capacity: vault.itemCount,
+        }
+      : undefined;
 
   return {
+    ...(missingGear ? { partial: true } : {}),
     armor: items.filter(
       (item): item is NormalizedArmorItem => item.kind === "armor",
     ),
@@ -1848,9 +1866,12 @@ export function normalizeDestinyInventory(
     postmasterItems,
     postmasterSummary: {
       itemCount: postmasterItems.length,
-      quantity: postmasterItems.reduce((total, item) => total + item.quantity, 0),
+      quantity: postmasterItems.reduce(
+        (total, item) => total + item.quantity,
+        0,
+      ),
     },
-    vaultSummary: counted??{
+    vaultSummary: counted ?? {
       itemCount: items.filter((item) => item.location === "vault").length,
     },
     weapons: items.filter(
