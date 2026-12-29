@@ -16,33 +16,47 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import {
+  BookOpen,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Crosshair,
   Maximize2,
+  PencilRuler,
   Search,
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import type { Item, Draft } from "@/lib/planner/model";
+import type { Item, Draft, Mod } from "@/lib/planner/model";
 import { choice, game } from "@/lib/planner/gear";
 import { parseRoll, rollLink } from "@/lib/planner/roll-link";
 import {
   ALL,
   artPath,
+  copyHas,
+  countOwned,
+  countText,
+  isTheoretical,
   noFilters,
+  ownedText,
   rarities,
   SIZES,
+  seasonMark,
+  sourceNote,
   toggled,
   types,
+  unidentified,
   useDetail,
+  useDetails,
   usePageSize,
   useResults,
+  versionsOf,
   warm,
   type Detail,
   type Filters,
   type Group,
+  type Owned,
   type Reach,
   type Row,
 } from "./database-data";
@@ -107,6 +121,31 @@ function Toggles({
   );
 }
 
+// Bungie draws the season mark over the whole icon.
+function MarkedIcon({ row, lazy }: { row: Row; lazy?: boolean }) {
+  return (
+    <span className="tile-icon" data-rarity={row.rarity.toLowerCase()}>
+      <GameImage path={row.icon} className="tile-face" lazy={lazy} />
+      <GameImage path={row.watermark} className="tile-layer" lazy={lazy} />
+    </span>
+  );
+}
+function OwnedMark() {
+  return <Check size={13} strokeWidth={3} aria-hidden="true" />;
+}
+function Kind({ theoretical }: { theoretical?: boolean }) {
+  return (
+    <strong className="roll-kind" data-theoretical={theoretical || undefined}>
+      {theoretical ? (
+        <PencilRuler size={15} aria-hidden="true" />
+      ) : (
+        <BookOpen size={15} aria-hidden="true" />
+      )}
+      {theoretical ? "Theoretical roll" : "Catalog version"}
+    </strong>
+  );
+}
+
 // Where a row sits among all matches. Only rows near the view are on the page.
 const place = (at: number, first: number, count: number) => ({
   style: { "--at": at } as CSSProperties,
@@ -121,6 +160,7 @@ const Entry = memo(function Entry({
   count,
   active,
   owned,
+  places,
   twin,
 }: {
   row: Row;
@@ -129,10 +169,13 @@ const Entry = memo(function Entry({
   first: number;
   count: number;
   active: boolean;
-  owned: number;
-  // The entry beside it has the same name, so only the hash tells them apart.
+  // Such as "2 owned", or "2+ owned" when a sync is not complete.
+  owned: string;
+  places?: string;
+  // The entry beside it has the same name.
   twin: boolean;
 }) {
+  const mark = seasonMark(row.watermark);
   return (
     <li {...place(at, first, count)}>
       <button
@@ -141,9 +184,7 @@ const Entry = memo(function Entry({
         data-active={active || undefined}
         tabIndex={active ? 0 : -1}
       >
-        <span className="tile-icon" data-rarity={row.rarity.toLowerCase()}>
-          <GameImage path={row.icon} className="tile-face" lazy />
-        </span>
+        <MarkedIcon row={row} lazy />
         <span className="entry-text">
           <strong data-exotic={row.rarity === "Exotic" || undefined}>
             {row.name}
@@ -151,13 +192,26 @@ const Entry = memo(function Entry({
           <small>
             <TypeIcon type={row.type} />
             {row.type}
-            {twin && <span className="entry-hash">#{row.hash}</span>}
+            {twin && (
+              <span className="entry-hash">
+                {mark && (
+                  <span className="season-mark">
+                    <GameImage path={mark} lazy />
+                  </span>
+                )}
+                #{row.hash}
+                {!mark && " · No season mark"}
+              </span>
+            )}
           </small>
         </span>
-        {owned > 0 && (
+        {owned && (
           <span className="entry-owned">
-            <Check size={12} strokeWidth={3} aria-hidden="true" />
-            {owned} owned
+            <span>
+              <OwnedMark />
+              {owned}
+            </span>
+            {places && <small>{places}</small>}
           </span>
         )}
         {row.damage && (
@@ -288,7 +342,7 @@ function StageFacts({ row, detail }: { row: Row; detail?: Detail }) {
         </div>
       )}
       <p className="flavor">{item?.flavor}</p>
-      {detail?.source && <p className="source">{detail.source}</p>}
+      {detail && <p className="source">{sourceNote(detail)}</p>}
     </>
   );
 }
@@ -364,11 +418,12 @@ function Stage({
   open,
 }: {
   row: Row;
-  owned: number;
+  owned: string;
   version?: string;
   open: () => void;
 }) {
   const { data } = useDetail(row.hash, 40);
+  const versions = data ? versionsOf(data).length + 1 : 1;
   const frame = useRef(0);
   const box = useRef<HTMLElement>(null);
   // The art leans a few pixels toward the pointer.
@@ -397,6 +452,7 @@ function Stage({
       <StageArt row={row} art={data?.item.art} />
       <div className="show-head">
         <div>
+          <Kind />
           <h2>{row.name}</h2>
           <StageFacts row={row} detail={data} />
         </div>
@@ -415,20 +471,210 @@ function Stage({
         {data && <StageRoll item={data.item} key={row.hash} />}
       </div>
       <p className="show-meta">
-        {owned > 0 && (
+        {owned && (
           <span>
-            <Check size={13} strokeWidth={3} aria-hidden="true" /> You own{" "}
-            {owned}
+            <OwnedMark /> {owned}
           </span>
         )}
-        {!!data?.versions.length && (
-          <span>{data.versions.length + 1} versions</span>
-        )}
+        {versions > 1 && <span>{versions} versions</span>}
         <span>#{row.hash}</span>
         <span>Manifest {version?.split("-")[0]}</span>
         <span>Game data and icons © Bungie</span>
       </p>
     </section>
+  );
+}
+
+const asRow = ({ item }: Detail): Row => ({
+  hash: item.itemHash,
+  name: item.name,
+  kind: item.kind as Row["kind"],
+  icon: item.icon!,
+  type: item.family ?? item.slotName,
+  slot: item.slotName,
+  damage: item.damageType.name ?? undefined,
+  rarity: item.rarity!,
+  classType: item.classType,
+  watermark: item.iconLayers.watermark ?? undefined,
+});
+// Mounted only while it is open, so the sources are asked for only then.
+function Versions({
+  detail,
+  owned,
+  open,
+}: {
+  detail: Detail;
+  owned: (hash: number) => string;
+  open: (hash: number) => void;
+}) {
+  const here = detail.item.itemHash;
+  const all = [asRow(detail), ...versionsOf(detail)];
+  const found = useDetails(all.map((v) => v.hash));
+  const known = found.every((f) => f.data);
+  return (
+    <>
+      <p className="quiet">
+        The game data has no season names. Compare the mark on each icon.
+      </p>
+      <ul role="list">
+        {all.map((row, i) => {
+          const { data, failed } = found[i];
+          const why =
+            data && unidentified(data, known ? found.map((f) => f.data) : []);
+          const frame = data && row.kind === "weapon" && frameOf(data.item);
+          const mine = owned(row.hash);
+          return (
+            <li key={row.hash}>
+              <button
+                aria-current={row.hash === here || undefined}
+                onClick={() => open(row.hash)}
+              >
+                <MarkedIcon row={row} />
+                <span>
+                  <strong>
+                    {data
+                      ? (data.source ?? "Source not listed")
+                      : failed
+                        ? "Couldn’t load the source"
+                        : "Loading source…"}
+                  </strong>
+                  {why && <span>Version not identified: {why}</span>}
+                  <small>
+                    {[
+                      row.damage,
+                      frame && "plugHash" in frame && title(frame),
+                      row.rarity,
+                      "#" + row.hash,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                  <small>
+                    {row.hash === here
+                      ? "Open now"
+                      : !seasonMark(row.watermark)
+                        ? "No season mark"
+                        : row.watermark === all[0].watermark
+                          ? "Same season mark as the open version"
+                          : "Different season mark"}
+                  </small>
+                  {mine && (
+                    <small className="mine">
+                      <OwnedMark /> {mine}
+                    </small>
+                  )}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+// Says what the item page shows: the catalog version or the player's own picks,
+// the copies in the loaded gear, and the other versions.
+function PageKind({
+  detail,
+  theoretical,
+  match,
+  owned,
+  complete,
+  open,
+}: {
+  detail: Detail;
+  theoretical: boolean;
+  // A loaded copy has the player's picks.
+  match: boolean;
+  owned: Map<number, Owned>;
+  complete?: boolean;
+  open: (hash: number) => void;
+}) {
+  const [shown, show] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const here = detail.item.itemHash;
+  const mine = owned.get(here);
+  const count = versionsOf(detail).length + 1;
+  // `items` can leave out armor of other classes until a caller says otherwise.
+  const unsure =
+    !mine && complete === undefined && detail.item.kind === "armor";
+  return (
+    <div
+      className="page-kind"
+      role="group"
+      aria-label="What this page shows"
+      data-complete={complete || undefined}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !shown) return;
+        // The same key would close the item.
+        e.preventDefault();
+        e.stopPropagation();
+        show(false);
+        opener.current?.focus();
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) show(false);
+      }}
+    >
+      <div>
+        <span role="status">
+          <Kind theoretical={theoretical} />
+          <small className="kind-hint" data-match={match || undefined}>
+            {match
+              ? mine?.sample
+                ? "Your picks. A sample copy has these perks."
+                : "Your picks. A copy you own has these perks."
+              : theoretical
+                ? "Your picks. It may not be obtainable."
+                : detail.item.kind === "weapon"
+                  ? "Not every roll shown can drop."
+                  : "From the game data, not a copy."}
+          </small>
+        </span>
+        {!unsure && (
+          <small className="kind-owned">
+            {mine && <OwnedMark />} {ownedText(mine, complete)}
+          </small>
+        )}
+      </div>
+      {count > 1 && (
+        <button
+          ref={opener}
+          className="ghost"
+          aria-expanded={shown}
+          aria-controls="item-versions"
+          onClick={() => {
+            // Safari gives no focus to a pressed button.
+            opener.current?.focus();
+            show(!shown);
+          }}
+        >
+          {count} versions <ChevronDown size={15} aria-hidden="true" />
+        </button>
+      )}
+      {shown && (
+        <div
+          className="versions"
+          id="item-versions"
+          role="group"
+          aria-label="Item versions"
+          tabIndex={-1}
+        >
+          <Versions
+            detail={detail}
+            owned={(hash) => {
+              const copies = owned.get(hash);
+              return copies ? ownedText(copies, complete) : "";
+            }}
+            open={(hash) => {
+              if (hash !== here) return open(hash);
+              show(false);
+              opener.current?.focus();
+            }}
+          />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -459,6 +705,7 @@ export function Database({
   items,
   identify,
   owned,
+  complete,
 }: {
   initial: string;
   topBar: (backToResults: () => void) => ReactNode;
@@ -467,6 +714,9 @@ export function Database({
   items: Item[];
   identify: (i: Item) => string;
   owned: (i: Item) => void;
+  // True only when `items` holds everything the player owns, for every class.
+  // Until then the page never says that a copy is not owned.
+  complete?: boolean;
 }) {
   const [filters, change] = useState<Filters>({ ...noFilters, text: initial });
   // Typing waits for a pause. A click does not.
@@ -476,6 +726,8 @@ export function Database({
   const [showMore, more] = useState(false);
   const [picked, pick] = useState<number>();
   const [params, visit] = useState<URLSearchParams>();
+  // The choices made since the item opened.
+  const [made, make] = useState<Mod[]>();
   const [from, growFrom] = useState<Origin>();
   const [seen, look] = useState<Reach>([0, 2 * SPARE + STEP]);
   // The row with the focus stays on the page wherever the list scrolls to.
@@ -523,12 +775,9 @@ export function Database({
     picked ? rows.findIndex((r) => r?.hash === picked) : 0,
   );
   const active = rows[at];
-  const copies = useMemo(() => {
-    const count = new Map<number, number>();
-    for (const { itemHash } of items)
-      if (itemHash) count.set(itemHash, (count.get(itemHash) ?? 0) + 1);
-    return count;
-  }, [items]);
+  const picks = made ?? roll ?? [];
+  const theoretical = !!data && isTheoretical(data.item, picks);
+  const copies = useMemo(() => countOwned(items, identify), [items, identify]);
 
   const arrive = useCallback((next: URLSearchParams) => {
     leaving.current = false;
@@ -540,6 +789,7 @@ export function Database({
       !next.get("item") && art && matchMedia(wide).matches
         ? art.getBoundingClientRect()
         : undefined;
+    make(undefined);
     visit(next);
   }, []);
   useEffect(() => {
@@ -992,7 +1242,8 @@ export function Database({
             <span role="status">
               {result && !(failed && stale)
                 ? result.count.toLocaleString("en") +
-                  (result.count === 1 ? " item" : " items")
+                  (result.count === 1 ? " item" : " items") +
+                  " in the catalog"
                 : ""}
             </span>
           </div>
@@ -1170,6 +1421,7 @@ export function Database({
             {result
               ? drawn.map((i) => {
                   const row = rows[i];
+                  const mine = row && copies.get(row.hash);
                   return row ? (
                     <Entry
                       key={row.hash}
@@ -1178,7 +1430,8 @@ export function Database({
                       first={page * size}
                       count={result.count}
                       active={row === active}
-                      owned={copies.get(row.hash) ?? 0}
+                      owned={mine ? countText(mine, complete) : ""}
+                      places={mine?.places.join(", ")}
                       twin={
                         row.name === rows[i - 1]?.name ||
                         row.name === rows[i + 1]?.name
@@ -1274,7 +1527,11 @@ export function Database({
       {roomy && active ? (
         <Stage
           row={active}
-          owned={copies.get(active.hash) ?? 0}
+          owned={
+            copies.has(active.hash)
+              ? ownedText(copies.get(active.hash), complete)
+              : ""
+          }
           version={result?.version}
           open={() => {
             focusRow(at);
@@ -1310,19 +1567,36 @@ export function Database({
           identify={identify}
           close={close}
           catalog={{
-            topBar: topBar(close),
+            topBar: (
+              <>
+                {topBar(close)}
+                <PageKind
+                  detail={data}
+                  theoretical={theoretical}
+                  match={
+                    theoretical && copyHas(items, data.item.itemHash, picks)
+                  }
+                  owned={copies}
+                  complete={complete}
+                  open={open}
+                />
+              </>
+            ),
             open,
             from,
-            versions: data.versions,
-            source: data.source,
+            // PageKind lists them, with their marks and sources.
+            versions: [],
+            source: sourceNote(data),
             roll,
             owned,
-            onRoll: (mods) =>
+            onRoll: (mods) => {
+              make(mods);
               history.replaceState(
                 { ...history.state },
                 "",
                 rollLink(data.item.itemHash!, mods, data.version),
-              ),
+              );
+            },
           }}
         />
       )}

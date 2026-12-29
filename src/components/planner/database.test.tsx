@@ -7,27 +7,37 @@ import {
   catalogDetail,
   catalogIndex,
   catalogSearch,
+  type Summary,
 } from "@/lib/planner/catalog";
 import { createCatalogSearch } from "@/lib/planner/catalog-search";
-import type { Item } from "@/lib/planner/model";
+import type { Draft, Item } from "@/lib/planner/model";
 import { choice } from "@/lib/planner/gear";
 import { rollLink } from "@/lib/planner/roll-link";
 import {
   ALL,
+  copyHas,
+  countOwned,
   details,
   dropIndex,
+  isTheoretical,
   loadIndex,
   matches,
   noFilters,
+  ownedText,
   plan,
   rarities,
   read,
   request,
   searches,
+  seasonMark,
+  sourceNote,
   Store,
   toggled,
   types,
+  unidentified,
+  versionsOf,
 } from "./database-data";
+import { Database } from "./database";
 import { frameOf } from "./marks";
 import { Planner } from "./planner";
 import { convertRoll, perkColumns, title, twinOf } from "./socket-board";
@@ -1190,5 +1200,331 @@ describe("Database item page", () => {
     await open("&item=" + TRUST);
     await until(() => text(".item-screen h1") === "Trust");
     expect(frameOf(catalogDetail(TRUST)!.item)?.name).toBe("Precision Frame");
+  });
+});
+
+describe("Database versions", () => {
+  // Two have the same season mark and no source. The third has both of its own.
+  const JOXER = 2150012406;
+  const TWIN = 3538003989;
+  const OTHER = 157601190;
+  // Neither a season mark nor a source.
+  const BLANK = 3349439959;
+  const detail = (hash: number) => catalogDetail(hash)!;
+  const line = (n: number) =>
+    document
+      .querySelectorAll(".versions li")
+      [n].textContent!.replace(/\s+/g, " ");
+
+  it("says a version is not identified instead of guessing its season", () => {
+    expect(sourceNote(detail(OTHER))).toBe(detail(OTHER).source);
+    expect(sourceNote(detail(JOXER))).toMatch(
+      /^Version not identified: no source, and another/,
+    );
+    expect(sourceNote(detail(BLANK))).toBe(
+      "Version not identified: no season mark or source.",
+    );
+    // Trust has a mark no other version has.
+    expect(sourceNote(detail(TRUST))).toBe(
+      "Source not listed. The icon shows the season mark.",
+    );
+  });
+
+  it("identifies a version only by a mark and source of its own", () => {
+    const all = [JOXER, TWIN, OTHER].map(detail);
+    expect(all.map((d) => unidentified(d, all))).toEqual([
+      "no source, and another version has the same season mark",
+      "no source, and another version has the same season mark",
+      undefined,
+    ]);
+    expect(unidentified(detail(BLANK), [])).toBe("no season mark or source");
+    const same = { ...all[2], item: { ...all[2].item, itemHash: 1 } };
+    expect(unidentified(all[2], [all[2], same])).toBe(
+      "same season mark and source as another version",
+    );
+  });
+
+  it("says the same of a version on its page and in the list", async () => {
+    // Terminus Horizon has no source, and another has its season mark.
+    const horizon = 4267192886;
+    // All Dead Man's Tales have one season mark and one source.
+    const tale = 2188764214;
+    expect(sourceNote(detail(tale))).toBe(
+      detail(tale).source + " · Another version has the same season mark.",
+    );
+    for (const [hash, why] of [
+      [horizon, "no source, and another version has the same season mark"],
+      [tale, "same season mark and source as another version"],
+    ] as const) {
+      await open("&item=" + hash);
+      await until(() => document.querySelector(".page-kind"));
+      await press(/^\d versions/);
+      await until(() => line(0).includes("Version not identified: " + why));
+      if (hash === horizon) expect(text(".item-screen .source")).toContain(why);
+      act(() => root.unmount());
+      root = createRoot(
+        document.body.appendChild(document.createElement("div")),
+      );
+    }
+  });
+
+  it("does not take an empty watermark for a season mark", async () => {
+    const star = 3159160837;
+    expect(detail(star).item.iconLayers.watermark).toBeTruthy();
+    expect(seasonMark(detail(star).item.iconLayers.watermark)).toBeUndefined();
+    expect(sourceNote(detail(star))).toBe(
+      "Version not identified: no season mark or source.",
+    );
+  });
+
+  it("leaves out armor of another slot or class with the same name", () => {
+    const vigil = catalogIndex().items.find(
+      (i: Summary) => i.name === "Vigil of Heroes",
+    )!;
+    const all = detail(vigil.hash);
+    const own = versionsOf(all);
+    expect(own.length).toBeLessThan(all.versions.length);
+    expect(
+      own.every(
+        (v) => v.slot === vigil.slot && v.classType === vigil.classType,
+      ),
+    ).toBe(true);
+  });
+
+  it("shows the mark and source of every version on the item page", async () => {
+    await open("&item=" + JOXER);
+    await until(() => document.querySelector(".page-kind"));
+    // Neighbours in the list behind can load meanwhile, so only these count.
+    const asked = () =>
+      [JOXER, TWIN, OTHER].map(
+        (h) => calls.filter((c) => c.get("hash") === String(h)).length,
+      );
+    expect(asked()).toEqual([1, 0, 0]);
+    await press(/^3 versions/);
+    await until(() => line(2).includes("Lord Shaxx"));
+    expect(asked()).toEqual([1, 1, 1]);
+    expect(line(0)).toContain("Source not listed");
+    expect(line(0)).toContain("Version not identified");
+    expect(line(0)).toContain("#" + JOXER);
+    expect(line(0)).toContain("Open now");
+    expect(line(1)).toContain("Same season mark as the open version");
+    expect(line(2)).toContain("Different season mark");
+    expect(line(2)).not.toContain("not identified");
+    for (const li of document.querySelectorAll(".versions li"))
+      expect(li.querySelector("img.tile-layer")).toBeTruthy();
+    expect(text(".versions")).toContain("The game data has no season names.");
+  });
+
+  it("closes the versions with Escape and opens one with a press", async () => {
+    await open("&item=" + JOXER);
+    await until(() => document.querySelector(".page-kind"));
+    await press(/^3 versions/);
+    await key("Escape");
+    expect(document.querySelector(".versions")).toBeNull();
+    expect(document.querySelector(".item-screen")).toBeTruthy();
+    expect(document.activeElement).toBe(button(/^3 versions/));
+    await press(/^3 versions/);
+    await act(async () =>
+      document.querySelectorAll<HTMLElement>(".versions li button")[2].click(),
+    );
+    await until(() => location.search.includes("item=" + OTHER));
+    await until(() => text(".item-screen .source").includes("Lord Shaxx"));
+  });
+
+  it("says when a source could not be loaded", async () => {
+    await open("&item=" + JOXER);
+    await until(() => document.querySelector(".page-kind"));
+    offline = true;
+    await press(/^3 versions/);
+    await until(() => line(2).includes("Couldn’t load the source"));
+    // This one has no source, which its own details already say.
+    expect(line(0)).toContain("Version not identified: no source");
+    expect(line(2)).not.toContain("not identified");
+    expect(line(2)).not.toContain("Source not listed");
+  });
+
+  it("shows the season mark beside the hash of versions in the list", async () => {
+    await open();
+    await fill("Search Database", "farseeker's casque");
+    await until(() => rows().length === 4);
+    const entry = (hash: number) =>
+      document.querySelector(`.entry[data-hash="${hash}"]`)!;
+    expect(entry(40512774).textContent).toContain("No season mark");
+    expect(entry(40512774).querySelector(".season-mark")).toBeNull();
+    expect(entry(2854973517).querySelector(".season-mark img")).toBeTruthy();
+    expect(entry(2854973517).querySelector(".tile-layer")).toBeTruthy();
+  });
+});
+
+describe("Database copies and rolls", () => {
+  const draft: Draft = {
+    name: "",
+    selected: {},
+    pins: [],
+    excluded: [],
+    targets: [0, 0, 0, 0, 0, 0],
+    priority: 0,
+    sets: {},
+    allowMods: true,
+    mods: {},
+  };
+  const copy = (id: string, itemHash = TRUST) =>
+    ({
+      ...catalogDetail(TRUST)!.item,
+      itemHash,
+      id,
+      location: "vault",
+    }) as Item;
+  const on = (id: string, characterId: string, rest: Partial<Item> = {}) =>
+    ({ ...copy(id), characterId, location: "carried", ...rest }) as Item;
+  // The place comes with a copy number, as in the planner.
+  const where = (i: Item) =>
+    (i.characterId?.replace(/\d/, "") ?? "Vault") + " · Copy 1";
+  async function page(items: Item[], complete?: boolean, search = "") {
+    history.replaceState(null, "", "/?view=catalog" + search);
+    await act(async () =>
+      root.render(
+        <Database
+          initial="trust"
+          topBar={() => null}
+          draft={draft}
+          gear={[]}
+          items={items}
+          identify={where}
+          owned={() => {}}
+          complete={complete}
+        />,
+      ),
+    );
+    await until(() => document.querySelector(`[data-hash="${TRUST}"]`));
+    if (search) await until(() => document.querySelector(".page-kind"));
+  }
+  const entry = () => text(`[data-hash="${TRUST}"]`);
+
+  it("counts copies and names each place once", () => {
+    const owned = countOwned([copy("a"), on("b", "Hunter1"), copy("c")], where);
+    expect(owned.get(TRUST)).toEqual({
+      count: 3,
+      sample: false,
+      places: ["Vault", "Hunter"],
+    });
+    expect(ownedText(owned.get(TRUST), true)).toBe("You own 3 · Vault, Hunter");
+    expect(ownedText(owned.get(TRUST), false)).toBe(
+      "You own 3+ · Vault, Hunter",
+    );
+    // Nobody said whether the sync is complete, so this claims no total.
+    expect(ownedText(owned.get(TRUST))).toBe("3 loaded · Vault, Hunter");
+    const sample = countOwned([copy("sample-1")], where).get(TRUST);
+    expect(ownedText(sample)).toBe("1 in the sample gear");
+  });
+
+  it("tells the Postmaster, equipped copies and two Guardians apart", () => {
+    const places = (...items: Item[]) =>
+      countOwned(items, where).get(TRUST)!.places;
+    expect(
+      places(
+        on("a", "Hunter1", { location: "postmaster" }),
+        on("b", "Hunter1"),
+        on("c", "Hunter2"),
+      ),
+    ).toEqual(["Hunter Postmaster", "2 Hunters"]);
+    const worn = { location: "equipped", isEquipped: true } as const;
+    expect(
+      places(on("a", "Hunter1", worn), on("b", "Hunter1"), on("c", "Titan1")),
+    ).toEqual(["Hunter (1 equipped)", "Titan"]);
+    expect(places(on("a", "Titan1", worn))).toEqual(["Titan (equipped)"]);
+  });
+
+  it("does not say armor is missing when other classes may be left out", async () => {
+    const mark = catalogDetail(3159160837)!.item.itemHash!;
+    await page([], undefined, "&item=" + mark);
+    expect(document.querySelector(".kind-owned")).toBeNull();
+    await page([], false, "&item=" + mark);
+    expect(text(".kind-owned")).toContain("No copy loaded");
+  });
+
+  it("says a copy is not owned only after a complete sync", async () => {
+    expect(ownedText(undefined)).toBe("No copy loaded");
+    expect(ownedText(undefined, false)).toBe("No copy loaded");
+    expect(ownedText(undefined, true)).toBe("You don’t own this");
+    await page([], false, "&item=" + TRUST);
+    expect(text(".kind-owned")).toContain("No copy loaded");
+    expect(text(".page-kind")).not.toMatch(/don’t own/);
+    // The page behind says "You have no matching copy", which this hides.
+    expect(
+      document.querySelector(".page-kind")!.hasAttribute("data-complete"),
+    ).toBe(false);
+    expect(readFileSync("src/components/planner/database.css", "utf8")).toMatch(
+      /page-kind:not\(\[data-complete\]\)\)\s+\.foot-main\s+> span:not\(\.foot-note\) \{\s+display: none/,
+    );
+    await page([], true, "&item=" + TRUST);
+    expect(text(".kind-owned")).toContain("You don’t own this");
+  });
+
+  it("shows in the list how many copies there are and where", async () => {
+    const two = [copy("a"), on("b", "Hunter1")];
+    await page(two);
+    expect(entry()).toContain("2 loaded");
+    expect(entry()).toContain("Vault, Hunter");
+    await page(two, true);
+    expect(entry()).toContain("2 owned");
+    await page(two, false);
+    expect(entry()).toContain("2+ owned");
+    await page([copy("sample-1")]);
+    expect(entry()).toContain("1 sample");
+    expect(entry()).not.toContain("owned");
+  });
+
+  it("names the catalog version, and a roll once a perk differs", async () => {
+    const { item, version } = catalogDetail(TRUST)!;
+    const slot = perkColumns(item)[0].slot;
+    const other = slot.reusablePlugs.find((p) => p.plugHash !== slot.plugHash)!;
+    const mods = [{ index: slot.index, hash: other.plugHash }];
+    expect(isTheoretical(item, [])).toBe(false);
+    expect(
+      isTheoretical(item, [{ index: slot.index, hash: slot.plugHash }]),
+    ).toBe(false);
+    expect(isTheoretical(item, mods)).toBe(true);
+
+    // A copy with other perks, which can't select these.
+    const plain = copy("a");
+    plain.sockets = plain.sockets.map((s) => ({ ...s, reusablePlugs: [] }));
+    expect(copyHas([plain], TRUST, mods)).toBe(false);
+    await page([plain], true, "&item=" + TRUST);
+    expect(text(".item-stage .roll-kind")).toBe("Catalog version");
+    expect(text(".page-kind .roll-kind")).toBe("Catalog version");
+    await act(async () =>
+      document.querySelectorAll<HTMLElement>(".perk-column button")[1].click(),
+    );
+    expect(text(".page-kind .roll-kind")).toBe("Theoretical roll");
+    // The mark has another shape too, not only another color.
+    expect(
+      document.querySelector(".page-kind .lucide-pencil-ruler"),
+    ).toBeTruthy();
+    expect(text(".kind-hint")).toBe("Your picks. It may not be obtainable.");
+    expect(text(".kind-owned")).toContain("You own 1 · Vault");
+    // The footer offers a copy with these perks, so the bar says so too.
+    const able = copy("b");
+    able.sockets = able.sockets.map((s) => ({
+      ...s,
+      reusablePlugs: s.reusablePlugs.map((p) => ({
+        ...p,
+        canInsert: true,
+        isEnabled: true,
+      })),
+    }));
+    await page([plain, able], true, "&item=" + TRUST);
+    expect(text(".kind-hint")).toBe(
+      "Your picks. A copy you own has these perks.",
+    );
+    expect(text(".foot-main")).toContain("Inspect your copy (1)");
+    await press(/^Reset roll/);
+    expect(text(".page-kind .roll-kind")).toBe("Catalog version");
+
+    // A shared link holds someone's picks.
+    act(() => root.unmount());
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await page([], true, rollLink(TRUST, mods, version).replace(/^.*?&/, "&"));
+    expect(text(".page-kind .roll-kind")).toBe("Theoretical roll");
   });
 });
