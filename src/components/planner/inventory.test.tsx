@@ -4,7 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { baseDraft, type Item } from "@/lib/planner/model";
 import { SAMPLE } from "@/lib/planner/sample";
-import { defaults, Inventory } from "./inventory";
+import { defaults, gearFilter, Inventory, perkMatch } from "./inventory";
+import { champion } from "./marks";
 
 let root: Root;
 beforeEach(() => {
@@ -118,8 +119,8 @@ it("names each protection beside a shield, and gives advice no shield", () => {
     copy("1", { ...loose, state: { ...open, locked: true, crafted: true } }),
     copy("2", { ...loose, itemHash: 77, stats: [], state: open }),
   ]);
-  const [verify, safe] = ["Verify", "Protected"].map((g) =>
-    document.querySelector(`.reasons[data-group="${g}"]`)!,
+  const [verify, safe] = ["Verify", "Protected"].map(
+    (g) => document.querySelector(`.reasons[data-group="${g}"]`)!,
   );
   expect(safe.querySelector(".lucide-shield-check")).not.toBeNull();
   expect(Array.from(safe.children, (c) => c.textContent)).toEqual([
@@ -161,4 +162,93 @@ it("keeps shared advice below the search however tall its filters make it", () =
   resized();
   expect(tools()).toBe("208px");
   size.mockRestore();
+});
+
+function match(
+  item: Item,
+  query: string,
+  active = false,
+  filters: string[] = [],
+  extras: Partial<Parameters<typeof gearFilter>[0]> = {},
+) {
+  return gearFilter({
+    draft,
+    browse: { query, active, filters },
+    copyCount: () => 1,
+    selected: new Set(),
+    tags: {},
+    used: new Set(),
+    identify: () => "Vault",
+    ...extras,
+  })(item);
+}
+
+it("matches selectable perks and skips a barred name before a usable alternative", () => {
+  const socket = {
+    ...base.sockets[0],
+    name: "Installed test",
+    isEnabled: true,
+    isVisible: true,
+  };
+  const plug = { ...socket, name: "Second chance", canInsert: true };
+  const allowed = copy("1", {
+    sockets: [
+      { ...socket, reusablePlugs: [{ ...plug, canInsert: false }, plug] },
+    ],
+  });
+  expect(match(allowed, "second chance")).toBe(true);
+  expect(match(allowed, "second chance", true)).toBe(false);
+  expect(match(allowed, "installed test", true)).toBe(true);
+  expect(perkMatch(allowed, "second chance", false)).toEqual({
+    name: "Second chance",
+    installed: false,
+  });
+  for (const patch of [
+    { canInsert: false },
+    { isEnabled: false },
+    { isVisible: false },
+    { index: socket.index + 1 },
+  ]) {
+    const blocked = copy("2", {
+      sockets: [{ ...socket, reusablePlugs: [{ ...plug, ...patch }] }],
+    });
+    expect(match(blocked, "second chance")).toBe(false);
+    expect(perkMatch(blocked, "second chance", false)).toBeUndefined();
+  }
+  for (const patch of [{ isEnabled: false }, { isVisible: false }]) {
+    const blocked = copy("2", {
+      sockets: [{ ...allowed.sockets[0], ...patch }],
+    });
+    expect(match(blocked, "installed test", true)).toBe(false);
+    expect(match(blocked, "second chance")).toBe(false);
+    expect(perkMatch(blocked, "installed test", true)).toBeUndefined();
+  }
+});
+
+it("never displays a Champion stun from a disabled frame", () => {
+  const item = copy("1", {
+    sockets: [{ ...base.sockets[0], isEnabled: false, plugHash: 918679156 }],
+  });
+  expect(champion(item)).toBeUndefined();
+  expect(match(item, "", false, ["Barrier"])).toBe(false);
+});
+
+it("retains live tags, copy counts, labels and pins when static search text is reused", () => {
+  const item = copy("1", { name: "D.A.R.C.I." });
+  const identify = vi.fn(() => "Hunter · Copy 2");
+  expect(match(item, "darci", false, [], { identify })).toBe(true);
+  expect(identify).not.toHaveBeenCalled();
+  const filters = ["keep", "Duplicates", "Pinned", "vault"];
+  expect(
+    match(item, "darci hunter", false, filters, {
+      tags: { "1": ["keep"] },
+      draft: { ...draft, pins: ["1"] },
+      copyCount: () => 2,
+      identify,
+    }),
+  ).toBe(true);
+  expect(match(item, "darci hunter", false, filters)).toBe(false);
+  expect(
+    match(item, "darci hunter", false, [], { identify: () => "Titan" }),
+  ).toBe(false);
 });

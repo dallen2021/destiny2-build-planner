@@ -1663,20 +1663,28 @@ function Workbench({
       protect(id, owner === hero ? "In draft" : "Other draft");
     for (const id of d.pins) protect(id, "Pinned");
   }
-  const copies = new Map<number, Item[]>();
-  for (const i of items.filter(isGear))
-    copies.set(i.itemHash, [...(copies.get(i.itemHash) ?? []), i]);
-  function identify(i: Item) {
-    if (i.location === "account") return "Account";
-    const owner =
-      characters.find((c) => c.id === i.characterId)?.className ??
-      (i.location === "vault" ? "Vault" : i.className);
-    const siblings = copies.get(i.itemHash) ?? [];
-    return (
-      owner +
-      (siblings.length > 1 ? " · Copy " + (siblings.indexOf(i) + 1) : "")
-    );
-  }
+  // A filter can ask about every copy on each keystroke. Number them in
+  // inventory order once, independently of search, sorting or active Guardian.
+  const identify = useMemo(() => {
+    const totals = new Map<number, number>();
+    const positions = new Map<Item, number>();
+    for (const i of items) {
+      if (!isGear(i)) continue;
+      const position = (totals.get(i.itemHash) ?? 0) + 1;
+      totals.set(i.itemHash, position);
+      positions.set(i, position);
+    }
+    return (i: Item) => {
+      if (i.location === "account") return "Account";
+      const owner =
+        characters.find((c) => c.id === i.characterId)?.className ??
+        (i.location === "vault" ? "Vault" : i.className);
+      const number = positions.get(i);
+      return number && (totals.get(i.itemHash) ?? 0) > 1
+        ? owner + " · Copy " + number
+        : owner;
+    };
+  }, [items, characters]);
   const savedIn = (id: string) =>
     library
       .filter((e) => Object.values(e.draft.selected).includes(id))

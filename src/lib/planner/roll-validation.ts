@@ -73,6 +73,18 @@ export function canPreviewEnhanced(item: Item, index: number, hash: number) {
   );
 }
 
+// Search and roll previews must agree on which alternatives this copy offers.
+export function usableAlternative(socket: NormalizedPlug, plug: NormalizedPlug) {
+  return (
+    socket.isEnabled &&
+    socket.isVisible &&
+    plug.index === socket.index &&
+    plug.canInsert &&
+    plug.isVisible &&
+    plug.isEnabled
+  );
+}
+
 export function validRoll(item: Item, mods: Mod[]) {
   return (
     new Set(mods.map((m) => m.index)).size === mods.length &&
@@ -80,15 +92,10 @@ export function validRoll(item: Item, mods: Mod[]) {
       item.sockets.some(
         (s) =>
           s.index === m.index &&
-          s.isEnabled &&
-          s.isVisible &&
           s.reusablePlugs.some(
             (p) =>
               p.plugHash === m.hash &&
-              p.index === s.index &&
-              p.canInsert &&
-              p.isVisible &&
-              p.isEnabled &&
+              usableAlternative(s, p) &&
               (item.location !== "catalog" ||
                 !p.enhanced ||
                 canPreviewEnhanced(item, s.index, p.plugHash)),

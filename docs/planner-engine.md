@@ -97,6 +97,10 @@ Character-bound searches resolve item identities before filtering. An ambiguous 
 
 A result contains at most three distinct gear combinations. Mod variants compete within each combination. Check `complete` before describing a result as exhaustive. Use `searchBlocked` for validation errors. A legal search can prove that the requirements are impossible with zero visits.
 
+## Inventory search
+
+Search uses the same visible, enabled sockets and insertable alternatives as roll previews. Installed-only search excludes alternatives. A disabled frame cannot supply a Champion filter. Compact names such as DARCI match punctuation in the original item name. Only stable item fields are cached. Selected gear, duplicate counts, tags, pins, exclusions, location labels and cleanup advice follow the current view.
+
 ## Vault Clean
 
 The profile request includes an independent Guardian roster. The API checks it against the returned characters, inventories and equipment, plus the vault and gear component coverage. An incomplete inventory marks the existing `partial` flag. Missing or malformed in-game loadout coverage returns `loadoutItems: null`. An explicitly empty list is valid. Keep IDs as strings throughout.
