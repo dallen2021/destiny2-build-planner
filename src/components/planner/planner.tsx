@@ -2189,7 +2189,12 @@ function Workbench({
             topBar={topBar}
             draft={draft}
             gear={checked}
-            items={pool}
+            items={items}
+            complete={
+              !sample &&
+              !data.partial &&
+              data.manifestMissingDefinitionCount === 0
+            }
             identify={identify}
             initial={catalogQuery}
             owned={(i) => {
