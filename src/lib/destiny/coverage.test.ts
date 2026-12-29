@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  collectInventoryDefinitionHashes,
   normalizeDestinyInventory as normalize,
   type DestinyDefinitionBundle,
   type DestinyItemDefinition,
@@ -187,6 +188,13 @@ it("explains Health and Grenade only when the three intrinsic rolls corroborate 
     value: 30,
     sources: [[5, 5]],
   });
+  profile.itemComponents!.sockets!.disabled = true;
+  expect(piece().stats.find((s) => s.hash === hp)?.base).toBeUndefined();
+  expect(
+    piece().stats.find((s) => s.hash === grenade)?.sources,
+  ).toBeUndefined();
+  expect(piece().statTotal).toBe(98);
+  profile.itemComponents!.sockets!.disabled = false;
   delete defs.inventoryItems[4];
   expect(piece().stats.find((s) => s.hash === hp)?.sources).toBeUndefined();
   expect(piece().statTotal).toBe(98);
@@ -249,9 +257,28 @@ it("reads only the installed tracker's exact objective per copy, and marks only 
     index: 0,
     count: 12345,
   });
+  expect(one.masterwork).toBeNull();
   expect(one.ornament).toBeNull();
   expect(two.tracker).toBeUndefined();
   expect(two.ornament?.name).toBe("Achronal Mint Retrograde");
+  const disabled = normalize(
+    {
+      ...p,
+      itemComponents: {
+        ...p.itemComponents,
+        sockets: { ...p.itemComponents!.sockets, disabled: true },
+      },
+    },
+    defs,
+    "planner",
+  );
+  for (const copy of disabled.items) {
+    expect(copy.sockets).toEqual([]);
+    expect(copy.perks).toEqual([]);
+    expect(copy.masterwork).toBeNull();
+    expect(copy.tracker).toBeUndefined();
+    expect(copy.ornament).toBeNull();
+  }
   p.itemComponents!.plugObjectives!.disabled = true;
   expect(normalize(p, defs).items[0].tracker).toBeUndefined();
 });
@@ -339,4 +366,101 @@ it("maximizes a simultaneous outfit independently of reward power and floors the
   expect(gearPower([...gear, mail], hero).slots[6].item).toBe(mail);
   mail.state.missingEquipUnlock = true;
   expect(gearPower([...gear, mail], hero).slots[6].item?.power).toBe(500);
+});
+
+it("keeps Witherhoard's tracker separate from its installed catalyst", () => {
+  const defs = {
+    inventoryItems: {
+      1: item("Witherhoard", 1498876634, 3),
+      2302094943: {
+        plug: {
+          plugCategoryIdentifier: "v400.plugs.weapons.masterworks.trackers",
+        },
+      },
+      2: { plug: { plugCategoryIdentifier: "v400.empty.exotic.masterwork" } },
+      2888418988: {
+        plug: {
+          plugCategoryIdentifier: "v490.new.grenade_launcher0.masterwork",
+        },
+      },
+    },
+  };
+  const read = (plugHash: number, isEnabled = true) =>
+    normalize(
+      {
+        profileInventory: {
+          data: { items: [{ itemHash: 1, itemInstanceId: "copy" }] },
+        },
+        itemComponents: {
+          sockets: {
+            data: {
+              copy: {
+                sockets: [{ plugHash: 2302094943 }, { plugHash, isEnabled }],
+              },
+            },
+          },
+          plugObjectives: {
+            data: {
+              copy: {
+                objectivesPerPlug: {
+                  2302094943: [{ objectiveHash: 2579044636, progress: 42 }],
+                },
+              },
+            },
+          },
+        },
+      },
+      defs,
+      "planner",
+    ).weapons[0];
+  expect(read(2888418988).masterwork).toMatchObject({
+    plugHash: 2888418988,
+    index: 1,
+  });
+  expect(read(2888418988).tracker).toMatchObject({ count: 42, index: 0 });
+  expect(read(2888418988, false).masterwork).toBeNull();
+  expect(read(2).masterwork).toBeNull();
+});
+
+it("omits unavailable plug pools from the planner lookup without dropping installed plugs", () => {
+  const profile: DestinyProfileResponse = {
+    profileInventory: {
+      data: { items: [{ itemHash: 1, itemInstanceId: "copy" }] },
+    },
+    itemComponents: {
+      sockets: {
+        data: {
+          copy: {
+            sockets: [
+              { plugHash: 2, isVisible: false },
+              { plugHash: 3, isVisible: true },
+            ],
+          },
+        },
+      },
+      reusablePlugs: {
+        data: {
+          copy: {
+            plugs: {
+              0: [{ plugItemHash: 4 }],
+              1: [{ plugItemHash: 5 }],
+              2: [{ plugItemHash: 6 }],
+            },
+          },
+        },
+      },
+    },
+  };
+  const defs = { inventoryItems: { 1: item("Weapon", 1498876634, 3) } };
+  const lookup = () => collectInventoryDefinitionHashes(profile, "planner");
+  expect(collectInventoryDefinitionHashes(profile)).toEqual([1, 2, 3, 4, 5, 6]);
+  expect(lookup()).toEqual([1, 2, 3, 5]);
+  const read = () => normalize(profile, defs, "planner").weapons[0].sockets;
+  expect(read().map((s) => s.reusablePlugHashes)).toEqual([[], [5]]);
+  profile.itemComponents!.reusablePlugs!.disabled = true;
+  expect(lookup()).toEqual([1, 2, 3]);
+  expect(read().map((s) => s.reusablePlugHashes)).toEqual([[], []]);
+  profile.itemComponents!.sockets!.disabled = true;
+  expect(lookup()).toEqual([1]);
+  expect(read()).toEqual([]);
 });

@@ -40,6 +40,9 @@ const profile = {
   },
   itemComponents: {
     instances: { data: { [saved]: {}, [other]: {} } },
+    sockets: {
+      data: { [saved]: { sockets: [{}] }, [other]: { sockets: [{}] } },
+    },
     stats: {
       data: Object.fromEntries(
         [saved, other].map((id) => [
@@ -80,6 +83,7 @@ beforeEach(() => {
           displayProperties: { name: "Test cannon" },
           inventory: { bucketTypeHash: 1498876634, tierTypeName: "Legendary" },
           itemType: 3,
+          sockets: { socketEntries: [{}] },
         },
       },
     },
@@ -444,6 +448,24 @@ describe("Inventory coverage for Vault Clean", () => {
       { characterInventories: { ...both, disabled: true } },
     ],
     [
+      "disabled sockets with retained data",
+      {
+        itemComponents: {
+          ...profile.itemComponents,
+          sockets: { ...profile.itemComponents.sockets, disabled: true },
+        },
+      },
+    ],
+    [
+      "socket map missing a weapon with manifest sockets",
+      {
+        itemComponents: {
+          ...profile.itemComponents,
+          sockets: { data: { [saved]: { sockets: [{}] } } },
+        },
+      },
+    ],
+    [
       "disabled stats",
       {
         itemComponents: {
@@ -677,8 +699,9 @@ it("refreshes loadout protections without resending unchanged gear", async () =>
 });
 
 it("prefers equipped artifact sockets over unrelated legacy unlocks, never borrowing another Guardian's choices", async () => {
-  const { socketLayout } =
-    await import("@/lib/planner/abilities/socket-artifacts");
+  const { socketLayout } = await import(
+    "@/lib/planner/abilities/socket-artifacts"
+  );
   const tablet = socketLayout(3821685388)!;
   const hashes = tablet.tiers.flatMap((t, g) =>
     t.perks.slice(0, g === 1 ? 3 : 2).map((p) => p.hash),
@@ -706,7 +729,9 @@ it("prefers equipped artifact sockets over unrelated legacy unlocks, never borro
     },
     itemComponents: {
       ...profile.itemComponents,
-      sockets: { data: { 102: { sockets } } },
+      sockets: {
+        data: { ...profile.itemComponents.sockets.data, 102: { sockets } },
+      },
     },
   };
   const { payload } = await inventory(overrides);

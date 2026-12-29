@@ -120,6 +120,49 @@ function CurrentPicks({ board, label }: { board: Board; label: string }) {
   ) : null;
 }
 
+// Keep the last verified equipment readable even when opening a different
+// saved artifact. Inspecting it must never replace the draft.
+function SyncedArtifact({ board }: { board: Board }) {
+  const progress = board.context.artifactProgress;
+  if (!progress) return null;
+  const { active, artifactPoints } = progress;
+  const definition = artifactByHash(active.artifactHash);
+  if (!definition) return null;
+  const socketed = !!socketLayout(definition.hash);
+  const perks = definition.tiers.flatMap((tier) => tier.perks);
+  const label = socketed ? "Equipped artifact" : "Synced legacy unlocks";
+  return (
+    <section className="synced-artifact" aria-label={label}>
+      <div>
+        <Glyph icon={definition.icon} name={definition.name} />
+        <div>
+          <strong>
+            {label} · {definition.name}
+          </strong>
+          <small>{board.syncNote}</small>
+        </div>
+        <b>
+          {active.perkHashes.length} / {artifactPoints}{" "}
+          {socketed ? "slots filled" : "points used"}
+        </b>
+      </div>
+      {!!active.perkHashes.length && (
+        <ul>
+          {active.perkHashes.map((hash) => {
+            const perk = perks.find((p) => p.hash === hash);
+            return (
+              <li key={hash}>
+                {perk && <Glyph icon={perk.icon} name={perk.name} />}
+                {perk?.name ?? "Unknown perk"}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export function ArtifactBoard({
   board,
   selected,
@@ -137,23 +180,26 @@ export function ArtifactBoard({
   const layout = preview && socketLayout(preview.artifactHash);
   if (!preview || !definition)
     return (
-      <p className="negative">
-        {progress
-          ? "This plan is for another artifact than the one you have now. "
-          : "This plan’s artifact isn’t in the catalog. Reset the plan to continue."}
-        <CurrentPicks board={board} label="Use my current artifact" />
-        {progress &&
-          plan.artifact &&
-          artifactByHash(plan.artifact.artifactHash) && (
-            <button
-              type="button"
-              className="text-link"
-              onClick={() => board.simulation?.(true)}
-            >
-              Review as a simulation
-            </button>
-          )}
-      </p>
+      <div className="artifact-board">
+        <SyncedArtifact board={board} />
+        <p className="negative">
+          {progress
+            ? "This plan is for another artifact than the one you have now. "
+            : "This plan’s artifact isn’t in the catalog. Reset the plan to continue."}
+          <CurrentPicks board={board} label="Use my current artifact" />
+          {progress &&
+            plan.artifact &&
+            artifactByHash(plan.artifact.artifactHash) && (
+              <button
+                type="button"
+                className="text-link"
+                onClick={() => board.simulation?.(true)}
+              >
+                Review as a simulation
+              </button>
+            )}
+        </p>
+      </div>
     );
   const simulated = board.context.simulateArtifact;
   const active = progress?.active.perkHashes ?? [];
@@ -161,6 +207,7 @@ export function ArtifactBoard({
   const differs =
     !!progress &&
     (simulated ||
+      progress.active.artifactHash !== definition.hash ||
       active.length !== picks.length ||
       active.some((h) => !picks.includes(h)));
   const { pointsUsed, remaining, budget } = preview;
@@ -173,16 +220,19 @@ export function ArtifactBoard({
     manual && slots && board.points != null && board.points > slots.length;
   return (
     <div className="artifact-board">
+      {differs && <SyncedArtifact board={board} />}
       <div className="artifact-mode">
         <div>
           <b>
             {layout
               ? manual
                 ? "Manual simulation"
-                : "Equipped artifact"
+                : differs
+                  ? "Artifact draft"
+                  : "Equipped artifact"
               : "Legacy unlocks · five-tier system"}
           </b>
-          <small>{board.syncNote}</small>
+          {!differs && <small>{board.syncNote}</small>}
         </div>
         {manual && (
           <label>
@@ -247,7 +297,9 @@ export function ArtifactBoard({
               ? "Manual simulation · the budget and unlocked choices can exceed your current account."
               : progress
                 ? layout
-                  ? "Available sockets and installed perks from your last sync. Changes here stay in this plan."
+                  ? differs
+                    ? "This draft uses the slot limits from your last sync. Changes stay in this plan."
+                    : "Available sockets and installed perks from your last sync. Changes here stay in this plan."
                   : "Legacy points and active perks from your last sync. Separate from equipped artifact sockets."
                 : "This simulation isn’t connected to your account. Try a future budget using a known layout. Future perks and rules may differ."}
           </p>
@@ -261,7 +313,7 @@ export function ArtifactBoard({
             </div>
           )}
           <div>
-            <dt>Picked</dt>
+            <dt>{layout && differs ? "Planned" : "Picked"}</dt>
             <dd>{pointsUsed}</dd>
           </div>
           <div

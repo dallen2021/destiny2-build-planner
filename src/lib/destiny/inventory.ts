@@ -191,6 +191,7 @@ export type DestinyProfileResponse = {
     data?:Record<string,{loadouts?:{nameHash?:number;iconHash?:number;items?:{itemInstanceId?:string}[]}[]}>;
   };
   characters?: {
+    disabled?: boolean;
     data?: Record<
       string,
       {
@@ -204,9 +205,11 @@ export type DestinyProfileResponse = {
     >;
   };
   characterEquipment?: {
+    disabled?: boolean;
     data?: Record<string, { items?: DestinyInventoryItem[] }>;
   };
   characterRenderData?: {
+    disabled?: boolean;
     data?: Record<
       string,
       {
@@ -220,6 +223,7 @@ export type DestinyProfileResponse = {
     >;
   };
   characterInventories?: {
+    disabled?: boolean;
     data?: Record<string, { items?: DestinyInventoryItem[] }>;
   };
   itemComponents?: {
@@ -228,15 +232,19 @@ export type DestinyProfileResponse = {
       data?: Record<string,{objectivesPerPlug?: Record<string,{objectiveHash?:number; progress?:number;visible?:boolean}[]>}>;
     };
     instances?: {
+      disabled?: boolean;
       data?: Record<string, DestinyItemInstanceComponent>;
     };
     reusablePlugs?: {
+      disabled?: boolean;
       data?: Record<string, DestinyItemReusablePlugComponent>;
     };
     sockets?: {
+      disabled?: boolean;
       data?: Record<string, DestinyItemSocketComponent>;
     };
     stats?: {
+      disabled?: boolean;
       data?: Record<
         string,
         {
@@ -247,11 +255,13 @@ export type DestinyProfileResponse = {
   };
   responseMintedTimestamp?: string;
   profileCurrencies?: {
+    disabled?: boolean;
     data?: {
       items?: DestinyInventoryItem[];
     };
   };
   profileInventory?: {
+    disabled?: boolean;
     data?: {
       items?: DestinyInventoryItem[];
     };
@@ -725,59 +735,71 @@ export function collectArmorItemHashes(
     }
   };
 
-  for (const inventory of Object.values(profile.characterEquipment?.data ?? {})) {
+  for (const inventory of Object.values(enabledData(profile.characterEquipment) ?? {})) {
     inventory.items?.forEach(addItem);
   }
 
   for (const inventory of Object.values(
-    profile.characterInventories?.data ?? {},
+    enabledData(profile.characterInventories) ?? {},
   )) {
     inventory.items?.forEach(addItem);
   }
 
-  profile.profileInventory?.data?.items?.forEach(addItem);
+  enabledData(profile.profileInventory)?.items?.forEach(addItem);
 
   return [...hashes];
 }
 
 export function collectInventoryDefinitionHashes(
   profile: DestinyProfileResponse,
+  alternatives: "all" | "planner" = "all",
 ): number[] {
   const hashes = new Set<number>();
 
-  for (const inventory of Object.values(profile.characterEquipment?.data ?? {})) {
+  for (const inventory of Object.values(enabledData(profile.characterEquipment) ?? {})) {
     inventory.items?.forEach((item) => addItemDefinitionHash(hashes, item));
   }
 
   for (const inventory of Object.values(
-    profile.characterInventories?.data ?? {},
+    enabledData(profile.characterInventories) ?? {},
   )) {
     inventory.items?.forEach((item) => addItemDefinitionHash(hashes, item));
   }
 
-  profile.profileInventory?.data?.items?.forEach((item) =>
+  enabledData(profile.profileInventory)?.items?.forEach((item) =>
     addItemDefinitionHash(hashes, item),
   );
-  profile.profileCurrencies?.data?.items?.forEach((item) =>
+  enabledData(profile.profileCurrencies)?.items?.forEach((item) =>
     addItemDefinitionHash(hashes, item),
   );
 
-  for (const socketComponent of Object.values(
-    profile.itemComponents?.sockets?.data ?? {},
-  )) {
-    for (const socket of socketComponent.sockets ?? []) {
-      if (socket.plugHash != null) {
+  const sockets = enabledData(profile.itemComponents?.sockets);
+  for (const socketComponent of Object.values(sockets ?? {})) {
+    if (!Array.isArray(socketComponent?.sockets)) continue;
+    for (const socket of socketComponent.sockets) {
+      if (socket?.plugHash) {
         hashes.add(socket.plugHash);
       }
     }
   }
 
-  for (const reusablePlugComponent of Object.values(
-    profile.itemComponents?.reusablePlugs?.data ?? {},
+  // The planner only expands alternatives for emitted, visible sockets.
+  // Skip unused pools before reading their definitions from the world index.
+  for (const [id, reusable] of Object.entries(
+    enabledData(profile.itemComponents?.reusablePlugs) ?? {},
   )) {
-    for (const plugs of Object.values(reusablePlugComponent.plugs ?? {})) {
+    for (const [index, plugs] of Object.entries(reusable?.plugs ?? {})) {
+      const installed = sockets?.[id]?.sockets?.[Number(index)];
+      if (
+        alternatives === "planner" &&
+        (!installed ||
+          installed.isVisible === false ||
+          (installed.plugHash == null && !installed.isVisible))
+      )
+        continue;
+      if (!Array.isArray(plugs)) continue;
       for (const plug of plugs) {
-        if (plug.plugItemHash != null) {
+        if (plug?.plugItemHash) {
           hashes.add(plug.plugItemHash);
         }
       }
@@ -890,12 +912,12 @@ function getStatDisplayMode(statName: string): NormalizedStat["display"] {
 
 function normalizeItemStats({
   definitions,
-  isArmor,
+  kind,
   itemInstanceId,
   profile,
 }: {
   definitions: DestinyDefinitionBundle;
-  isArmor: boolean;
+  kind: ItemKind;
   itemInstanceId: string | undefined;
   profile: DestinyProfileResponse;
 }): NormalizedStat[] {
@@ -905,10 +927,11 @@ function normalizeItemStats({
 
   return normalizeRawStats({
     definitions,
-    isArmor,
+    isArmor: kind === "armor",
+    includeZero: kind === "weapon",
     rawStats: Object.fromEntries(
       Object.entries(
-        profile.itemComponents?.stats?.data?.[itemInstanceId]?.stats ?? {},
+        enabledData(profile.itemComponents?.stats)?.[itemInstanceId]?.stats ?? {},
       ).flatMap(([hash, stat]) => stat.value == null ? [] : [[hash,stat.value]]),
     ),
   });
@@ -918,7 +941,9 @@ function normalizeRawStats({
   definitions,
   isArmor,
   rawStats,
+  includeZero = false,
 }: {
+  includeZero?: boolean;
   definitions: DestinyDefinitionBundle;
   isArmor: boolean;
   rawStats: Record<string, number>;
@@ -944,7 +969,11 @@ function normalizeRawStats({
         value,
       };
     })
-    .filter((stat) => stat.value > 0 || (isArmor && (stat.value < 0 || !!ARMOR_3_STAT_NAME_BY_HASH[String(stat.hash)])))
+    .filter((stat) =>
+      stat.value > 0 ||
+      (includeZero && stat.value === 0) ||
+      (isArmor && (stat.value < 0 || !!ARMOR_3_STAT_NAME_BY_HASH[String(stat.hash)])),
+    )
     .sort((first, second) => first.sortOrder - second.sortOrder);
 }
 
@@ -1028,11 +1057,11 @@ function normalizeSockets({
     return [];
   }
 
-  const socketData = profile.itemComponents?.sockets;
   const socketComponent =
-    (isSubclass ? enabledData(socketData) : socketData?.data)?.[itemInstanceId]?.sockets ?? [];
+    enabledData(profile.itemComponents?.sockets)?.[itemInstanceId]?.sockets;
+  if (!Array.isArray(socketComponent)) return [];
   const reusablePlugGroups =
-    profile.itemComponents?.reusablePlugs?.data?.[itemInstanceId]?.plugs ?? {};
+    enabledData(profile.itemComponents?.reusablePlugs)?.[itemInstanceId]?.plugs ?? {};
 
   const result: NormalizedSocket[] = [];
   for (let index = 0; index < socketComponent.length; index++) {
@@ -1042,8 +1071,12 @@ function normalizeSockets({
     const active = readPlug(socket.plugHash ?? 0, index, socket);
     const reusablePlugHashes: number[] = [];
     const reusablePlugs: NormalizedPlug[] = [];
-    if (!plannerKind || plannerNeedsAlternatives(plannerKind, active)) {
-      for (const plug of reusablePlugGroups[index] ?? []) {
+    const alternatives = reusablePlugGroups[index];
+    if (
+      Array.isArray(alternatives) &&
+      (!plannerKind || plannerNeedsAlternatives(plannerKind, active))
+    ) {
+      for (const plug of alternatives) {
         if (plug?.plugItemHash == null) continue;
         const alternative = readPlug(plug.plugItemHash, index, {
           isEnabled: plug.enabled,
@@ -1089,6 +1122,17 @@ function findPlugByCategory(
   pattern: RegExp,
 ): NormalizedPlug | null {
   return sockets.find((socket) => categoryIncludes(socket, pattern)) ?? null;
+}
+
+// A tracker also lives under "masterworks". Only installed upgrades,
+// including exotic catalysts, can represent the item's masterwork.
+function installedMasterwork(sockets: NormalizedSocket[]) {
+  return sockets.find(({ category, isEnabled }) =>
+    isEnabled &&
+    !!category &&
+    !/tracker|empty|\.weapons\.kills/i.test(category) &&
+    /(?:^|[._])masterworks?(?:$|[._])/i.test(category),
+  ) ?? null;
 }
 
 function normalizeSetData(
@@ -1244,6 +1288,7 @@ function applyArmorStatBases({
   // Hidden armor_stats rolls are intrinsic. Armor 3.0 masterwork and
   // Balanced Tuning affect only the zero-base stats, before any other mods.
   const active = sockets.filter(s=>s.isEnabled && s.plugHash);
+  if (!active.length) return;
   const rolls = active.filter(s=>s.category==="armor_stats");
   const intrinsic = new Map<number,number>();
   for(const roll of rolls){
@@ -1378,7 +1423,7 @@ function normalizeItem({
   const slot = normalizeSlot(isGearBucketHash(slotHash) ? slotHash! : bucketHash, bucket, kind, definitions);
   const itemInstanceId = item.itemInstanceId;
   const instance = itemInstanceId
-    ? profile.itemComponents?.instances?.data?.[itemInstanceId]
+    ? enabledData(profile.itemComponents?.instances)?.[itemInstanceId]
     : undefined;
   const sockets = normalizeSockets({
     readPlug,
@@ -1387,9 +1432,9 @@ function normalizeItem({
     isSubclass: bucketHash === 3284755031,
     plannerKind: plannerOnly ? kind : undefined,
   });
-  const stats = normalizeItemStats({
+  let stats = normalizeItemStats({
     definitions,
-    isArmor: kind === "armor",
+    kind,
     itemInstanceId,
     profile,
   });
@@ -1408,9 +1453,13 @@ function normalizeItem({
     stat.display=info.displayAsNumeric?"number":"bar";
     stat.linear=!!info.displayInterpolation?.length&&info.displayInterpolation.every(p=>p.value===p.weight);
   }
+  const state = normalizeItemState({ definition, instance, item });
   if (kind === "weapon") {
-    weaponContributions(stats,definition,definitions,sockets,
-      hasStateBit(item.state, ITEM_STATE_MASTERWORK), instance?.gearTier ?? null);
+    weaponContributions(
+      stats, definition, definitions, sockets, state, instance?.gearTier ?? null,
+    );
+    // A value clamped to zero may become positive after the masterwork.
+    if (stats.some((s) => s.value === 0)) stats = stats.filter((s) => s.value !== 0);
   }
   if (kind === "armor") {
     applyArmorStatBases({ definitions, sockets, stats });
@@ -1450,7 +1499,7 @@ function normalizeItem({
     missingState: !Number.isSafeInteger(item.state) || undefined,
     renderHash: item.overrideStyleItemHash || item.itemHash,
     appliedDyes: isEquipped && characterId && kind==="armor" ?
-      profile.characterRenderData?.data?.[characterId]?.peerView?.equipment
+      enabledData(profile.characterRenderData)?.[characterId]?.peerView?.equipment
         ?.find(e=>e.itemHash===item.itemHash || (item.overrideStyleItemHash && e.itemHash===item.overrideStyleItemHash))
         ?.dyes?.flatMap(d=>d.dyeHash ? [d.dyeHash] : []) : undefined,
     icon:
@@ -1464,7 +1513,7 @@ function normalizeItem({
     itemInstanceId: itemInstanceId ?? null,
     kind,
     location,
-    masterwork: findPlugByCategory(sockets, /masterwork/),
+    masterwork: installedMasterwork(sockets),
     name: definition.displayProperties?.name ?? `Unknown item ${item.itemHash}`,
     ornament,
     ...(tracker && { tracker }),
@@ -1479,7 +1528,7 @@ function normalizeItem({
     sockets,
     statTotal: stats.reduce((total, stat) => total + (kind !== "armor" || ARMOR_3_STAT_NAME_BY_HASH[String(stat.hash)] ? stat.value : 0), 0),
     stats,
-    state: normalizeItemState({ definition, instance, item }),
+    state,
     tier: rarity,
     weaponTier: kind === "weapon" ? gearTier : null,
     inspector: buildInspectorExtras({ definition, instance, kind, sockets }),
@@ -1625,7 +1674,7 @@ export function normalizeDestinyInventory(
   const definitions = normalizeDefinitions(inputDefinitions);
   const readPlug = createPlugReader(definitions);
   const plannerOnly = alternatives === "planner";
-  const characters = Object.values(profile.characters?.data ?? {}).map(
+  const characters = Object.values(enabledData(profile.characters) ?? {}).map(
     (character): CharacterSummary => {
       const classType = character.classType ?? null;
 
@@ -1644,7 +1693,7 @@ export function normalizeDestinyInventory(
   const items: NormalizedDestinyItem[] = [];
 
   for (const [characterId, equipment] of Object.entries(
-    profile.characterEquipment?.data ?? {},
+    enabledData(profile.characterEquipment) ?? {},
   )) {
     for (const item of equipment.items ?? []) {
       const normalized = normalizeItem({
@@ -1664,7 +1713,7 @@ export function normalizeDestinyInventory(
   }
 
   for (const [characterId, inventory] of Object.entries(
-    profile.characterInventories?.data ?? {},
+    enabledData(profile.characterInventories) ?? {},
   )) {
     for (const item of inventory.items ?? []) {
       const normalized = normalizeItem({
@@ -1683,7 +1732,7 @@ export function normalizeDestinyInventory(
     }
   }
 
-  for (const item of profile.profileInventory?.data?.items ?? []) {
+  for (const item of enabledData(profile.profileInventory)?.items ?? []) {
     const normalized = normalizeItem({
       characterId: null,
       definitions,
@@ -1700,7 +1749,7 @@ export function normalizeDestinyInventory(
   }
 
   const postmasterItems = items.filter((item) => item.location === "postmaster");
-  const currencies = (profile.profileCurrencies?.data?.items ?? [])
+  const currencies = (enabledData(profile.profileCurrencies)?.items ?? [])
     .map((item) => normalizeCurrency(item, definitions))
     .filter((item): item is CurrencySummary => Boolean(item));
 

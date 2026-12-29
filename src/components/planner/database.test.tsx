@@ -205,7 +205,7 @@ afterEach(() => {
 describe("Database list", () => {
   it("is called Database everywhere", async () => {
     await open();
-    expect(text("nav[aria-label=Main] [aria-current]")).toBe("DatabaseData");
+    expect(text("nav[aria-label=Main] [aria-current]")).toBe("Database");
     expect(text(".database h1")).toBe("Database");
     expect(document.body.textContent).not.toMatch(/armory/i);
   });
