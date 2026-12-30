@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { ITEM_TAGS, type ItemTagMap } from "@/lib/destiny/tags";
 import { inAccount } from "./marks";
+import { usableAlternative } from "@/lib/planner/roll-validation";
 import { reviewVault } from "@/lib/destiny/vault-clean";
 import {
   reportedStat,
@@ -93,59 +94,92 @@ const facetLabel = (f: string) =>
     : f === "Draft"
       ? "In draft"
       : f[0].toUpperCase() + f.slice(1);
-export function meets(filters: string[], facets: Set<string>) {
-  const groups = new Map<string, boolean>();
+// Resolve the OR groups once per query, even when a Vault contains
+// hundreds of copies. Different groups are always ANDed together.
+function groupFilters(filters: string[]) {
+  const groups = new Map<string, string[]>();
   for (const f of filters) {
-    const has = facets.has(f);
     const group = reviewGroups.some(([g]) => g === f)
       ? "Review"
       : f.startsWith(setPrefix)
         ? "Set"
         : (facetGroups.find(([, list]) => list.includes(f))?.[0] ?? f);
-    groups.set(group, has || !!groups.get(group));
+    const list = groups.get(group);
+    if (list) list.push(f);
+    else groups.set(group, [f]);
   }
-  return Array.from(groups.values()).every(Boolean);
+  return Array.from(groups.values());
+}
+export function meets(filters: string[], facets: Set<string>) {
+  return groupFilters(filters).every((group) =>
+    group.some((f) => facets.has(f)),
+  );
 }
 // Phones type curly apostrophes; item names use straight ones.
 const plain = (text: string) => text.toLowerCase().replace(/[‘’]/g, "'");
 export function perkMatch(item: Item, query: string, installedOnly: boolean) {
   if (query.length < 3 || plain(item.name).includes(query)) return;
   for (const s of item.sockets)
-    if (plain(s.name).includes(query)) return { name: s.name, installed: true };
+    if (s.isVisible && s.isEnabled && plain(s.name).includes(query))
+      return { name: s.name, installed: true };
   if (!installedOnly)
     for (const s of item.sockets)
       for (const p of s.reusablePlugs)
-        if (plain(p.name).includes(query))
-          return p.canInsert && p.isEnabled
-            ? { name: p.name, installed: false }
-            : undefined;
+        if (usableAlternative(s, p) && plain(p.name).includes(query))
+          return { name: p.name, installed: false };
 }
 
-// Names never change on one item, and a search reads every item on each key.
-const texts = new WeakMap<Item, [installed: string, any: string]>();
-function searchText(i: Item) {
-  let found = texts.get(i);
-  if (!found) {
-    const installed = plain(
-      [
-        i.name,
-        i.slotName,
-        i.family,
-        i.className,
-        i.itemHash,
-        i.inspector?.archetype?.name,
-        ...i.sockets.map((s) => s.name),
-      ].join(" "),
-    );
-    const others = i.sockets.flatMap((s) => s.reusablePlugs.map((p) => p.name));
-    found = [installed, installed + " " + plain(others.join(" "))];
-    texts.set(i, found);
-  }
-  return found;
+// The immutable item owns its static labels. Tags, pins, build membership,
+// duplicate counts, owner labels and cleanup advice all follow the current view.
+function staticFacets(i: Item) {
+  const set = setName(i);
+  return [
+    i.rarity,
+    inAccount(i) ? "account" : i.location,
+    set && setPrefix + set,
+    i.state.masterworked && "Masterwork",
+    i.state.locked && "Locked",
+    i.damageType.name,
+    i.inspector?.ammoType,
+    champion(i),
+    i.gearTier && "Tier " + i.gearTier,
+  ].filter((f): f is string => !!f);
 }
-// What a search or a filter can match on one item.
+
+function describe(i: Item, facets: string[]) {
+  const fields = [
+    i.name,
+    // Keep the original spelling and accept compact names such as DARCI.
+    i.name.normalize("NFKD").replace(/[^\p{L}\p{N}]/gu, ""),
+    i.slotName,
+    i.family,
+    i.className,
+    i.itemHash,
+    i.inspector?.archetype?.name,
+    ...facets,
+  ];
+  const alternatives: string[] = [];
+  for (const s of i.sockets) {
+    if (!s.isVisible || !s.isEnabled) continue;
+    fields.push(s.name);
+    for (const p of s.reusablePlugs)
+      if (usableAlternative(s, p)) alternatives.push(p.name);
+  }
+  const installed = plain(fields.join(" "));
+  return {
+    installed,
+    any: alternatives.length
+      ? installed + " " + plain(alternatives.join(" "))
+      : installed,
+  };
+}
+const labels = new WeakMap<
+  Item,
+  { facets: string[]; text?: ReturnType<typeof describe> }
+>();
+
 export function gearFilter({
-  items,
+  copyCount,
   browse: { query, filters, active },
   tags,
   draft,
@@ -154,7 +188,7 @@ export function gearFilter({
   identify,
   review,
 }: {
-  items: Item[];
+  copyCount: (i: Item) => number;
   browse: Pick<Browse, "query" | "filters" | "active">;
   tags: ItemTagMap;
   draft: Draft;
@@ -164,36 +198,41 @@ export function gearFilter({
   review?: (i: Item) => string | undefined;
 }) {
   const needle = plain(query.trim());
-  const copies = new Map<number, number>();
-  for (const i of items)
-    copies.set(i.itemHash, (copies.get(i.itemHash) ?? 0) + 1);
+  if (!needle && !filters.length) return () => true;
+  const words = needle ? needle.split(/\s+/) : [];
+  const groups = groupFilters(filters);
+  const pinned = new Set(draft.pins);
+  const excluded = new Set(draft.excluded);
   return (i: Item) => {
-    const stuns = champion(i);
-    const facets = [
-      i.rarity,
-      inAccount(i) ? "account" : i.location,
+    let info = labels.get(i);
+    if (!info) labels.set(i, (info = { facets: staticFacets(i) }));
+    // A filter-only request need never visit all the reusable plug pools.
+    const matches = () => {
+      const fields = (info.text ??= describe(i, info.facets));
+      return active ? fields.installed : fields.any;
+    };
+    if (!groups.length && words.every((w) => matches().includes(w)))
+      return true;
+    const current = [
       review?.(i),
-      setName(i) && setPrefix + setName(i),
       ...(tags[i.id] ?? []),
       used.has(i.id) && "Used",
-      draft.pins.includes(i.id) && "Pinned",
-      draft.excluded.includes(i.id) && "Excluded",
-      i.state.masterworked && "Masterwork",
-      i.state.locked && "Locked",
+      pinned.has(i.id) && "Pinned",
+      excluded.has(i.id) && "Excluded",
       selected.has(i.id) && "Draft",
-      (copies.get(i.itemHash) ?? 0) > 1 && "Duplicates",
-      i.damageType.name,
-      i.inspector?.ammoType,
-      stuns,
-      i.gearTier && "Tier " + i.gearTier,
-    ].filter((f): f is string => !!f);
-    if (!meets(filters, new Set(facets))) return false;
+      copyCount(i) > 1 && "Duplicates",
+    ];
+    for (const group of groups)
+      if (!group.some((f) => info.facets.includes(f) || current.includes(f)))
+        return false;
     if (!needle) return true;
-    const text =
-      plain([inAccount(i) ? "Account" : identify(i), ...facets].join(" ")) +
-      " " +
-      searchText(i)[active ? 0 : 1];
-    return needle.split(/\s+/).every((q) => text.includes(q));
+    const text = matches();
+    const extra = plain(
+      [inAccount(i) ? "Account" : identify(i), ...current.filter(Boolean)].join(
+        " ",
+      ),
+    );
+    return words.every((w) => text.includes(w) || extra.includes(w));
   };
 }
 // The results are one Tab stop. Arrow keys follow what is on screen, so they
@@ -474,6 +513,16 @@ function Reasons({
   );
 }
 
+function byDefinition(items: Item[]) {
+  const groups = new Map<number, Item[]>();
+  for (const i of items) {
+    const list = groups.get(i.itemHash);
+    if (list) list.push(i);
+    else groups.set(i.itemHash, [i]);
+  }
+  return groups;
+}
+
 export function Inventory({
   items,
   selected,
@@ -540,50 +589,74 @@ export function Inventory({
         : new Map<string, { group: string; reasons: string[] }>(),
     [items, tags, protectedBy, vault, incomplete],
   );
-  const copies = useMemo(() => {
-    const counts = new Map<number, Item[]>();
-    for (const i of items)
-      counts.set(i.itemHash, [...(counts.get(i.itemHash) ?? []), i]);
-    return counts;
-  }, [items]);
-  const verdict = vault
-    ? allClear(
-        Array.from(reports.values(), (r) => r.group),
-        incomplete,
-      )
-    : undefined;
-  const ids = new Set(selected.map((i) => i.id));
+  const copies = useMemo(() => byDefinition(items), [items]);
+  const verdict = useMemo(
+    () =>
+      vault
+        ? allClear(
+            Array.from(reports.values(), (r) => r.group),
+            incomplete,
+          )
+        : undefined,
+    [vault, reports, incomplete],
+  );
+  const ids = useMemo(() => new Set(selected.map((i) => i.id)), [selected]);
   const needle = plain(query.trim());
-  const found = items.filter(
-    gearFilter({
-      items,
-      browse,
-      tags,
-      draft,
-      used,
-      identify,
-      selected: ids,
-      review: (i) => reports.get(i.id)?.group,
-    }),
-  );
-  const filtered = found.filter((i) => !slot || i.slotName === slot);
-  filtered.sort((a, b) =>
-    sort === "name"
-      ? a.name.localeCompare(b.name)
-      : sort === "total"
-        ? b.statTotal - a.statTotal
-        : sort === "tier"
-          ? (b.gearTier ?? 0) - (a.gearTier ?? 0)
-          : sort === "power"
-            ? (b.power ?? 0) - (a.power ?? 0)
-            : vault
-              ? (copies.get(b.itemHash)?.length ?? 0) -
-                  (copies.get(a.itemHash)?.length ?? 0) ||
-                a.name.localeCompare(b.name)
-              : Number(ids.has(b.id)) - Number(ids.has(a.id)) ||
-                Number(b.rarity === "Exotic") - Number(a.rarity === "Exotic") ||
-                (b.gearTier ?? 0) - (a.gearTier ?? 0),
-  );
+  const { found, counts } = useMemo(() => {
+    const found =
+      !query.trim() && !filters.length
+        ? items
+        : items.filter(
+            gearFilter({
+              copyCount: (i) => copies.get(i.itemHash)?.length ?? 0,
+              browse: { query, filters, active },
+              tags,
+              draft,
+              used,
+              identify,
+              selected: ids,
+              review: (i) => reports.get(i.id)?.group,
+            }),
+          );
+    const counts = new Map<string, number>();
+    for (const i of found)
+      counts.set(i.slotName, (counts.get(i.slotName) ?? 0) + 1);
+    return { found, counts };
+  }, [
+    items,
+    copies,
+    query,
+    filters,
+    active,
+    tags,
+    draft,
+    used,
+    identify,
+    ids,
+    reports,
+  ]);
+  const filtered = useMemo(() => {
+    const filtered = found.filter((i) => !slot || i.slotName === slot);
+    filtered.sort((a, b) =>
+      sort === "name"
+        ? a.name.localeCompare(b.name)
+        : sort === "total"
+          ? b.statTotal - a.statTotal
+          : sort === "tier"
+            ? (b.gearTier ?? 0) - (a.gearTier ?? 0)
+            : sort === "power"
+              ? (b.power ?? 0) - (a.power ?? 0)
+              : vault
+                ? (copies.get(b.itemHash)?.length ?? 0) -
+                    (copies.get(a.itemHash)?.length ?? 0) ||
+                  a.name.localeCompare(b.name)
+                : Number(ids.has(b.id)) - Number(ids.has(a.id)) ||
+                  Number(b.rarity === "Exotic") -
+                    Number(a.rarity === "Exotic") ||
+                  (b.gearTier ?? 0) - (a.gearTier ?? 0),
+    );
+    return filtered;
+  }, [found, slot, sort, vault, copies, ids]);
   const limit = vault ? browse.limit : browse.limit - 68;
   const shown = filtered.slice(0, limit);
   const section = (i: Item) =>
@@ -624,6 +697,8 @@ export function Inventory({
     : layout[0]?.parts[0].items[0].id;
   const picking = pairing || chosen.length > 0;
   function tile(i: Item, notes?: ReactNode, said?: boolean) {
+    const place = identify(i);
+    const stateLabel = statesBeyond(i, place);
     const report = reports.get(i.id);
     const pos = pair.indexOf(i.id);
     const pinned = draft.pins.includes(i.id);
@@ -639,8 +714,8 @@ export function Inventory({
       hit && hit.name + (hit.installed ? " · Installed" : " · Can select");
     const label = [
       i.name,
-      identify(i),
-      statesBeyond(i, identify(i)),
+      place,
+      stateLabel,
       i.gearTier ? "Tier " + i.gearTier : "",
       i.power != null && i.power + " Power",
       champion(i),
@@ -717,7 +792,7 @@ export function Inventory({
               {i.name}
             </strong>
             <small>
-              {identify(i)}
+              {place}
               {i.kind === "armor" ? " · " + totalText(i) : ""}
               {!list && pinned && <Pin size={11} aria-hidden="true" />}
             </small>
@@ -728,7 +803,7 @@ export function Inventory({
           </span>
           {list && !vault && (
             <span className="cell-more">
-              <span className="states">{statesBeyond(i, identify(i))}</span>
+              <span className="states">{stateLabel}</span>
               <span>
                 <RollNames item={i} />
               </span>
@@ -740,9 +815,7 @@ export function Inventory({
           <span className="tile-tip" role="tooltip">
             <strong>{i.name}</strong>
             <span className="states">
-              {[identify(i), statesBeyond(i, identify(i)), ...marks]
-                .filter(Boolean)
-                .join(" · ")}
+              {[place, stateLabel, ...marks].filter(Boolean).join(" · ")}
             </span>
             <span>
               <RollNames item={i} />
@@ -754,7 +827,7 @@ export function Inventory({
             className="pick-copy"
             disabled={blocked}
             aria-pressed={pos >= 0}
-            aria-label={"Compare " + i.name + " · " + identify(i)}
+            aria-label={"Compare " + i.name + " · " + place}
             onClick={() =>
               update({
                 pair:
@@ -771,15 +844,14 @@ export function Inventory({
   }
   // Vault Clean keeps copies of one item together, with a single way to compare them.
   function clusters(list: Item[], said: boolean): ReactNode[] {
-    const groups = new Map<number, Item[]>();
-    for (const i of list)
-      groups.set(i.itemHash, [...(groups.get(i.itemHash) ?? []), i]);
-    return Array.from(groups, ([hash, group]) => {
+    return Array.from(byDefinition(list), ([hash, group]) => {
       const all = copies.get(hash) ?? group;
       if (all.length < 2) return group.map((i) => tile(i, undefined, said));
       const notes = copyNotes(all, tags);
       const { rows, unknown } = notes;
-      const rest = all.filter((i) => !group.includes(i));
+      const positions = new Map(all.map((i, index) => [i, index]));
+      const shown = new Set(group);
+      const rest = all.filter((i) => !shown.has(i));
       return (
         <div className="copy-group" key={hash}>
           <div>
@@ -814,7 +886,11 @@ export function Inventory({
             tile(
               i,
               rows.length > 0 && (
-                <Notes notes={notes} at={all.indexOf(i)} id={"notes-" + i.id} />
+                <Notes
+                  notes={notes}
+                  at={positions.get(i)!}
+                  id={"notes-" + i.id}
+                />
               ),
               said,
             ),
@@ -824,16 +900,13 @@ export function Inventory({
               <div className="copy-else" key={i.id}>
                 <strong>{identify(i)}</strong>
                 <small> {reports.get(i.id)?.group} · Not in this list</small>
-                <Notes notes={notes} at={all.indexOf(i)} />
+                <Notes notes={notes} at={positions.get(i)!} />
               </div>
             ))}
         </div>
       );
     });
   }
-  const counts = new Map<string, number>();
-  for (const i of found)
-    counts.set(i.slotName, (counts.get(i.slotName) ?? 0) + 1);
   return (
     <section
       ref={root}

@@ -153,3 +153,23 @@ it.each([-1, 1.5, 10000])(
     expect(() => decodeInventory(next)).toThrow("Incomplete inventory");
   },
 );
+
+it("preserves per-copy tuning even when plug hashes and socket flags match", () => {
+  const data = fixture();
+  const [a, b] = data.items.map((i) => i.sockets[0]);
+  b.isEnabled = a.isEnabled;
+  for (const socket of [a, b]) socket.plugHash = 3122197216;
+  a.changes = { Health: 1, Class: 1, Super: 1 };
+  b.changes = { Weapons: 1, Class: 1, Super: 1 };
+  const one = a.reusablePlugs[1],
+    two = b.reusablePlugs[1];
+  one.changes = a.changes;
+  two.changes = undefined;
+  const wire = encodeInventory(data);
+  const [first, second] = wire.items.map((i) => i.sockets[0]);
+  expect(first[0]).not.toBe(second[0]);
+  expect(first[2]).not.toBe(second[2]);
+  expect(decodeInventory(JSON.parse(JSON.stringify(wire)))).toEqual(
+    JSON.parse(JSON.stringify(data)),
+  );
+});

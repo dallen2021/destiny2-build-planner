@@ -97,11 +97,19 @@ Character-bound searches resolve item identities before filtering. An ambiguous 
 
 A result contains at most three distinct gear combinations. Mod variants compete within each combination. Check `complete` before describing a result as exhaustive. Use `searchBlocked` for validation errors. A legal search can prove that the requirements are impossible with zero visits.
 
+## Inventory search
+
+Search uses the same visible, enabled sockets and insertable alternatives as roll previews. Installed-only search excludes alternatives. A disabled frame cannot supply a Champion filter. Compact names such as DARCI match punctuation in the original item name. Only stable item fields are cached. Selected gear, duplicate counts, tags, pins, exclusions, location labels and cleanup advice follow the current view.
+
 ## Vault Clean
 
 The profile request includes an independent Guardian roster. The API checks it against the returned characters, inventories and equipment, plus the vault and gear component coverage. An incomplete inventory marks the existing `partial` flag. Missing or malformed in-game loadout coverage returns `loadoutItems: null`. An explicitly empty list is valid. Keep IDs as strings throughout.
 
 Pass coverage failures to `reviewVault`. It preserves known protections and withholds advice on incomplete or conflicting copies. Such copies also stay out of duplicate scoring. The report is advisory and performs no item actions.
+
+On a complete sync Vault Clean protects the actual copies in the Account Power calculation and in each Guardian’s complete max equippable outfit. A tie protects the chosen copy. Wearing a piece protects it but adds no score when comparing another roll. Copies without usable Power need verification.
+
+The active draft, stashed drafts, saved builds, pins, in-game loadouts and drafts on this device can all supply protections. Vault Clean rechecks stored drafts when another tab changes them, without replacing the open draft. If any stored draft cannot be read, pause advice and keep all known protections.
 
 ## Subclass and artifact planning
 

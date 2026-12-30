@@ -2929,6 +2929,81 @@ describe("an unsaved build after a reload", () => {
     expect(stored()).toBeNull();
   });
 
+  it("updates Vault Clean for another tab's stored gear without changing the open draft", async () => {
+    await show("vault-clean");
+    const notes = () =>
+      document
+        .querySelector('.open-gear[data-id="' + cowl.id + '"]')
+        ?.getAttribute("aria-label");
+    expect(notes()).toBeTruthy();
+    expect(notes()).not.toContain("Stored draft");
+    keep();
+    const latest = localStorage.getItem(copyKey);
+    const changed = () =>
+      act(() => {
+        window.dispatchEvent(new StorageEvent("storage", { key: copyKey }));
+      });
+    changed();
+    expect(notes()).toContain("Stored draft");
+    expect(notes()).toContain("Pinned");
+    expect(localStorage.getItem(copyKey)).toBe(latest);
+    localStorage.setItem(copyKey, "{invalid");
+    changed();
+    expect(text(".arsenal")).toContain("suggestions are paused");
+    expect(localStorage.getItem(copyKey)).toBe("{invalid");
+    localStorage.removeItem(copyKey);
+    changed();
+    expect(notes()).not.toContain("Stored draft");
+    expect(text(".arsenal")).not.toContain("suggestions are paused");
+  });
+
+  it("protects the Power picks on the full account and on a Guardian even with a Slop tag", async () => {
+    const high = {
+      ...cowl,
+      id: "5551",
+      itemInstanceId: "5551",
+      power: 510,
+      location: "vault" as const,
+      characterId: null,
+      gearTier: 1,
+      state: {
+        ...cowl.state,
+        locked: false,
+        masterworked: false,
+        crafted: false,
+        canEquip: true,
+        canTransfer: true,
+      },
+    };
+    const other = {
+      ...high,
+      id: "5552",
+      itemInstanceId: "5552",
+      classType: titan.classType,
+      power: 520,
+    };
+    items = [...items, high, other];
+    localStorage.setItem(
+      "d2bp:item-tags:v2:3:1000",
+      JSON.stringify({ "5551": ["slop"] }),
+    );
+    await show("vault-clean");
+    const notes = () =>
+      document
+        .querySelector('.open-gear[data-id="5551"]')
+        ?.getAttribute("aria-label");
+    expect(notes()).toContain("Slop");
+    expect(notes()).toContain("Protected");
+    expect(notes()).toContain("Max equippable · Hunter");
+    expect(notes()).not.toContain("Account Power");
+    await refresh(items.filter((i) => i.id !== other.id));
+    expect(notes()).toContain("Account Power");
+    await refresh(items, true);
+    expect(notes()).not.toContain("Account Power");
+    expect(notes()).not.toContain("Max equippable");
+    expect(text(".arsenal")).toContain("suggestions are paused");
+  });
+
   it("is protected in Vault Clean before its Guardian is opened", async () => {
     keep();
     guardians = [titan, hunter];

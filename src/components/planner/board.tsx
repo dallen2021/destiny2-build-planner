@@ -531,8 +531,7 @@ export function Board({
   }, [gear]);
   const places = useMemo(
     () => new Map(drawn.map((i) => [i, whereabouts(i, identify)])),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- identify reads only the inventory
-    [drawn, characters],
+    [drawn, identify],
   );
   // Typing stays quick while a thousand tiles catch up.
   const lateQuery = useDeferredValue(query);
@@ -544,7 +543,7 @@ export function Board({
         ? new Set(
             drawn.filter(
               gearFilter({
-                items: gear,
+                copyCount: (i) => copies.get(i.itemHash) ?? 0,
                 browse: { query: lateQuery, filters: lateFilters, active },
                 tags,
                 draft,
@@ -555,11 +554,10 @@ export function Board({
             ),
           )
         : undefined,
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- identify reads only the inventory
     [
       searching,
       drawn,
-      gear,
+      copies,
       lateQuery,
       lateFilters,
       active,
@@ -567,7 +565,7 @@ export function Board({
       draft,
       used,
       inDraft,
-      characters,
+      identify,
     ],
   );
   const hidden = searching && matches;

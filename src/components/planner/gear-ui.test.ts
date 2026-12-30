@@ -10,12 +10,33 @@ const item = {
   isEquipped: false,
   state: { masterworked: true, locked: false },
   sockets: [
-    { name: "Explosive Payload", reusablePlugs: [] },
+    {
+      name: "Explosive Payload",
+      index: 0,
+      isVisible: true,
+      isEnabled: true,
+      reusablePlugs: [],
+    },
     {
       name: "Eye of the Storm",
+      index: 1,
+      isVisible: true,
+      isEnabled: true,
       reusablePlugs: [
-        { name: "Firefly", canInsert: true, isEnabled: true },
-        { name: "Outlaw", canInsert: false, isEnabled: true },
+        {
+          name: "Firefly",
+          index: 1,
+          isVisible: true,
+          canInsert: true,
+          isEnabled: true,
+        },
+        {
+          name: "Outlaw",
+          index: 1,
+          isVisible: true,
+          canInsert: false,
+          isEnabled: true,
+        },
       ],
     },
   ],

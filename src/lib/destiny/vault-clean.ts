@@ -31,17 +31,13 @@ export function scoreVaultItem(item: NormalizedDestinyItem): number {
   const powerScore = item.power == null ? 0 : Math.min(item.power / 10, 70);
   const perkScore = item.perks.length * 5;
   const setScore = item.setData ? 20 : 0;
-  const equippedScore = item.isEquipped || item.location === "equipped" ? 500 : 0;
-  const exoticScore = item.tier === "Exotic" ? 250 : 0;
+  // Equipped status protects that copy on its own. It cannot make a
+  // second piece of equal quality a weaker roll.
+  const exoticScore =
+    item.tier === "Exotic" || item.rarity === "Exotic" ? 250 : 0;
 
   return Math.round(
-    gearTierScore +
-      statScore +
-      powerScore +
-      perkScore +
-      setScore +
-      equippedScore +
-      exoticScore,
+    gearTierScore + statScore + powerScore + perkScore + setScore + exoticScore,
   );
 }
 
@@ -49,15 +45,12 @@ function getDuplicateKey(item: NormalizedDestinyItem): string {
   return `${item.kind}:${item.itemHash}:${item.slot.name}:${item.classType ?? "any"}`;
 }
 
-function getDuplicateBestScores(items: NormalizedDestinyItem[]): Map<string, number> {
-  const bestScores = new Map<string, number>();
-
-  for (const item of items) {
-    const key = getDuplicateKey(item);
-    bestScores.set(key, Math.max(bestScores.get(key) ?? 0, scoreVaultItem(item)));
-  }
-
-  return bestScores;
+function scoreDuplicate(
+  scores: Map<string, number>,
+  item: NormalizedDestinyItem,
+) {
+  const key = getDuplicateKey(item);
+  scores.set(key, Math.max(scores.get(key) ?? 0, scoreVaultItem(item)));
 }
 
 export function evaluateVaultItem({
@@ -92,7 +85,7 @@ export function evaluateVaultItem({
     };
   }
 
-  if (item.tier === "Exotic") {
+  if (item.tier === "Exotic" || item.rarity === "Exotic") {
     return {
       action: "save",
       confidence: "high",
@@ -102,7 +95,14 @@ export function evaluateVaultItem({
     };
   }
 
-  if (item.state.locked) return {action:"save", confidence:"high", itemId:item.id, reasons:["Locked in game."], score};
+  if (item.state.locked)
+    return {
+      action: "save",
+      confidence: "high",
+      itemId: item.id,
+      reasons: ["Locked in game."],
+      score,
+    };
 
   if (tags.includes("slop")) {
     return {
@@ -123,8 +123,6 @@ export function evaluateVaultItem({
       score,
     };
   }
-
-
 
   if (item.kind === "armor") {
     if (item.statTotal >= ARMOR_STAT_TOTAL_RULES.highArmorStatTotal) {
@@ -177,7 +175,8 @@ export function evaluateVaultItems(
   items: readonly NormalizedDestinyItem[],
   tagMap: ItemTagMap = {},
 ): VaultRecommendation[] {
-  const bestDuplicateScores = getDuplicateBestScores([...items]);
+  const bestDuplicateScores = new Map<string, number>();
+  for (const item of items) scoreDuplicate(bestDuplicateScores, item);
 
   return items.map((item) =>
     evaluateVaultItem({
@@ -193,6 +192,10 @@ const armorStats = new Set(Object.keys(ARMOR_3_STAT_NAME_BY_HASH).map(Number));
 function canAssess(item: NormalizedDestinyItem) {
   if (
     item.missingState ||
+    !Number.isSafeInteger(item.power) ||
+    item.power! <= 0 ||
+    item.location === "catalog" ||
+    item.location === "account" ||
     typeof item.itemInstanceId !== "string" ||
     !item.itemInstanceId.trim() ||
     item.itemInstanceId === "0" ||
@@ -223,6 +226,7 @@ export function reviewVault(
   incomplete: boolean,
 ) {
   const identities = indexItemCopies(items);
+  const bestDuplicateScores = new Map<string, number>();
   const copies = new Map<
     string,
     {
@@ -245,19 +249,13 @@ export function reviewVault(
       if (PROTECTIVE_TAGS.includes(tag)) reasons.add("Tag · " + tag);
     if (item.state.crafted) reasons.add("Crafted");
     if (item.state.masterworked) reasons.add("Masterwork");
-    copies.set(item.id, {
-      item,
-      reasons,
-      reliable: identities.get(item.id) === item && !incomplete && canAssess(item),
-    });
+    // Indexing all sightings first keeps ambiguous IDs out of the comparison.
+    const reliable =
+      identities.get(item.id) === item && !incomplete && canAssess(item);
+    if (reliable) scoreDuplicate(bestDuplicateScores, item);
+    copies.set(item.id, { item, reasons, reliable });
   }
 
-  // Uncertain copies cannot justify downgrading a different instance.
-  const bestDuplicateScores = getDuplicateBestScores(
-    Array.from(copies.values())
-      .filter((copy) => copy.reliable)
-      .map((copy) => copy.item),
-  );
   const report = new Map<
     string,
     {

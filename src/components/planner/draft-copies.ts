@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import {
   withAbilityDraft,
   type AbilityDraftFailure,
@@ -26,6 +26,53 @@ const same = (a?: Working | null, b?: Working | null) =>
     ? sameDraft(a.entry.draft, b.entry.draft) &&
       JSON.stringify(a.build) === JSON.stringify(b.build)
     : !a === !b;
+
+// Vault Clean must also see unsaved gear in a different tab. Read the
+// current copies without replacing any draft or acknowledging a conflict.
+export function useVaultDrafts(
+  { membershipId, membershipType, characters }: Account,
+  enabled: boolean,
+  edits: number,
+) {
+  const scope = useMemo(
+    () =>
+      enabled ? { membershipId, membershipType, characters, edits } : null,
+    [enabled, membershipId, membershipType, characters, edits],
+  );
+  const [checked, setChecked] = useState<{
+    scope: typeof scope;
+    entries: LibraryEntry[];
+    incomplete: boolean;
+  }>();
+  useEffect(() => {
+    if (!scope) return;
+    function readCopies() {
+      if (!scope) return;
+      const entries: LibraryEntry[] = [];
+      let incomplete = false;
+      for (const c of scope.characters) {
+        try {
+          const { value, unreadable } = openCopy(localStorage, scope, c.id);
+          if (unreadable) incomplete = true;
+          if (value) entries.push(value.entry);
+        } catch {
+          incomplete = true;
+        }
+      }
+      setChecked({ scope, entries, incomplete });
+    }
+    function changed(event: StorageEvent) {
+      if (!event.key || event.key.startsWith("d2bp:draft:v1:")) readCopies();
+    }
+    const id = setTimeout(readCopies, 0);
+    window.addEventListener("storage", changed);
+    return () => {
+      clearTimeout(id);
+      window.removeEventListener("storage", changed);
+    };
+  }, [scope]);
+  return scope && checked?.scope === scope ? checked : undefined;
+}
 
 // The draft that isn't in a saved build yet, one copy per Guardian on this
 // device. Only an edit writes. Opening a page or a sync never does.

@@ -40,7 +40,12 @@ const profile = {
     },
   },
   itemComponents: {
-    instances: { data: { [saved]: {}, [other]: {} } },
+    instances: {
+      data: {
+        [saved]: { primaryStat: { value: 400 } },
+        [other]: { primaryStat: { value: 400 } },
+      },
+    },
     sockets: {
       data: { [saved]: { sockets: [{}] }, [other]: { sockets: [{}] } },
     },
@@ -422,6 +427,19 @@ describe("inventory refresh and account selection", () => {
 });
 
 describe("Inventory coverage for Vault Clean", () => {
+  it("keeps loadout protection but withholds cleanup advice for a copy without Power", async () => {
+    const { payload, report } = await inventory({
+      itemComponents: {
+        ...profile.itemComponents,
+        instances: { data: { [saved]: {}, [other]: {} } },
+      },
+    });
+    expect(payload.partial).toBe(false);
+    expect(payload.items.map((i) => i.power)).toEqual([null, null]);
+    expect(report.get(saved)?.group).toBe("Protected");
+    expect(report.get(other)?.group).toBe("Verify");
+  });
+
   it("keeps the exact loaded copy protected, with no raw loadouts or session data", async () => {
     const { payload, report } = await inventory();
     expect(payload.partial).toBe(false);

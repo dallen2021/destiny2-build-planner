@@ -40,6 +40,7 @@ const byFrame = new Map<number, Champion>([
 export function champion(item: Item): Champion | undefined {
   if (item.kind !== "weapon") return;
   for (const s of item.sockets) {
+    if (!s.isEnabled) continue;
     const found = byFrame.get(s.plugHash);
     if (found) return found;
   }
