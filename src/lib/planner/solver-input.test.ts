@@ -191,3 +191,72 @@ it("keeps conflicting weapon sightings without copying weapon rolls", () => {
   expect(search(compact).withItem.error).toMatch(/pinned/i);
   compare(input);
 });
+
+it("shares complete socket and state projections only for equivalent copies", () => {
+  const source = equipped.find((i) => i.sockets[0]?.reusablePlugs.length > 1)!;
+  const s = source.sockets[0];
+  const setBonus = {
+    name: "Set A",
+    equippedCount: 1,
+    requiredForFull: 2,
+    perks: [],
+  };
+  const energy = { capacity: 10, used: 5 };
+  const original = { ...source, inspector: { energy, setBonus }, sockets: [s] };
+  const copy = {
+    ...original,
+    state: { ...original.state },
+    inspector: { energy: { ...energy }, setBonus: { ...setBonus } },
+    sockets: [{ ...s, reusablePlugs: s.reusablePlugs.map((p) => ({ ...p })) }],
+  };
+  const project = (change: Partial<Item>) =>
+    structuredClone(
+      solverInput({
+        ...request,
+        draft: { ...request.draft, allowMods: true },
+        items: [original, copy, { ...copy, ...change }],
+      }),
+    ).items;
+  const [a, b] = project({});
+  expect(a.sockets[0]).toBe(b.sockets[0]);
+  expect(a.state).toBe(b.state);
+  expect(a.inspector).toBe(b.inspector);
+  for (const socket of [
+    { ...s, canInsert: !s.canInsert },
+    { ...s, reusablePlugs: s.reusablePlugs.slice(1) },
+    { ...s, reusablePlugs: s.reusablePlugs.slice().reverse() },
+    {
+      ...s,
+      reusablePlugs: s.reusablePlugs.map((p, i) =>
+        i ? p : { ...p, canInsert: !p.canInsert },
+      ),
+    },
+  ]) {
+    const [first, , last] = project({ sockets: [socket] });
+    expect(first.sockets[0]).not.toBe(last.sockets[0]);
+    expect(
+      last.sockets[0].reusablePlugs.map((p) => [p.plugHash, p.canInsert]),
+    ).toEqual(socket.reusablePlugs.map((p) => [p.plugHash, p.canInsert]));
+  }
+  for (const inspector of [
+    { energy: { ...energy, capacity: 9 }, setBonus },
+    { energy, setBonus: { ...setBonus, name: "Set B" } },
+    { energy: null, setBonus },
+  ]) {
+    const [first, , last] = project({ inspector });
+    expect(first.inspector).not.toBe(last.inspector);
+    expect(last.inspector).toEqual({
+      energy: inspector.energy,
+      setBonus: { name: inspector.setBonus.name },
+    });
+  }
+  const [first, , last] = project({
+    state: {
+      ...original.state,
+      missingEquipUnlock: !original.state.missingEquipUnlock,
+    },
+  });
+  expect(first.state.missingEquipUnlock).not.toBe(
+    last.state.missingEquipUnlock,
+  );
+});

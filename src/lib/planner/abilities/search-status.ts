@@ -1,7 +1,7 @@
 import type { CharacterSummary } from "../../destiny/inventory";
 import { armorBaseline, armorGoalStatus, plus, STATS } from "../model";
 import type { SolverRequest } from "../search";
-import { readAbilityDraft } from "./records";
+import { readAbilityDraft } from "./selection";
 
 export type AbilitySource = {
   character: Pick<CharacterSummary, "id" | "classType" | "stats">;

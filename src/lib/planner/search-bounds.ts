@@ -23,6 +23,7 @@ export type RowCache = {
   screens?: Screen[];
   constrained?: Float64Array;
   loss?: Float64Array;
+  reachable?: { costs: Uint8Array; distances: Uint8Array } | null;
 };
 
 // Build the nested acceptance masks in one pass over the rows. Level d
@@ -121,6 +122,88 @@ export function createRowScreen(
     return loss;
   }
 
+  // A ceiling alone cannot tell whether a roll can supply exactly 12 points
+  // or must overshoot to 20. For each stat and distance below its ceiling,
+  // record the least six-stat total sacrificed to attain that exact value.
+  // The row's loss is relative to its own legal child, so these costs add.
+  // Leave unusually wide ranges to the ordinary subset screen.
+  const span = 96,
+    stride = span * STATS.length;
+  function reachable(plan: Plan): RowCache["reachable"] {
+    if (plan.reachable !== undefined) return plan.reachable;
+    const size = stride * (SLACK_LEVELS + 1);
+    if (
+      wordsLeft < size / 4 ||
+      STATS.some((_, i) => plan.maxPoints[1 << i] - plan.minStats[i] >= span)
+    )
+      return (plan.reachable = null);
+    wordsLeft -= size / 4;
+    const costs = new Uint8Array(stride).fill(255);
+    for (const { row, next } of plan.choices) {
+      let cost = plan.maxPoints[ALL] - next.maxPoints[ALL];
+      for (const n of row.stats) cost -= n;
+      if (cost >= SLACK_LEVELS) continue;
+      const child = next.choices.length ? reachable(next) : null;
+      if (next.choices.length && !child) return (plan.reachable = null);
+      for (let i = 0; i < STATS.length; i++) {
+        const high = next.maxPoints[1 << i];
+        const offset = plan.maxPoints[1 << i] - row.stats[i] - high;
+        const start = i * span;
+        if (!child)
+          costs[start + offset] = Math.min(costs[start + offset], cost);
+        else {
+          const end = start + high - next.minStats[i];
+          for (let j = start; j <= end; j++)
+            costs[j + offset] = Math.min(
+              costs[j + offset],
+              cost + child.costs[j],
+            );
+        }
+      }
+    }
+    // For every loss allowance and floor, find the lowest reachable stat
+    // at or above the floor. Store its distance from the ceiling, or 255
+    // if the legal suffix cannot even meet that floor.
+    const distances = new Uint8Array(stride * SLACK_LEVELS);
+    for (let d = 0; d < SLACK_LEVELS; d++)
+      for (let i = 0; i < stride; i += span) {
+        let distance = 255;
+        for (let j = i; j < i + span; j++) {
+          if (costs[j] <= d) distance = j - i;
+          distances[d * stride + j] = distance;
+        }
+      }
+    return (plan.reachable = { costs, distances });
+  }
+
+  let minTotal: number | undefined;
+  const minimum = new Float64Array(STATS.length),
+    otherMinimum = new Float64Array(STATS.length);
+  function canComplete(plan: Plan, stats: number[], row: number[]) {
+    if (minTotal === undefined || plan.reachable === null) return true;
+    let total = plan.maxPoints[ALL];
+    for (let i = 0; i < STATS.length; i++) total += stats[i] + row[i];
+    const slack = total - minTotal;
+    if (slack < 0) return false;
+    if (slack >= SLACK_LEVELS) return true;
+    const index = reachable(plan);
+    if (!index) return true;
+    // Allow each stat the entire slack independently. Even this optimistic
+    // combination has to fit the total and leave room for the other five.
+    let left = total;
+    for (let i = 0; i < STATS.length; i++) {
+      const high = stats[i] + row[i] + plan.maxPoints[1 << i];
+      const gap = high - minimum[i];
+      if (gap < 0) return false;
+      const distance =
+        index.distances[slack * stride + i * span + Math.min(gap, span - 1)];
+      if (distance === 255) return false;
+      const low = high - distance;
+      if (low + otherMinimum[i] > total) return false;
+      left -= low;
+    }
+    return left >= 0;
+  }
   let previous: Match | undefined;
   let requirements: { mask: number; min: number }[] = [];
   let finalRequirements = requirements;
@@ -168,10 +251,19 @@ export function createRowScreen(
           ({ mask }) => mask === active || subsets[mask].length === 1,
         )
       : requirements;
+    minTotal = undefined;
+    if (ranked && requirements.length === ALL) {
+      minTotal = requirements[0].min;
+      for (const { mask, min } of requirements) {
+        if (subsets[mask].length === 1) minimum[highestBit[mask]] = min;
+        if (subsets[mask].length === STATS.length - 1)
+          otherMinimum[highestBit[ALL ^ mask]] = min;
+      }
+    }
     previous = last;
   }
   // undefined means scan normally. null means no row can catch the cutoff.
-  return function screen(plan: Plan, last: Match, stats: number[]) {
+  function screen(plan: Plan, last: Match, stats: number[]) {
     if (!integral || plan.choices.length < 32 || (!ranked && ++plan.visits < 4))
       return;
     if (previous !== last) thresholds(last);
@@ -236,5 +328,6 @@ export function createRowScreen(
       if (!length) return null;
     }
     return candidates;
-  };
+  }
+  return { screen, canComplete };
 }

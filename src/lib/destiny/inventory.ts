@@ -952,44 +952,40 @@ function getStatDisplayMode(statName: string): NormalizedStat["display"] {
   return /rpm|rounds per minute|magazine|ammo/i.test(statName) ? "number" : "bar";
 }
 
-function normalizeItemStats({
-  definitions,
-  kind,
-  itemInstanceId,
-  profile,
-}: {
-  definitions: DestinyDefinitionBundle;
-  kind: ItemKind;
-  itemInstanceId: string | undefined;
-  profile: DestinyProfileResponse;
-}): NormalizedStat[] {
-  if (!itemInstanceId) {
-    return [];
-  }
-
-  return normalizeRawStats({
-    definitions,
-    isArmor: kind === "armor",
-    instance: true,
-    includeZero: kind === "weapon",
-    rawStats:
-      enabledData(profile.itemComponents?.stats)?.[itemInstanceId]?.stats ?? {},
-  });
+// Cache only definition-derived fields for this refresh. Armor labels and
+// weapon display ceilings differ even when two kinds share a stat group.
+// Each reading still gets its own object for value, base and contributions.
+function createStatReader(definitions: DestinyDefinitionBundle) {
+  type Templates = Map<string, NormalizedStat>;
+  const groups = new Map<ItemKind, Map<number | undefined, Templates>>();
+  return (
+    kind: ItemKind,
+    group: number | undefined,
+    rawStats: Record<string, { value?: number }>,
+  ) => {
+    let byScale = groups.get(kind);
+    if (!byScale) groups.set(kind, (byScale = new Map()));
+    let templates = byScale.get(group);
+    if (!templates) byScale.set(group, (templates = new Map()));
+    return normalizeRawStats({ definitions, kind, rawStats, templates, group });
+  };
 }
 
 function normalizeRawStats({
   definitions,
-  isArmor,
+  kind,
   rawStats,
-  instance = false,
-  includeZero = false,
+  templates,
+  group,
 }: {
-  instance?: boolean;
-  includeZero?: boolean;
+  templates?: Map<string, NormalizedStat>;
+  group?: number;
+  kind?: ItemKind;
   definitions: DestinyDefinitionBundle;
-  isArmor: boolean;
   rawStats: Record<string, number | { value?: number }>;
 }): NormalizedStat[] {
+  const instance = kind !== undefined;
+  const isArmor = !instance || kind === "armor";
   // Character stats are numbers. Instance stats wrap each number in a
   // component. Read either form in place, preserving explicit zeroes.
   const stats: NormalizedStat[] = [];
@@ -1001,17 +997,22 @@ function normalizeRawStats({
       value == null ||
       (value < 0 && !isArmor) ||
       (value === 0 &&
-        !includeZero &&
+        kind !== "weapon" &&
         !(isArmor && ARMOR_3_STAT_NAME_BY_HASH[hash]))
     )
       continue;
+    const prior = templates?.get(hash);
+    if (prior) {
+      stats.push({ ...prior, value });
+      continue;
+    }
     const statHash = Number(hash);
     const statDefinition = getByHash(definitions.stats, statHash);
     const manifestName = statDefinition?.displayProperties?.name;
     const name = isArmor
       ? getArmorStatDisplayName(hash, manifestName)
       : manifestName?.trim() || "Unknown Stat";
-    stats.push({
+    const stat: NormalizedStat = {
       icon: statDefinition?.displayProperties?.icon,
       display: getStatDisplayMode(name),
       hash: statHash,
@@ -1021,7 +1022,31 @@ function normalizeRawStats({
         statDefinition?.index ??
         statHash,
       value,
-    });
+    };
+
+    const info = getByHash(definitions.statGroups, group)?.scaledStats?.find(
+      (s) => s.statHash === statHash,
+    );
+    if (info) {
+      // The investment ceiling and the end of an offset display scale differ
+      // (Cooling Efficiency is displayed as 40–140 for 0–100 investment).
+      const curve = info.displayInterpolation;
+      const end = curve?.at(-1);
+      stat.maximum =
+        kind === "weapon" &&
+        !info.displayAsNumeric &&
+        end?.value === info.maximumValue &&
+        end.weight > end.value &&
+        curve?.every((p) => p.weight - p.value === end.weight - end.value)
+          ? end.weight
+          : info.maximumValue;
+      stat.display = info.displayAsNumeric ? "number" : "bar";
+      stat.linear =
+        !!info.displayInterpolation?.length &&
+        info.displayInterpolation.every((p) => p.value === p.weight);
+    }
+    if (templates) templates.set(hash, { ...stat, value: 0 });
+    stats.push(stat);
   }
   return stats.sort((a, b) => a.sortOrder - b.sortOrder);
 }
@@ -1540,6 +1565,7 @@ function normalizeItem({
   characterId,
   definitions,
   readPlug,
+  readStats,
   isEquipped,
   item,
   profile,
@@ -1549,6 +1575,7 @@ function normalizeItem({
   characterId: string | null;
   definitions: DestinyDefinitionBundle;
   readPlug: ReturnType<typeof createPlugReader>;
+  readStats: ReturnType<typeof createStatReader>;
   isEquipped: boolean;
   item: DestinyInventoryItem;
   profile: DestinyProfileResponse;
@@ -1587,27 +1614,13 @@ function normalizeItem({
     isSubclass: bucketHash === 3284755031,
     plannerKind: plannerOnly ? kind : undefined,
   });
-  let stats = normalizeItemStats({
-    definitions,
-    kind,
-    itemInstanceId,
-    profile,
-  });
-  const scale = getByHash(definitions.statGroups,definition.stats?.statGroupHash);
-  for(const stat of stats){
-    const info=scale?.scaledStats?.find(s=>s.statHash===stat.hash);
-    if (!info) continue;
-    // The investment ceiling and the end of an offset display scale differ
-    // (Cooling Efficiency is displayed as 40–140 for 0–100 investment).
-    const curve = info.displayInterpolation;
-    const end = curve?.at(-1);
-    stat.maximum = kind === "weapon" && !info.displayAsNumeric &&
-      end?.value === info.maximumValue && end.weight > end.value &&
-      curve?.every(p => p.weight - p.value === end.weight - end.value)
-      ? end.weight : info.maximumValue;
-    stat.display=info.displayAsNumeric?"number":"bar";
-    stat.linear=!!info.displayInterpolation?.length&&info.displayInterpolation.every(p=>p.value===p.weight);
-  }
+  let stats = itemInstanceId
+    ? readStats(
+        kind,
+        definition.stats?.statGroupHash,
+        enabledData(profile.itemComponents?.stats)?.[itemInstanceId]?.stats ?? {},
+      )
+    : [];
   const state = normalizeItemState({ definition, instance, item });
   if (mask && reportedKind !== "armor") state.displayOnly = true;
   if (kind === "weapon") {
@@ -1706,7 +1719,6 @@ function normalizeCharacterStats(
 ): NormalizedStat[] {
   return normalizeRawStats({
     definitions,
-    isArmor: true,
     rawStats: rawStats ?? {},
   }).map(s=>{
     const description=definitions.stats?.[s.hash]?.displayProperties?.description;
@@ -1856,6 +1868,7 @@ export function normalizeDestinyInventory(
 ): NormalizedDestinyInventory {
   const definitions = normalizeDefinitions(inputDefinitions);
   const readPlug = createPlugReader(definitions);
+  const readStats = createStatReader(definitions);
   const plannerOnly = alternatives === "planner";
   const characters = Object.values(enabledData(profile.characters) ?? {}).map(
     (character): CharacterSummary => {
@@ -1890,6 +1903,7 @@ export function normalizeDestinyInventory(
       characterId,
       definitions,
       readPlug,
+      readStats,
       isEquipped,
       item,
       plannerOnly,

@@ -64,9 +64,10 @@ export function weaponContributions(
   state: NormalizedItemState,
   tier: number | null,
 ) {
+  if (!definition.investmentStats || !sockets.length || !stats.length) return;
   const scales =
     defs.statGroups?.[definition.stats?.statGroupHash ?? 0]?.scaledStats;
-  if (!scales || !definition.investmentStats || !sockets.length) return;
+  if (!scales) return;
   const active = sockets
     .filter((s) => s.isEnabled && s.plugHash)
     .map((s) => ({ socket: s, def: defs.inventoryItems[s.plugHash] }));
