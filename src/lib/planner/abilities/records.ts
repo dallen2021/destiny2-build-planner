@@ -1,34 +1,35 @@
-import * as z from "zod";
+import * as z from "zod/mini";
+import { $ZodError } from "zod/v4/core";
 import type { DestinyInventoryApiPayload } from "../../destiny/inventory";
 import type { Draft } from "../model";
 import type { AbilityDraft } from "./types";
 
 // Keep validation independent of the catalog. A new definition version or
 // an aspect edit that put the draft over budget must remain recoverable.
-const hash = z.uint32().positive();
+const hash = z.uint32().check(z.positive());
 const selection = z.strictObject({
   plan: z.strictObject({
     version: z.literal(1),
-    manifestVersion: z.string().regex(/^\S+$/),
+    manifestVersion: z.string().check(z.regex(/^\S+$/)),
     classType: z.union([z.literal(0), z.literal(1), z.literal(2)]),
     subclassHash: hash,
     sockets: z.record(
-      z
-        .string()
-        .regex(/^(0|[1-9]\d*)$/)
-        .refine((s) => Number(s) <= 0x7fffffff),
+      z.string().check(
+        z.regex(/^(0|[1-9]\d*)$/),
+        z.refine((s) => Number(s) <= 0x7fffffff),
+      ),
       hash,
     ),
-    artifact: z
-      .strictObject({
+    artifact: z.optional(
+      z.strictObject({
         artifactHash: hash,
         perkHashes: z.array(hash),
-      })
-      .optional(),
+      }),
+    ),
   }),
-  simulateArtifact: z.literal(true).optional(),
-  artifactPoints: z.int32().nonnegative().optional(),
-}) satisfies z.ZodType<AbilityDraft>;
+  simulateArtifact: z.optional(z.literal(true)),
+  artifactPoints: z.optional(z.int32().check(z.nonnegative())),
+}) satisfies z.ZodMiniType<AbilityDraft>;
 
 type Stored =
   | { status: "none" }
@@ -76,7 +77,7 @@ class DraftError extends Error {
 // right, or see a different tab's write instead of the record that failed.
 export function abilityDraftFailure(error: unknown): AbilityDraftFailure {
   if (error instanceof DraftError) return error.reason;
-  if (error instanceof z.ZodError) return "invalid";
+  if (error instanceof $ZodError) return "invalid";
   if (
     error &&
     typeof error === "object" &&

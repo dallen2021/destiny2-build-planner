@@ -147,11 +147,33 @@ describe("ability plans saved with gear", () => {
     );
   });
 
+  it("keeps the integer boundaries and draft field order used by the worker", () => {
+    const value = choices();
+    value.plan.sockets = { 0: 1, 2147483647: 4294967295 };
+    value.simulateArtifact = true;
+    value.artifactPoints = 2147483647;
+    const stored = readAbilityDraft({ abilities: value });
+    expect(stored).toEqual({ status: "stored", value });
+    expect(JSON.stringify(withAbilityDraft(base, value).abilities)).toBe(
+      JSON.stringify({
+        plan: value.plan,
+        simulateArtifact: true,
+        artifactPoints: 2147483647,
+      }),
+    );
+  });
+
   it.each([
     { ...choices(), artifactProgress: { active: [] } },
     { ...choices(), equipped: { item: {} } },
     { plan: { ...choices().plan, sockets: { "-1": 123 } } },
     { plan: { ...choices().plan, sockets: { "07": 123 } } },
+    { plan: { ...choices().plan, sockets: { "2147483648": 1 } } },
+    { plan: { ...choices().plan, manifestVersion: "has spaces" } },
+    { plan: { ...choices().plan, subclassHash: 0 } },
+    { ...choices(), simulateArtifact: false },
+    { ...choices(), artifactPoints: 2147483648 },
+    { ...choices(), artifactPoints: 1.25 },
     { plan: { ...choices().plan, subclassHash: 4294967296 } },
     {
       plan: {

@@ -1,4 +1,4 @@
-import * as z from "zod";
+import * as z from "zod/mini";
 import { artifactByHash, socketLayout, fitsSockets } from "./socket-artifacts";
 import { abilityCatalog as catalog } from "./catalog";
 import type {
@@ -154,14 +154,14 @@ export function checkArtifact(
 
 // Narrow, optional adapters for already-fetched Bungie component fields. They
 // neither request additional scopes nor expose unrelated account properties.
-const hash = z.number().int().positive().max(0xffffffff);
+const hash = z.uint32().check(z.positive());
 const profileSchema = z.object({
   artifactHash: hash,
-  pointsAcquired: z.int32().nonnegative(),
+  pointsAcquired: z.int32().check(z.nonnegative()),
 });
 const characterSchema = z.object({
   artifactHash: hash,
-  pointsUsed: z.int32().nonnegative(),
+  pointsUsed: z.int32().check(z.nonnegative()),
   tiers: z.array(
     z.object({
       tierHash: hash,
