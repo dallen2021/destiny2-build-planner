@@ -1,3 +1,10 @@
+import { noCombination } from "./search-status";
+import {
+  createRowScreen,
+  highestBit,
+  subsets,
+  type RowCache,
+} from "./search-bounds";
 import type { SolverItem } from "./solver-input";
 import {
   searchPool,
@@ -55,14 +62,7 @@ export type Result = {
   visited: number;
 };
 
-const noCombination =
-  "No legal combination. Check your set requirements, pins and Exotic slots.";
-
-// A proof that the constraints cannot be met can happen before the first
-// visit. Keep that outcome distinct from validation errors on the same wire.
-export function searchBlocked(result: Result) {
-  return !!result.error && result.error !== noCombination;
-}
+export { searchBlocked } from "./search-status";
 
 type Score = Omit<Match, "ids" | "mods" | "collectionRolls"> & {
   acquisitions?: number;
@@ -92,21 +92,12 @@ function canSwapEarlier(stack: Choice[], row: Choice) {
   return false;
 }
 
-// Six stats give 64 subsets, indexed by a bit per stat. A slot may offer
-// either +10 Health or +10 Grenade, but cannot necessarily supply both.
-const subsets = STATS.reduce<number[][]>(
-  (all, _, i) => [...all, ...all.map((indices) => [...indices, i])],
-  [[]],
-);
-
-const highestBit = subsets.map((_, mask) => 31 - Math.clz32(mask));
-
 const MAX_MATCHES = 3;
 const BLOCK = 16;
 // A search heuristic only. Any positive weight gives a valid upper bound
 // because we subtract it per actual edit and refund the full edit allowance.
 const EDIT_WEIGHT = 10;
-type Plan = {
+export type Plan = RowCache & {
   matchLimit: number;
   choices: { row: Choice; next: Plan; net: number }[];
   blocks: number[][];
@@ -116,9 +107,6 @@ type Plan = {
   minMoves: number;
   maxEnergy: number | null;
   maxNet: number;
-  visits: number;
-  candidates?: Uint32Array;
-  screens?: { ceilings: Float64Array; byNeed: Map<number, Uint32Array> }[];
 };
 
 // At a given slot, the outstanding set counts and the Exotic flag determine
@@ -245,123 +233,16 @@ function losesTie(stack: Choice[], last: Match) {
   return false;
 }
 
-// A large slot can have thousands of alternatives, revisited with different
-// partial builds. Index the rows that can still supply a given number of
-// points, including the best legal suffix after each row. A bit represents
-// one row in the original order. Intersections can only discard losers.
-function createRowScreen(
-  { targets, priority, ranking = "stat" }: Draft,
-  ranked: ReturnType<typeof rankedGoals>,
-  integral: boolean,
-) {
-  let wordsLeft = 1 << 20; // At most 4 MiB of cached masks and ceilings per solve.
-  let previous: Match | undefined;
-  let requirements: { mask: number; min: number }[] = [];
-  let finalRequirements = requirements;
-  function thresholds(last: Match) {
-    const tier = ranked?.floors(last.stats, integral);
-    const floors =
-      ranked?.desired ?? targets.map((n) => (n > 0 ? n : -Infinity));
-    if (!ranked && !last.missing && ranking === "stat")
-      floors[priority] = Math.max(
-        floors[priority],
-        Math.min(200, last.stats[priority]),
-      );
-    const active =
-      tier?.active ??
-      floors.reduce((m, n, j) => (Number.isFinite(n) ? m | (1 << j) : m), 0);
-    requirements = [];
-    for (let mask = active; mask; mask = (mask - 1) & active) {
-      // Ranked maxima compete even when no positive targets are set.
-      // With many legacy targets the scorer already checks every subset.
-      if (
-        !ranked &&
-        subsets[active].length > 3 &&
-        mask !== active &&
-        subsets[mask].length > 1
-      )
-        continue;
-      let min = tier
-        ? -tier.allowed[subsets[tier.mask & mask].length]
-        : -last.missing;
-      for (const j of subsets[mask]) min += floors[j];
-      requirements.push({ mask, min });
-    }
-    // Large subsets usually reject the most rows when mods compete.
-    requirements.sort(
-      (a, b) => subsets[b.mask].length - subsets[a.mask].length,
-    );
-    // On the last slot, test only the total and the individual ranked
-    // floors. The scorer will compare each surviving row directly.
-    finalRequirements = ranked
-      ? requirements.filter(
-          ({ mask }) => mask === active || subsets[mask].length === 1,
-        )
-      : requirements;
-    previous = last;
-  }
-  // undefined means scan normally. null means no row can catch the cutoff.
-  return function screen(plan: Plan, last: Match, stats: number[]) {
-    if (plan.choices.length < 32 || ++plan.visits < 4) return;
-    if (previous !== last) thresholds(last);
-    const count = Math.ceil(plan.choices.length / 32);
-    const screens = (plan.screens ??= []);
-    let candidates: Uint32Array | undefined;
-    const finalSlot = !plan.choices[0].next.choices.length;
-    let length = count;
-    for (const { mask, min } of finalSlot ? finalRequirements : requirements) {
-      let need = min;
-      for (const i of subsets[mask]) need -= stats[i];
-      if (!Number.isSafeInteger(need)) continue;
-      if (need > plan.maxPoints[mask]) return null;
-      let index = screens[mask];
-      if (!index) {
-        // A different partial build changes the requirement, but never
-        // the most a particular choice and its legal suffix can supply.
-        const charge = 2 * plan.choices.length;
-        if (wordsLeft < charge) continue;
-        wordsLeft -= charge;
-        const ceilings = new Float64Array(plan.choices.length);
-        for (let k = 0; k < plan.choices.length; k++) {
-          const { row, next } = plan.choices[k];
-          let high = next.maxPoints[mask];
-          for (const j of subsets[mask]) high += row.stats[j];
-          ceilings[k] = high;
-        }
-        index = { ceilings, byNeed: new Map() };
-        screens[mask] = index;
-      }
-      const { byNeed, ceilings } = index;
-      let allowed = byNeed.get(need);
-      if (!allowed) {
-        // Charge a minimum even for short masks to limit map overhead.
-        const charge = Math.max(count, 24);
-        if (wordsLeft < charge) continue;
-        wordsLeft -= charge;
-        allowed = new Uint32Array(count);
-        for (let k = 0; k < ceilings.length; k++)
-          if (ceilings[k] >= need) allowed[k >>> 5] |= 1 << (k & 31);
-        byNeed.set(need, allowed);
-      }
-      if (!candidates) {
-        // Children always have a different plan, so this buffer is safe to
-        // reuse for the next partial build at the same depth.
-        candidates = plan.candidates ??= new Uint32Array(count);
-        candidates.set(allowed);
-      } else {
-        for (let j = 0; j < length; j++) candidates[j] &= allowed[j];
-      }
-      // Later intersections cannot restore rows already eliminated.
-      while (length && !candidates[length - 1]) length--;
-      if (!length) return null;
-    }
-    return candidates;
-  };
-}
+export type SearchSide = "withItem" | "without";
+export type PausedSearches = Partial<Record<SearchSide, () => Result>>;
 
-export function solve(request: SolverRequest, budgetMs = 1600): Result {
+export function solve(
+  request: SolverRequest,
+  budgetMs = 1600,
+  onPause?: (resume: () => Result) => void,
+): Result {
   const { draft } = request;
-  const start = performance.now();
+  let start = performance.now();
   const result: Result = { matches: [], complete: true, visited: 0 };
   const fail = (error: string) => ({ ...result, error });
   const error = goalError(draft);
@@ -531,13 +412,50 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
   // Only use this scratch vector during comparison. Accepted matches take
   // their own copy of the actual stats and preserve the original tiebreakers.
   const bestStats = stats.slice();
+  // Leave ample headroom for sums across all slots, subsets and offsets.
+  const exact = (n: number) => Number.isSafeInteger(n) && Math.abs(n) < 2 ** 40;
   const integral =
-    (draft.allowMods || !!ranked) &&
-    stats.every(Number.isSafeInteger) &&
-    groups.every((g) =>
-      g.rows.every((r) => r.stats.every(Number.isSafeInteger)),
-    );
+    stats.every(exact) &&
+    groups.every((g) => g.rows.every((r) => r.stats.every(exact)));
   const screen = createRowScreen(draft, ranked, integral);
+
+  // At a timeout the current node has not been scored. Visit it first
+  // next time, then the remaining siblings at each level, deepest first.
+  // Only snapshot the path on interruption. The plans, indexes and winners
+  // stay in this worker, with at most one pending range per depth.
+  let pending: (() => void)[] = [];
+  function remember(
+    left: Plan,
+    edits: number,
+    moves: number,
+    energy: number | null,
+    lowTier: number,
+    acquisitions: number,
+    from: number,
+  ) {
+    const prefix = stack.slice();
+    const totals = stats.slice();
+    pending.push(() => {
+      stack.length = 0;
+      stack.push(...prefix);
+      for (let j = 0; j < totals.length; j++) stats[j] = totals[j];
+      visit(left, edits, moves, energy, lowTier, acquisitions, from);
+    });
+  }
+  function resume(): Result {
+    start = performance.now();
+    result.complete = true;
+    const batch = pending;
+    pending = [];
+    for (let i = 0; i < batch.length; i++) {
+      batch[i]();
+      if (!result.complete) {
+        pending.push(...batch.slice(i + 1));
+        break;
+      }
+    }
+    return { ...result, matches: matches.slice() };
+  }
 
   function visit(
     left: Plan,
@@ -546,11 +464,14 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
     energy: number | null,
     lowTier: number,
     acquisitions: number,
+    from = 0,
   ) {
     if (
       (result.visited++ & 1023) === 0 &&
       performance.now() - start >= budgetMs
     ) {
+      if (onPause)
+        remember(left, edits, moves, energy, lowTier, acquisitions, from);
       result.complete = false;
       return;
     }
@@ -593,6 +514,12 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
       ranked.cannotCatch(stats, left.maxPoints, last.stats)
     )
       return;
+    // Most late branches of a wide tied-rank search die here. Do this
+    // before scoring the partial outfit and reuse the surviving bits below.
+    let cutoff = last;
+    let survivors =
+      ranked && last && !leaf ? screen(left, last, stats) : undefined;
+    if (survivors === null) return;
     let missing = 0;
     let overflow = 0;
     let mask = 0;
@@ -682,9 +609,16 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
       if (matches.length > limit) matches.pop();
       return;
     }
-    const survivors = last ? screen(left, last, stats) : undefined;
+    if (!ranked && last) survivors = screen(left, last, stats);
     if (survivors === null) return;
-    for (let k = 0; k < left.choices.length; k++) {
+    for (let k = from; k < left.choices.length; k++) {
+      // An earlier sibling can raise the bar substantially, especially
+      // when the first descent began with fewer than three distinct builds.
+      if (ranked && matches.length === limit && cutoff !== matches[limit - 1]) {
+        cutoff = matches[limit - 1];
+        survivors = screen(left, cutoff, stats);
+        if (survivors === null) return;
+      }
       if (survivors) {
         const bits = survivors[k >>> 5] & (-1 << (k & 31));
         if (!bits) {
@@ -695,6 +629,7 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
         k = (k & ~31) + 31 - Math.clz32(bits & -bits);
       }
       if (
+        !survivors &&
         ranked &&
         k % BLOCK === 0 &&
         matches.length === limit &&
@@ -742,21 +677,36 @@ export function solve(request: SolverRequest, budgetMs = 1600): Result {
       );
       stack.pop();
       for (let j = 0; j < STATS.length; j++) stats[j] -= row.stats[j];
-      if (!result.complete) break;
+      if (!result.complete) {
+        if (onPause && k + 1 < left.choices.length)
+          remember(left, edits, moves, energy, lowTier, acquisitions, k + 1);
+        break;
+      }
     }
   }
   visit(plan, 0, 0, 0, 0, 0);
+  if (!result.complete && onPause) {
+    onPause(resume);
+    return { ...result, matches: matches.slice() };
+  }
   return result;
 }
 
-export function search(req: SolverRequest) {
+export function search(req: SolverRequest, paused?: PausedSearches) {
+  const pause = (side: SearchSide) =>
+    paused
+      ? (resume: () => Result) => {
+          paused[side] = resume;
+        }
+      : undefined;
   const piece = req.items.find((i) => i.id === req.tryId);
-  if (!piece) return { withItem: solve(req) };
+  if (!piece) return { withItem: solve(req, undefined, pause("withItem")) };
   const draft = req.draft;
   const pins = draft.pins.filter((id) => id !== piece.id);
   const withItem = solve(
     { ...req, draft: { ...draft, pins: [...pins, piece.id] } },
     1100,
+    pause("withItem"),
   );
   const without = solve(
     {
@@ -765,6 +715,7 @@ export function search(req: SolverRequest) {
       draft: { ...draft, pins },
     },
     1100,
+    pause("without"),
   );
   return { withItem, without };
 }

@@ -603,3 +603,59 @@ describe("Whole armor sets", () => {
     expect(() => loadLibrary("[{}]")).toThrow();
   });
 });
+
+it("matches exhaustive six-stat scoring across legal set and Exotic suffixes", () => {
+  // Three wide slots exercise multiple bitset words, a partly filled last
+  // word, and ceilings that depend on previously selected pieces.
+  let seed = 718;
+  const next = (limit: number) => (seed = (seed * 48271) % 2147483647) % limit;
+  const slots = SLOTS.map((_, i) =>
+    Array.from({ length: i < 2 ? 1 : 33 }, (_, k) => {
+      const item = piece(i, 0, 0, i + "-" + k);
+      item.rarity = k % 7 === 1 ? "Exotic" : "Legendary";
+      item.inspector = {
+        setBonus: {
+          name: k % 3 ? "A" : "B",
+          equippedCount: 0,
+          requiredForFull: 4,
+          perks: [],
+        },
+      };
+      item.stats = item.stats.map((stat) => ({ ...stat, value: 15 + next(5) }));
+      return item;
+    }),
+  );
+  const request = req(slots.flat());
+  request.offset = [-2, 1, 0, -1, 0, 2];
+  request.draft.priorities = [1, 1, 1, 1, 1, 1];
+  request.draft.sets = { A: 2 };
+  const expected = [];
+  for (const chest of slots[2])
+    for (const legs of slots[3])
+      for (const mark of slots[4]) {
+        const gear = [slots[0][0], slots[1][0], chest, legs, mark];
+        if (
+          gear.filter((i) => i.rarity === "Exotic").length > 1 ||
+          gear.filter((i) => i.inspector?.setBonus?.name === "A").length < 2
+        )
+          continue;
+        const stats = request.offset.map((n, i) =>
+          gear.reduce((total, item) => total + item.stats[i].value, n),
+        );
+        expected.push({
+          stats,
+          ids: gear.map((i) => i.id),
+          sorted: stats.slice().sort((a, b) => a - b),
+        });
+      }
+  expected.sort((a, b) => {
+    for (let i = 0; i < 6; i++)
+      if (a.sorted[i] !== b.sorted[i]) return b.sorted[i] - a.sorted[i];
+    return a.ids.join().localeCompare(b.ids.join());
+  });
+  const result = solve(request);
+  expect(result.complete).toBe(true);
+  expect(result.matches.map(({ ids, stats }) => ({ ids, stats }))).toEqual(
+    expected.slice(0, 3).map(({ ids, stats }) => ({ ids, stats })),
+  );
+});

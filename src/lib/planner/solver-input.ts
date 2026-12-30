@@ -69,6 +69,19 @@ export function solverInput(request: Request): SolverRequest {
   // Structured clone preserves references within a message. Reuse the
   // projection of identical alternatives for this search only. A matching
   // hash alone cannot establish the item's socket state or stat changes.
+  type Reading = SolverItem["stats"][number];
+  const readings = new Map<number, Map<number, Reading>>();
+  function reading({ hash, name, value }: Reading) {
+    let values = readings.get(hash);
+    if (!values) readings.set(hash, (values = new Map()));
+    const prior = values.get(value);
+    // A mismatched name or conflicting duplicate is evidence for validation.
+    if (prior && prior.name === name && Object.is(prior.value, value))
+      return prior;
+    const next = { hash, name, value };
+    values.set(value, next);
+    return next;
+  }
   const alternatives = new Map<number, SolverPlug>();
   function reusable(p: Plug) {
     const prior = alternatives.get(p.plugHash);
@@ -90,7 +103,11 @@ export function solverInput(request: Request): SolverRequest {
   return {
     ...request,
     items: request.items.map((item) => {
-      const { state, inspector } = item;
+      // Non-armor can invalidate a duplicate ID or a pin. Keep each
+      // sighting, but only armor contributes readings, sets and mods.
+      const { state } = item;
+      const armor = item.kind === "armor";
+      const inspector = armor ? item.inspector : undefined;
       return {
         id: item.id,
         name: item.name,
@@ -113,12 +130,8 @@ export function solverInput(request: Request): SolverRequest {
           missingEquipUnlock: state.missingEquipUnlock,
           notEquippable: state.notEquippable,
         },
-        stats: item.stats.map(({ hash, name, value }) => ({
-          hash,
-          name,
-          value,
-        })),
-        inspector: {
+        stats: armor ? item.stats.map(reading) : [],
+        inspector: inspector && {
           energy: inspector?.energy,
           setBonus: inspector?.setBonus && { name: inspector.setBonus.name },
         },

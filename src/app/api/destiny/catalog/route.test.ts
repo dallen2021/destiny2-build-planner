@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as catalog from "@/lib/planner/catalog";
 import { NextRequest } from "next/server";
 import {
   catalogIndex,
@@ -113,4 +114,55 @@ describe("public catalog route", () => {
     expect(response.status).toBe(400);
     expect(cache(response)).toBe("no-store");
   });
+});
+
+it("reuses only public detail bytes with independent streams and cache policies", async () => {
+  const lookup = vi.spyOn(catalog, "catalogDetail");
+  try {
+    const first = request("hash=810474118&version=" + version);
+    first.headers.set("x-local", "one");
+    const again = request("hash=810474118");
+    expect(again.headers.has("x-local")).toBe(false);
+    expect(again.headers.get("content-type")).toBe("application/json");
+    expect(cache(again)).not.toContain("immutable");
+    expect(cache(first)).toContain("immutable");
+    expect(await first.json()).toEqual(await again.json());
+    expect(request("hash=810474118&version=old").status).toBe(409);
+    expect(lookup).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 2; i++) expect(request("hash=0").status).toBe(404);
+    expect(lookup).toHaveBeenCalledTimes(3);
+  } finally {
+    lookup.mockRestore();
+  }
+});
+
+it("evicts cold details by recency and size, and skips oversized bodies", () => {
+  const sample = catalog.catalogDetail(810474118)!;
+  const lookup = vi.spyOn(catalog, "catalogDetail");
+  const get = (id: number) => request("hash=" + (4000000000 + id));
+  try {
+    lookup.mockReturnValue({
+      ...sample,
+      item: { ...sample.item, sockets: [] },
+    });
+    for (let i = 0; i < 64; i++) get(i);
+    get(0);
+    get(64);
+    expect(lookup).toHaveBeenCalledTimes(65);
+    get(0);
+    get(1);
+    expect(lookup).toHaveBeenCalledTimes(66);
+    lookup.mockReturnValue({ ...sample, source: "x".repeat(1_100_000) });
+    get(65);
+    get(66);
+    get(65);
+    expect(lookup).toHaveBeenCalledTimes(69);
+    lookup.mockReturnValue({ ...sample, source: "x".repeat(2_100_000) });
+    expect(get(67).status).toBe(200);
+    expect(get(67).status).toBe(200);
+    get(65);
+    expect(lookup).toHaveBeenCalledTimes(71);
+  } finally {
+    lookup.mockRestore();
+  }
 });

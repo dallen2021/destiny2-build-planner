@@ -1,8 +1,9 @@
-import * as z from "zod";
+import * as z from "zod/mini";
 import { abilityWriteError } from "./abilities/records";
 import { goalError } from "./goals";
 import type { Item, LibraryEntry, Mod } from "./model";
 
+const integer = (max: number) => z.int().check(z.nonnegative(), z.maximum(max));
 const record = z.record(z.string(), z.string());
 const schema = z.array(
   z.looseObject({
@@ -13,17 +14,17 @@ const schema = z.array(
     hashes: z.record(z.string(), z.number()),
     version: z.string(),
     rules: z.number(),
-    subclass: z.string().optional(),
+    subclass: z.optional(z.string()),
     draft: z.looseObject({
       name: z.string(),
       selected: record,
       pins: z.array(z.string()),
       excluded: z.array(z.string()),
-      targets: z.array(z.number().int().min(0).max(200)).length(6),
-      priority: z.number().int().min(0).max(5),
-      priorities: z.array(z.number().int().min(0).max(6)).length(6).optional(),
-      exoticHash: z.uint32().positive().optional(),
-      ranking: z.enum(["stat", "edits", "energy"]).optional(),
+      targets: z.array(integer(200)).check(z.length(6)),
+      priority: integer(5),
+      priorities: z.optional(z.array(integer(6)).check(z.length(6))),
+      exoticHash: z.optional(z.uint32().check(z.positive())),
+      ranking: z.optional(z.enum(["stat", "edits", "energy"])),
       sets: z.record(z.string(), z.number()),
       allowMods: z.boolean(),
       mods: z.record(

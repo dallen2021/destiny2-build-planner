@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { SAMPLE } from "./sample";
 import { adjustment, baseDraft, type Item } from "./model";
-import type { Request, search } from "./search";
+import type { Request, search, SearchSide } from "./search";
 
 const hero = SAMPLE.characters[0];
 const gear = SAMPLE.items.filter(
@@ -12,7 +12,9 @@ const spare = SAMPLE.items.find((i) => i.name === "Wormhusk Crown")!;
 const rest = gear.filter((i) => i !== helmet);
 const draft = { ...baseDraft(gear, hero), targets: [0, 0, 0, 125, 0, 0] };
 const worker = {
-  onmessage: undefined as undefined | ((event: MessageEvent<Request>) => void),
+  onmessage: undefined as
+    | undefined
+    | ((event: MessageEvent<Request | { resume: SearchSide }>) => void),
   postMessage: vi.fn<(output: ReturnType<typeof search>) => void>(),
 };
 
@@ -155,4 +157,34 @@ describe("Planner worker stat coverage", () => {
       expect(withItem.visited).toBe(0);
     }
   });
+});
+
+it("continues just the selected comparison and drops old work on a new request", () => {
+  const items = [...gear, spare];
+  const options = { tryId: spare.id };
+  const expected = run(items, options);
+  const resume = (side: SearchSide) =>
+    worker.onmessage!(new MessageEvent("message", { data: { resume: side } }));
+  let now = 0;
+  const time = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => (now += 2000));
+  try {
+    const stopped = run(items, options);
+    expect(stopped.withItem.complete).toBe(false);
+    expect(stopped.without?.complete).toBe(false);
+    time.mockImplementation(() => now);
+    resume("without");
+    const next = worker.postMessage.mock.calls.at(-1)![0];
+    expect(next.without?.complete).toBe(true);
+    expect(next.without?.matches).toEqual(expected.without?.matches);
+    expect(next.withItem.complete).toBe(false);
+    resume("without");
+    expect(worker.postMessage).toHaveBeenCalledTimes(2);
+    run(gear);
+    resume("withItem");
+    expect(worker.postMessage).toHaveBeenCalledTimes(1);
+  } finally {
+    time.mockRestore();
+  }
 });

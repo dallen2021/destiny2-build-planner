@@ -9,9 +9,36 @@ import { catalogQuery } from "@/lib/planner/catalog-search";
 
 const immutable = "public, max-age=31536000, s-maxage=31536000, immutable";
 const short = "public, max-age=900, s-maxage=3600";
-// Only the public index is immutable for the lifetime of this release.
+// The public index is fixed for the lifetime of this release.
 // Each response reads its own stream from the same encoded bytes.
 const bodies: Partial<Record<"index" | "rows1", Blob>> = {};
+
+// Only serialized public definitions from this module's pinned catalog.
+// Bound both the number of entries and retained bytes per server instance.
+const details = new Map<number, Blob>();
+const maxBytes = 2 * 1024 * 1024;
+let bytes = 0;
+
+function detailBody(hash: number) {
+  const hit = details.get(hash);
+  if (hit) {
+    details.delete(hash);
+    details.set(hash, hit);
+    return hit;
+  }
+  const detail = catalogDetail(hash);
+  if (!detail) return;
+  const body = new Blob([JSON.stringify(detail)], { type: "application/json" });
+  if (body.size > maxBytes) return body;
+  for (const [key, prior] of details) {
+    if (details.size < 64 && bytes + body.size <= maxBytes) break;
+    details.delete(key);
+    bytes -= prior.size;
+  }
+  details.set(hash, body);
+  bytes += body.size;
+  return body;
+}
 
 function error(message: string, status: number) {
   return NextResponse.json(
@@ -63,9 +90,9 @@ export function GET(request: NextRequest) {
     });
   }
   if (hash !== null) {
-    const detail = catalogDetail(Number(hash));
+    const detail = detailBody(Number(hash));
     if (!detail) return error("Definition unavailable", 404);
-    return NextResponse.json(detail, {
+    return new NextResponse(detail, {
       headers: { "Cache-Control": version !== null ? immutable : short },
     });
   }

@@ -21,12 +21,9 @@ import {
   type ArmorCandidate,
 } from "@/lib/planner/armor-pool";
 import { abilitySearchStatus } from "@/lib/planner/abilities/search-status";
-import {
-  searchBlocked,
-  type Request,
-  type Result,
-  type Match,
-} from "@/lib/planner/search";
+import type { Request, Result, Match } from "@/lib/planner/search";
+// Importing the solver at runtime would also ship its search tables to the page.
+import { searchBlocked } from "@/lib/planner/search-status";
 import { solverInput } from "@/lib/planner/solver-input";
 import {
   SLOTS,
@@ -1259,15 +1256,20 @@ export function Results({
   const [error, setError] = useState(false);
   const [omit, setOmit] = useState(false);
   const [choice, choose] = useState(0);
+  const activeWorker = useRef<Worker | null>(null);
   useEffect(() => {
     const worker = new Worker(
       new URL("../../lib/planner/solver.worker.ts", import.meta.url),
       { type: "module" },
     );
+    activeWorker.current = worker;
     worker.onmessage = (e) => setOutput(e.data);
     worker.onerror = () => setError(true);
     worker.postMessage(solverInput(request));
-    return () => worker.terminate();
+    return () => {
+      activeWorker.current = null;
+      worker.terminate();
+    };
   }, [request]);
   // The search replaced what had the focus. Hand it to the best result.
   const note = useRef<HTMLDivElement>(null);
@@ -1472,6 +1474,22 @@ export function Results({
                       ? "fewest changes"
                       : priority)}
             </small>
+          )}
+          {!result.complete && !result.error && (
+            <button
+              type="button"
+              className="text-link"
+              onClick={() => {
+                if (!activeWorker.current) return;
+                choose(0);
+                setOutput(undefined);
+                activeWorker.current.postMessage({
+                  resume: omit ? "without" : "withItem",
+                });
+              }}
+            >
+              Continue search
+            </button>
           )}
         </p>
         <button className="text-link" onClick={edit}>
