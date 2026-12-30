@@ -24,7 +24,7 @@ import {
 import { ITEM_TAGS, type ItemTagMap } from "@/lib/destiny/tags";
 import { inAccount } from "./marks";
 import { usableAlternative } from "@/lib/planner/roll-validation";
-import { reviewVault } from "@/lib/destiny/vault-clean";
+import { prepareVaultReview } from "@/lib/destiny/vault-clean";
 import {
   reportedStat,
   SLOTS,
@@ -582,12 +582,16 @@ export function Inventory({
     watch.observe(search);
     return () => watch.disconnect();
   }, []);
+  const review = useMemo(
+    () => (vault ? prepareVaultReview(items, incomplete) : null),
+    [items, vault, incomplete],
+  );
   const reports = useMemo(
     () =>
-      vault
-        ? reviewVault(items, tags, protectedBy, incomplete)
+      review
+        ? review(tags, protectedBy)
         : new Map<string, { group: string; reasons: string[] }>(),
-    [items, tags, protectedBy, vault, incomplete],
+    [review, tags, protectedBy],
   );
   const copies = useMemo(() => byDefinition(items), [items]);
   const verdict = useMemo(

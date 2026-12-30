@@ -111,13 +111,14 @@ function read<T>(table: T[], index: number): T {
 
 export function decodeInventory(
   input: Inventory | EncodedInventory,
+  alternatives = new Map<NormalizedPlug, NormalizedPlug>(),
 ): Inventory {
   if (!("plugTable" in input)) return input;
   const { plugTable, items, ...rest } = input;
   // Each table entry already describes one exact variant (including flags
-  // and tuning). Keep a read-only alternative per entry within this decode.
+  // and tuning). Page-local indexes may refer to different entries, so
+  // share only by validated source object within this response.
   // Installed sockets, ordering and both per-socket arrays stay independent.
-  const alternatives: NormalizedPlug[] = [];
   return {
     ...rest,
     items: items.map((item) => {
@@ -126,9 +127,12 @@ export function decodeInventory(
         const reusablePlugs: NormalizedPlug[] = [];
         const reusablePlugHashes: number[] = [];
         for (let i = 1; i < refs.length; i++) {
-          const id = refs[i];
-          const source = read(plugTable, id);
-          const plug = (alternatives[id] ??= Object.freeze({ ...source }));
+          const source = read(plugTable, refs[i]);
+          let plug = alternatives.get(source);
+          if (!plug) {
+            plug = Object.freeze({ ...source });
+            alternatives.set(source, plug);
+          }
           reusablePlugs.push(plug);
           reusablePlugHashes.push(plug.plugHash);
         }

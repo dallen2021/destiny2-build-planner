@@ -30,6 +30,7 @@ function compare(input: Request) {
   expect(reasons(searchPool(compact).rows)).toEqual(
     reasons(armorPool(input).rows),
   );
+  expect(searchPool(compact).exotics).toEqual(armorPool(input).exotics);
   expect(search(compact)).toEqual(search(input));
 }
 
@@ -218,6 +219,7 @@ it("shares complete socket and state projections only for equivalent copies", ()
       }),
     ).items;
   const [a, b] = project({});
+  expect(a.sockets).toBe(b.sockets);
   expect(a.sockets[0]).toBe(b.sockets[0]);
   expect(a.state).toBe(b.state);
   expect(a.inspector).toBe(b.inspector);
@@ -259,4 +261,20 @@ it("shares complete socket and state projections only for equivalent copies", ()
   expect(first.state.missingEquipUnlock).not.toBe(
     last.state.missingEquipUnlock,
   );
+});
+
+it("keeps Exotic labels and omits other display data from the worker", () => {
+  const [first, second] = equipped;
+  const gear = [
+    { ...first, rarity: "Exotic" },
+    { ...second, rarity: "Legendary" },
+  ];
+  const project = () =>
+    structuredClone(solverInput({ ...request, items: gear })).items;
+  const [exotic, legendary] = project();
+  expect(exotic).toMatchObject({ name: first.name, icon: first.icon });
+  expect(legendary).not.toHaveProperty("name");
+  expect(legendary).not.toHaveProperty("icon");
+  expect(exotic.sockets).toBe(legendary.sockets);
+  expect(project()[0].sockets).not.toBe(exotic.sockets);
 });

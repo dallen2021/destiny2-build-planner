@@ -19,11 +19,16 @@ const SLACK_LEVELS = 12;
 type Screen = { bits: Uint32Array; levels: number };
 export type RowCache = {
   visits: number;
+  peakPairs?: Uint32Array | null;
   candidates?: Uint32Array;
   screens?: Screen[];
   constrained?: Float64Array;
   loss?: Float64Array;
-  reachable?: { costs: Uint8Array; distances: Uint8Array } | null;
+  reachable?: {
+    costs: Uint8Array;
+    penalty: Uint8Array;
+    distances: Uint8Array;
+  } | null;
 };
 
 // Build the nested acceptance masks in one pass over the rows. Level d
@@ -127,11 +132,11 @@ export function createRowScreen(
   // record the least six-stat total sacrificed to attain that exact value.
   // The row's loss is relative to its own legal child, so these costs add.
   // Leave unusually wide ranges to the ordinary subset screen.
-  const span = 96,
+  const span = 128,
     stride = span * STATS.length;
   function reachable(plan: Plan): RowCache["reachable"] {
     if (plan.reachable !== undefined) return plan.reachable;
-    const size = stride * (SLACK_LEVELS + 1);
+    const size = stride * (SLACK_LEVELS + 2);
     if (
       wordsLeft < size / 4 ||
       STATS.some((_, i) => plan.maxPoints[1 << i] - plan.minStats[i] >= span)
@@ -173,9 +178,73 @@ export function createRowScreen(
           distances[d * stride + j] = distance;
         }
       }
-    return (plan.reachable = { costs, distances });
+    // At each floor store the least loss plus overshoot. Lowering the
+    // floor one point admits a new exact value and adds one to the
+    // overshoot of every previously admissible value.
+    const penalty = new Uint8Array(stride);
+    for (let i = 0; i < stride; i += span) {
+      let loss = 255;
+      for (let j = i; j < i + span; j++) {
+        loss = Math.min(loss + 1, 255, costs[j]);
+        penalty[j] = loss;
+      }
+    }
+    return (plan.reachable = { costs, distances, penalty });
   }
 
+  // When the cutoff needs every remaining point, each row must hit its
+  // own legal maximum total. A pair of such rows still has to supply all
+  // six stats together. Index their sums with a bounded Bloom filter.
+  // The signature is additive modulo 2^32, so sum and difference queries
+  // use the same bits. Collisions can only keep an extra branch alive.
+  const pairBits = 20;
+  const words = 1 << (pairBits - 5);
+  const bitMask = words * 32 - 1;
+  function signature(vector: number[]) {
+    let code = 0;
+    for (const n of vector) code = (Math.imul(code, 1009) + n) | 0;
+    return code;
+  }
+  function peak(plan: Plan) {
+    const keys: number[] = [];
+    for (const { row } of plan.choices) {
+      let total = 0;
+      for (const n of row.stats) total += n;
+      if (total === plan.maxPoints[ALL]) keys.push(signature(row.stats));
+    }
+    return keys;
+  }
+  // Only build this on the final two slots. Bound both table space and
+  // construction work. A missing table leaves ordinary pruning in place.
+  function peakPairs(plan: Plan) {
+    if (wordsLeft < words) return null;
+    const children = new Map<Plan, number[]>();
+    const bits = new Uint32Array(words);
+    let remaining = 500_000;
+    for (const { row, next } of plan.choices) {
+      let total = next.maxPoints[ALL];
+      for (const n of row.stats) total += n;
+      if (total !== plan.maxPoints[ALL]) continue;
+      let keys = children.get(next);
+      if (!keys) {
+        keys = peak(next);
+        children.set(next, keys);
+      }
+      remaining -= keys.length;
+      if (remaining < 0) return null;
+      const code = signature(row.stats);
+      for (const key of keys) {
+        const sum = (code + key) | 0;
+        const a = sum & bitMask,
+          b = sum >>> (32 - pairBits);
+        bits[a >>> 5] |= 1 << (a & 31);
+        bits[b >>> 5] |= 1 << (b & 31);
+      }
+    }
+    wordsLeft -= words;
+    return bits;
+  }
+  const targetsAtPeak: number[] = [];
   let minTotal: number | undefined;
   const minimum = new Float64Array(STATS.length),
     otherMinimum = new Float64Array(STATS.length);
@@ -188,21 +257,47 @@ export function createRowScreen(
     if (slack >= SLACK_LEVELS) return true;
     const index = reachable(plan);
     if (!index) return true;
-    // Allow each stat the entire slack independently. Even this optimistic
-    // combination has to fit the total and leave room for the other five.
-    let left = total;
+    // Meeting one floor can force us to lose total points or overshoot
+    // that floor. Both leave less room for the other five stats. Charge
+    // only the largest unavoidable loss because the same roll can cause
+    // several penalties. Never charge the overshoot twice.
+    let left = total,
+      loss = 0;
     for (let i = 0; i < STATS.length; i++) {
       const high = stats[i] + row[i] + plan.maxPoints[1 << i];
       const gap = high - minimum[i];
       if (gap < 0) return false;
-      const distance =
-        index.distances[slack * stride + i * span + Math.min(gap, span - 1)];
+      const capped = Math.min(gap, span - 1);
+      const at = i * span + capped;
+      const distance = index.distances[slack * stride + at];
       if (distance === 255) return false;
       const low = high - distance;
-      if (low + otherMinimum[i] > total) return false;
+      const cost = high - capped + index.penalty[at];
+      loss = Math.max(loss, cost - low);
+      if (cost + otherMinimum[i] > total || loss > slack) return false;
       left -= low;
     }
-    return left >= 0;
+    left -= loss;
+    if (left < 0) return false;
+    if (plan.remaining === 2 && slack === 0 && targetsAtPeak.length) {
+      if (plan.peakPairs === undefined) plan.peakPairs = peakPairs(plan);
+      const bits = plan.peakPairs;
+      if (bits) {
+        const used = signature(stats) + signature(row);
+        for (const target of targetsAtPeak) {
+          const sum = (target - used) | 0;
+          const a = sum & bitMask,
+            b = sum >>> (32 - pairBits);
+          if (
+            bits[a >>> 5] & (1 << (a & 31)) &&
+            bits[b >>> 5] & (1 << (b & 31))
+          )
+            return true;
+        }
+        return false;
+      }
+    }
+    return true;
   }
   let previous: Match | undefined;
   let requirements: { mask: number; min: number }[] = [];
@@ -252,13 +347,27 @@ export function createRowScreen(
         )
       : requirements;
     minTotal = undefined;
+    targetsAtPeak.length = 0;
     if (ranked && requirements.length === ALL) {
-      minTotal = requirements[0].min;
+      const total = requirements[0].min;
+      minTotal = total;
       for (const { mask, min } of requirements) {
         if (subsets[mask].length === 1) minimum[highestBit[mask]] = min;
         if (subsets[mask].length === STATS.length - 1)
           otherMinimum[highestBit[ALL ^ mask]] = min;
       }
+      // With zero slack the final total must be minTotal. Subtract the
+      // other five floors to cap each individual stat. If the caps add
+      // up to one point too many, exactly one stat must give up a point.
+      const caps = STATS.map((_, i) => total - otherMinimum[i]);
+      const extra = caps.reduce((a, b) => a + b, 0) - minTotal;
+      if (extra === 0) targetsAtPeak.push(signature(caps));
+      if (extra === 1)
+        for (let i = 0; i < caps.length; i++) {
+          caps[i]--;
+          targetsAtPeak.push(signature(caps));
+          caps[i]++;
+        }
     }
     previous = last;
   }
@@ -270,7 +379,7 @@ export function createRowScreen(
     const count = Math.ceil(plan.choices.length / 32);
     const screens = (plan.screens ??= []);
     let candidates: Uint32Array | undefined;
-    const finalSlot = !plan.choices[0].next.choices.length;
+    const finalSlot = plan.remaining === 1;
     const tests = finalSlot ? finalRequirements : requirements;
     const full = tests.length === ALL;
     let loss: Float64Array | undefined;
@@ -292,8 +401,13 @@ export function createRowScreen(
         at = slack * WIDTH;
       }
     }
+    // On the penultimate slot the per-value test on the last slot
+    // handles tight budgets cheaply. Test the total, six individual
+    // floors and six complements first and skip wider intersections.
+    const narrow = full && loss && plan.remaining === 2;
+    const end = narrow ? 1 + 2 * STATS.length : tests.length;
     let length = count;
-    for (let t = 0; t < tests.length; t++) {
+    for (let t = 0; t < end; t++) {
       const { mask, min } = tests[t];
       let need = min;
       if (full) need -= sums[mask & 7] + sums[mask & 56];

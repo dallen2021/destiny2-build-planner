@@ -1,5 +1,54 @@
 # Performance scorecard
 
+## Round 3 · Larger vaults
+
+**39 wins in 39 six-stat searches.** Against [Round 2 on dev](https://github.com/dallen2021/destiny2-build-planner/tree/e89f2cf92b44749f10855d2d2c1524ec8a725bed), the solver visited **1,875,772** states, down from **3,524,287** (46.8%). The same 117 builds won in the same order, including exact copies, mods, moves, edits and remaining energy. These are synthetic stress tests. The number of armor pieces describes the input, independent of in-game vault capacity.
+
+### Six-stat challenge
+
+| Armor pieces | Searches | Round 2 visits | Round 3 visits | Reduction |
+| --- | ---: | ---: | ---: | ---: |
+| 50 to 500, original matrix | 24 | 1,666,308 | 1,013,782 | 39.2% |
+| 600 | 4 | 289,752 | 179,303 | 38.1% |
+| 800 | 4 | 379,024 | 227,722 | 39.9% |
+| 1,000 | 4 | 282,251 | 147,872 | 47.6% |
+| 220, equal totals | 1 | 91,843 | 22,781 | 75.2% |
+| 300, equal totals | 1 | 231,034 | 63,473 | 72.5% |
+| 400, equal totals | 1 | 584,075 | 220,839 | 62.2% |
+
+The twelve larger inventories took **41.7% fewer visits** in aggregate. The original 24 now cost 94.2% fewer visits than before Round 1. The separate 180-piece equal-total bonus fell from 61,834 to 27,354 visits. That case has its own test and is outside the 39 above.
+
+The 400-piece tie took more work than the four 1,000-piece runs combined. Equal totals make it harder to rule out competing rolls. The solver now accounts for both overshoot and lost points in the final three slots. With exactly two slots left and no points to spare, it can also reject impossible pairs. The [optimizer notes](armor-optimizer.md#search-performance-and-verification) describe when these checks apply and how the solver falls back.
+
+In three alternating local Node 22 runs per version, median time for seed 711 fell from 1,251 to 939 ms at 800 pieces, from 755 to 606 ms at 1,000 pieces and from 7,096 to 2,471 ms at 400 equal-total pieces. These runs included input projection and a complete solve after one warmup. Machine load varied, especially for the longest run. The score uses deterministic visits. Demanding searches may still need **Continue search**.
+
+### Other objectives and tradeoffs
+
+| Measurement | Round 2 | Round 3 | Check |
+| --- | ---: | ---: | --- |
+| Worker message for 500 armor pieces | 193,123 bytes | 144,242 bytes | All identities retained, Exotic labels and insertion rights preserved |
+| Worker message for 1,000 armor pieces | 379,180 bytes | 281,418 bytes | Same seed 711, mods enabled and six equal ranks |
+| Distinct reusable plug objects in a paged 960-item refresh | 389 | 35 | Same 10,328 positions across 15 pages, independent lists and per-copy flags |
+| Armor stat reads for 1,000 items when tags or draft protection change | 1,000 | 0 | Initial assessment still checks all 1,000. A fresh inventory or completeness change invalidates the assessment |
+| Planner entry, gzip | 416,570 bytes | 416,819 bytes | Increased by 249 bytes |
+| Optimizer worker with bootstrap, gzip | 16,560 bytes | 17,024 bytes | Increased by 464 bytes, within the 21,000-byte budget |
+
+The first two rows measure local messages using V8 serialization after structured clone. The last two measure script downloads. The page decoder shares frozen alternatives only across pages decoded from the same response. Reused pages keep their previous objects. Vault Clean still checks current tags and build protections each time. In a separate comparison, 250 reports over 1,000 synthetic rows each matched the prior groups and ordered reasons, including incomplete data and conflicting IDs.
+
+### Replay Round 3
+
+Run under Node 22 from the repository root.
+
+```sh
+PLANNER_SCORECARD=1 npm test -- src/lib/planner/performance.test.ts --reporter=verbose
+npm test -- src/lib/planner/solver-input.test.ts src/lib/destiny/reconcile-inventory.test.ts src/lib/destiny/vault-clean.test.ts
+npm run build
+```
+
+- The first replay preserves the Round 1 digest. The second checks all 45 new ordered results against Round 2. It uses 120, 160 and 200 pieces per slot with seeds 711, 397, 42 and 999, followed by 44, 60 and 80 equal-total rolls per slot with seed 711. Each equal-total roll shuffles 28, 23, 16, 6, 5 and 5.
+- The regular suite checks the 1,000-piece result directly and bounds the work for both the old and new fixtures. The replay allows extra time to prove each result. The interactive limits remain 1,600 ms per search slice and 1,100 ms per trial side.
+- For the paged decoder, use the Round 2 sample fixture below with a cold v3 response from `inventoryPages(data, null, true)`. JSON round-trip the response and count distinct references across all reusable plug lists after `reconcileInventory`. The Round 2 single-response measurement used the unpaged compact format.
+
 ## Round 2 · Equal-total armor and inventory refreshes
 
 **8 objectives cleared** against [Round 1 on dev](https://github.com/dallen2021/destiny2-build-planner/tree/b926079ce2c222d2f40ff4bdc4a11d880568609f). Each objective scores once. Several rows below show different checks of the same objective. These are synthetic inventories and public catalog records.
@@ -44,7 +93,7 @@ npm run build
 - The opt-in test prints visits and structured-clone message sizes for all 24 fixtures and checks a digest of the 72 reference matches. The normal test run includes the equal-total bonus and separate visit limits for 50, 250 and 500 pieces. The worker budget is now 55,000 bytes raw and 21,000 bytes gzip. The digest covers the serialized matches in fixture order, excluding visit counts and timings.
 - The 500-piece message uses seed 711. The original Round 1 message fixture allowed mods and left the ranks unset. That same fixture fell from 363,497 to 193,082 bytes. Adding the six equal ranks used by the replay adds 41 bytes to both measurements.
 - The scale check uses one stat group with 19 offset display curves, 960 distinct IDs and no installed sockets. Repeated copies can reuse labels and scales only within one refresh, item kind and stat group. Weapon investment breakdowns are a separate pass.
-- The decoder check repeats sample weapons and armor with sockets in sample order to 960 items, assigns distinct IDs, points the perk view at the first socket and clears masterwork and ornament aliases. Encode and JSON round-trip one compact response, decode it, then count distinct object references in all reusable plug lists. Paged responses share alternatives within each decoded page.
+- The decoder check repeats sample weapons and armor with sockets in sample order to 960 items, assigns distinct IDs, points the perk view at the first socket and clears masterwork and ornament aliases. Encode and JSON round-trip one compact response, decode it, then count distinct object references in all reusable plug lists. In Round 2, paged responses shared alternatives within each decoded page.
 - The Database check uses the packed catalog, a 40-row page and all prefixes of `hand cannon` with weapon filters `Rapid Hit` and `Explosive Payload`. Count each row entering the search loop. Round 1 scanned all 8,237 rows for each of 11 keystrokes. The browser now starts with 2,208 weapons and then scans the full previous match set each time, including off-page matches. The server scans 24,288 rows for this sequence. Only the browser keeps the previous match set. Changed fields, shorter terms and broader filters can require a fresh scan.
 
 ## Round 1 · Six-stat armor search

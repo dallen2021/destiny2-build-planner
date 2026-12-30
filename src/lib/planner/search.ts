@@ -98,6 +98,7 @@ const BLOCK = 16;
 // because we subtract it per actual edit and refund the full edit allowance.
 const EDIT_WEIGHT = 10;
 export type Plan = RowCache & {
+  remaining: number;
   matchLimit: number;
   choices: { row: Choice; next: Plan; net: number }[];
   blocks: number[][];
@@ -127,6 +128,7 @@ function buildPlan(
   // the child plan has returned, so all depths can share it.
   const sums = new Float64Array(subsets.length);
   const end: Plan = {
+    remaining: 0,
     visits: 0,
     matchLimit: 1,
     blocks: [],
@@ -148,6 +150,7 @@ function buildPlan(
     if (cached !== undefined) return cached;
 
     const plan: Plan = {
+      remaining: groups.length - depth,
       visits: 0,
       matchLimit: 0,
       blocks: [],
@@ -666,12 +669,12 @@ export function solve(
       }
       if (integral && row.effect && canSwapEarlier(stack, row)) continue;
       // The current screen established the ranked floors. Check discrete
-      // roll values on the final two slots before descending into them.
+      // roll values on the final three slots before descending into them.
       if (
         survivors &&
         ranked &&
-        stack.length >= SLOTS.length - 3 &&
-        next.choices.length &&
+        next.remaining > 0 &&
+        next.remaining <= 3 &&
         !canComplete(next, stats, row.stats)
       )
         continue;

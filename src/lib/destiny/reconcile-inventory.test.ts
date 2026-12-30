@@ -255,3 +255,31 @@ it("never borrows independently indexed pages or tables from an incompatible ref
   broken.pagePlugs[0][0] = 999999;
   expect(() => reconcileInventory(broken)).toThrow(/Incomplete/);
 });
+
+it("shares exact alternatives across pages even when local plug numbers collide", async () => {
+  const data = fixture();
+  const socket = data.items[0].sockets.findIndex(
+    (s) => s.reusablePlugs.length > 0,
+  );
+  expect(socket).toBeGreaterThanOrEqual(0);
+  const changed = structuredClone(data.items[pageSize]);
+  const variant = changed.sockets[socket].reusablePlugs[0];
+  variant.canInsert = !variant.canInsert;
+  data.items[pageSize] = changed;
+  for (const independent of [false, true]) {
+    const response = await wire(data, undefined, independent);
+    const { items } = reconcileInventory(response).data;
+    const choices = (i: number) => items[i].sockets[socket].reusablePlugs;
+    expect(choices(0)[0]).toBe(choices(pageSize * 2)[0]);
+    expect(choices(0)[0]).toBe(choices(pageSize + 1)[0]);
+    expect(choices(0)).not.toBe(choices(pageSize * 2));
+    expect(choices(pageSize)[0]).toEqual(json(variant));
+    expect(choices(pageSize)[0]).not.toBe(choices(0)[0]);
+    expect(choices(pageSize)[0].canInsert).not.toBe(choices(0)[0].canInsert);
+    expect(Object.isFrozen(choices(0)[0])).toBe(true);
+    expect(
+      reconcileInventory(response).data.items[0].sockets[socket]
+        .reusablePlugs[0],
+    ).not.toBe(choices(0)[0]);
+  }
+});
