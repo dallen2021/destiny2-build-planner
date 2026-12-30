@@ -18,11 +18,13 @@
 
 **Bonus challenge cleared.** The 180-piece equal-total fixture went from 1,515,403 visits to **61,834** (95.9% fewer). The local Chromium production build previously needed four continuations at 1,366 px and three at 320 px. Both finished in one search this round. This extra case is outside the 24 above. The interactive time limits are unchanged. Elapsed times and interruptions still depend on device speed and the vault.
 
+In a separate stress test with 44 equal-total pieces per slot, the production build completed after two continuations on desktop and three at 320 px while the test suite was running. All eight cold worker comparisons run separately from the suite finished in one slice with the same results as Round 1.
+
 ### Other objectives
 
 | Objective | Round 1 | Round 2 | Verification |
 | --- | ---: | ---: | --- |
-| Send a 500-piece search to the worker | 363,497 bytes | 193,082 bytes | Per-copy socket order, restrictions, set names and energy checked after structured clone |
+| Send a six-rank 500-piece search to the worker | 363,538 bytes | 193,123 bytes | Per-copy socket order, restrictions, set names and energy checked after structured clone |
 | Read display scales for 960 weapons with 19 stats each | 18,240 lookups | 19 lookups | Identical serialized inventory, separate values for each copy |
 | Expand repeated plug alternatives | 10,328 objects | 35 objects | Same 10,328 positions, with independent arrays and frozen alternatives for each identical table entry |
 | Narrow Database searches while typing | 90,607 rows scanned | 2,421 rows scanned | Same counts, order and page contents, including 1,000 mixed queries |
@@ -34,12 +36,13 @@
 Run the following under Node 22.
 
 ```sh
-PLANNER_SCORECARD=1 npm test -- src/lib/planner/performance.test.ts
+PLANNER_SCORECARD=1 npm test -- src/lib/planner/performance.test.ts --reporter=verbose
 npm test -- src/lib/destiny/planner-inventory.test.ts src/lib/destiny/inventory-wire.test.ts src/lib/planner/catalog-wire.test.ts src/lib/planner/weapon-preview.test.ts src/lib/planner/record-validation.test.ts
 npm run build
 ```
 
 - The opt-in test prints visits and structured-clone message sizes for all 24 fixtures and checks a digest of the 72 reference matches. The normal test run includes the equal-total bonus and separate visit limits for 50, 250 and 500 pieces. The worker budget is now 55,000 bytes raw and 21,000 bytes gzip. The digest covers the serialized matches in fixture order, excluding visit counts and timings.
+- The 500-piece message uses seed 711. The original Round 1 message fixture allowed mods and left the ranks unset. That same fixture fell from 363,497 to 193,082 bytes. Adding the six equal ranks used by the replay adds 41 bytes to both measurements.
 - The scale check uses one stat group with 19 offset display curves, 960 distinct IDs and no installed sockets. Repeated copies can reuse labels and scales only within one refresh, item kind and stat group. Weapon investment breakdowns are a separate pass.
 - The decoder check repeats sample weapons and armor with sockets in sample order to 960 items, assigns distinct IDs, points the perk view at the first socket and clears masterwork and ornament aliases. Encode and JSON round-trip one compact response, decode it, then count distinct object references in all reusable plug lists. Paged responses share alternatives within each decoded page.
 - The Database check uses the packed catalog, a 40-row page and all prefixes of `hand cannon` with weapon filters `Rapid Hit` and `Explosive Payload`. Count each row entering the search loop. Round 1 scanned all 8,237 rows for each of 11 keystrokes. The browser now starts with 2,208 weapons and then scans the full previous match set each time, including off-page matches. The server scans 24,288 rows for this sequence. Only the browser keeps the previous match set. Changed fields, shorter terms and broader filters can require a fresh scan.
