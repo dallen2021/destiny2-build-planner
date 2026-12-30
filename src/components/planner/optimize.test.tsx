@@ -243,13 +243,30 @@ describe("results", () => {
   const results = (
     change: Partial<Parameters<typeof Results>[0]> = {},
     matches?: Match[],
+    paused?: (message: unknown) => void,
   ) => {
+    let finished: ReturnType<typeof search>;
     vi.stubGlobal(
       "Worker",
       class {
         onmessage?: (e: { data: unknown }) => void;
-        postMessage(request: Request) {
-          const { withItem } = search(request);
+        postMessage(request: Request | { resume: string }) {
+          if ("resume" in request) {
+            paused?.(request);
+            this.onmessage?.({ data: finished });
+            return;
+          }
+          finished = search(request);
+          if (paused && finished.without) {
+            this.onmessage?.({
+              data: {
+                ...finished,
+                without: { ...finished.without, complete: false },
+              },
+            });
+            return;
+          }
+          const { withItem } = finished;
           this.onmessage?.({
             data: { withItem: matches ? { ...withItem, matches } : withItem },
           });
@@ -301,6 +318,35 @@ describe("results", () => {
     pieces: worn.map((i) => (i === old ? copy : i)),
   });
   const row = (kind: string) => text(`.trade [data-kind="${kind}"]`);
+
+  it("offers continuation only for the unfinished side and returns to its results", async () => {
+    const post = vi.fn();
+    const apply = vi.fn();
+    await results(
+      { request: { ...ask(draft), tryId: worn[0].id }, apply },
+      undefined,
+      post,
+    );
+    const continueButton = () =>
+      [...document.querySelectorAll("button")].find(
+        (b) => b.textContent === "Continue search",
+      );
+    expect(continueButton()).toBeUndefined();
+    const without =
+      document.querySelectorAll<HTMLButtonElement>(".options button")[1];
+    await act(async () => without.click());
+    expect(text(".result-note")).toContain("Time limit reached");
+    await act(async () => continueButton()!.click());
+    expect(post).toHaveBeenCalledWith({ resume: "without" });
+    expect(
+      document
+        .querySelectorAll(".options button")[1]
+        ?.getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(continueButton()).toBeUndefined();
+    expect(text(".result-note")).toContain("Every combination checked");
+    expect(apply).not.toHaveBeenCalled();
+  });
 
   it("tells options apart and sums up the trade before the table", async () => {
     await results();

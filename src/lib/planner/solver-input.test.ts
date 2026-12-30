@@ -148,3 +148,46 @@ it("compares all result inputs and displayed gear, skipping unchanged rows", () 
     }),
   ).toBe(false);
 });
+
+it("shares identical readings within one message and preserves conflicts", () => {
+  const first = equipped[0].stats[0];
+  const item = {
+    ...equipped[0],
+    stats: [
+      first,
+      { ...first },
+      { ...first, name: "other" },
+      { ...first, value: first.value + 1 },
+      { ...first, hash: first.hash + 1 },
+    ],
+  };
+  const project = () =>
+    solverInput({ ...request, items: [item] }).items[0].stats;
+  const rows = project();
+  const [a, b, ...different] = structuredClone(rows);
+  expect(b).toBe(a);
+  for (const row of different) expect(row).not.toBe(a);
+  expect(rows).toEqual(
+    item.stats.map(({ hash, name, value }) => ({ hash, name, value })),
+  );
+  expect(project()[0]).not.toBe(rows[0]);
+});
+
+it("keeps conflicting weapon sightings without copying weapon rolls", () => {
+  const item = equipped[0];
+  const weapon = { ...item, kind: "weapon" as const };
+  const input = {
+    ...request,
+    items: [...items, weapon],
+    draft: { ...request.draft, pins: [item.id], allowMods: true },
+  };
+  const compact = solverInput(input);
+  expect(compact.items.at(-1)).toMatchObject({
+    kind: "weapon",
+    id: item.id,
+    stats: [],
+    sockets: [],
+  });
+  expect(search(compact).withItem.error).toMatch(/pinned/i);
+  compare(input);
+});

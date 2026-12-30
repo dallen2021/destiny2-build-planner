@@ -1,6 +1,6 @@
 import { serialize } from "node:v8";
 import { gzipSync } from "node:zlib";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { catalogIndexBody } from "./catalog";
 import { SAMPLE } from "./sample";
 import { baseDraft, SLOTS, STATS, type Item } from "./model";
@@ -132,7 +132,7 @@ it("proves the top three on the 250-piece six-stat fixture", () => {
   request.draft.priorities = STATS.map(() => 1);
   const result = solve(solverInput(request), 30_000);
   expect(result.complete).toBe(true);
-  expect(result.visited).toBeLessThan(200_000);
+  expect(result.visited).toBeLessThan(90_000);
   expect(
     result.matches.map((m) => [m.stats, m.edits, m.moves, m.energy]),
   ).toEqual([
@@ -140,4 +140,62 @@ it("proves the top three on the 250-piece six-stat fixture", () => {
     [[86, 85, 84, 83, 85, 84], 10, 5, 5],
     [[83, 84, 84, 86, 87, 84], 10, 5, 8],
   ]);
+}, 30_000);
+
+it("proves all three six-stat builds in a 500-piece Vault", () => {
+  const request = vault(100);
+  request.draft.priorities = STATS.map(() => 1);
+  const projected = solverInput(request);
+  expect(serialize(structuredClone(projected)).length).toBeLessThan(400_000);
+  // 2,715,754 visits on the previous solver. The IDs and score components
+  // below come from that completed reference run, with its time limit raised.
+  const result = solve(projected, 30_000);
+  expect(result.complete).toBe(true);
+  expect(result.visited).toBeLessThan(400_000);
+  expect(
+    result.matches.map(({ ids, stats, edits, moves, energy }) => [
+      ids.map((id) => Number(BigInt(id) - 6000000000000000000n)),
+      stats,
+      edits,
+      moves,
+      energy,
+    ]),
+  ).toEqual([
+    [[13, 484, 164, 339, 291], [85, 87, 86, 84, 86, 85], 10, 5, 7],
+    [[23, 437, 164, 339, 291], [85, 86, 86, 84, 86, 85], 10, 5, 8],
+    [[13, 484, 134, 321, 207], [85, 85, 85, 85, 85, 84], 10, 5, 3],
+  ]);
+}, 30_000);
+
+it("resumes repeatedly without replaying finished branches or replacing earlier snapshots", () => {
+  const request = vault(10);
+  request.draft.priorities = STATS.map(() => 1);
+  const input = solverInput(request);
+  const reference = solve(input, 30_000);
+  expect(reference.complete).toBe(true);
+  let clock = 0;
+  let resume: (() => ReturnType<typeof solve>) | undefined;
+  const time = vi.spyOn(performance, "now").mockImplementation(() => clock++);
+  try {
+    // Interrupt after a few clock checks, irrespective of CPU speed.
+    const first = solve(input, 3, (run) => {
+      resume = run;
+    });
+    const snapshot = structuredClone(first);
+    expect(first.complete).toBe(false);
+    let result = first,
+      pauses = 0;
+    while (!result.complete && pauses++ < 25) {
+      const earlier = result.visited;
+      result = resume!();
+      expect(result.visited).toBeGreaterThan(earlier);
+    }
+    expect(first).toEqual(snapshot);
+    expect(pauses).toBeGreaterThan(2);
+    expect(result.complete).toBe(true);
+    expect(result.visited).toBeLessThan(reference.visited * 1.05);
+    expect(result.matches).toEqual(reference.matches);
+  } finally {
+    time.mockRestore();
+  }
 }, 30_000);
