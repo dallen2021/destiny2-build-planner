@@ -3,7 +3,12 @@ import type {
   NormalizedDestinyItem as Item,
 } from "./inventory";
 import { indexItemCopies } from "./item-copies";
-import { reachableForPlan, SLOTS, WEAPONS } from "../planner/model";
+import {
+  planningEquipFlags,
+  reachableForPlan,
+  SLOTS,
+  WEAPONS,
+} from "../planner/model";
 
 const slots = [...WEAPONS, ...SLOTS];
 
@@ -17,12 +22,10 @@ function wearable(i: Item, c: CharacterSummary) {
   if (i.isEquipped && i.characterId === c.id) return true;
   if (s.notEquippable || s.missingEquipUnlock) return false;
   if (!reachableForPlan(i, c.id)) return false;
-  const flags = s.cannotEquipReason ?? 0;
+  const flags = planningEquipFlags(i);
   return (
     s.canEquip ||
-    (Number.isSafeInteger(flags) &&
-      flags >= 0 &&
-      flags <= 255 &&
+    (flags !== null &&
       !(flags & ~(2 | 128)) &&
       (!(flags & 2) || i.rarity === "Exotic") &&
       (flags !== 0 || i.location === "vault" || i.location === "postmaster"))
@@ -91,6 +94,7 @@ function collect(
       !i.itemInstanceId ||
       i.itemInstanceId === "0" ||
       copies.get(i.itemInstanceId) !== i ||
+      i.state.isWrapper ||
       i.location === "catalog" ||
       i.location === "account" ||
       !Number.isSafeInteger(i.power) ||

@@ -28,6 +28,12 @@ type AbilityPlan = {
 
 Pass the guardian's `characterClass`, only the draft's selected `gear: Item[]`, and `mods: draft.mods`. Optional `equipped: {item, manifestVersion}` must refer to the original same-character subclass item from the same inventory refresh. The engine recognizes choices already installed in a visible, enabled socket even after the alternative disappears from the pool. Supply `artifactPoints` as the **total** simulated budget, or pass validated `artifactProgress` from the adapter below. Progress takes precedence. A missing budget stays unknown.
 
+### Reading empty sockets
+
+An equipped aspect or fragment socket can contain an empty plug outside its reusable choices. The catalog generator checks the socket type’s category whitelist for inert empty placeholders without perks, traits, energy or investments. For example, Stormcaller permits Arc (1826298670 and 3363787531) and shared (3251563851) empty fragment plugs. These hashes never become selectable abilities.
+
+Only enabled, legal choices contribute to the equipped plan. A missing socket or inactive known fragment can occupy a spare position once all fragment points are accounted for. Unknown plugs, duplicates, excess active fragments and missing readings within usable capacity still block the stat comparison. The editor identifies the affected socket when available.
+
 ## Persistence and search handoff
 
 Use the following calls from the lazy editor. The lightweight storage helpers are also available from `@/lib/planner/abilities/records` without loading the catalog.

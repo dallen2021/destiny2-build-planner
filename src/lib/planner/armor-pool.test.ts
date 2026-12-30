@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   armorPool,
+  searchPool,
   resolveArmorMatch,
   collectionKey,
   type CollectionRoll,
@@ -17,6 +18,7 @@ import {
 } from "./model";
 import { checkBuildSave, loadLibrary, sameDraft, snapshot } from "./library";
 import { solve, search, type Request } from "./search";
+import { solverInput } from "./solver-input";
 import { SAMPLE } from "./sample";
 
 const hero = SAMPLE.characters[0];
@@ -220,10 +222,15 @@ describe("Armor objectives", () => {
   });
 });
 describe("Candidate sources and constraints", () => {
-  it.each([undefined, 0, 128])(
+  it.each([undefined, 0, 128, 16, 16 | 128])(
     "plans Vault armor without a Guardian-specific equip verdict (%s)",
     (cannotEquipReason) => {
-      const state = { ...worn[3].state, canEquip: false, cannotEquipReason };
+      const state = {
+        ...worn[3].state,
+        canEquip: false,
+        cannotEquipReason,
+        isWrapper: false,
+      };
       const boots = piece(3, "vault-boots", [35, 30, 25], {
         ...vault,
         state,
@@ -243,12 +250,51 @@ describe("Candidate sources and constraints", () => {
       r.draft.pins = [cloak.id];
       const best = solve(r).matches[0];
       expect(best.ids).toEqual(expect.arrayContaining([boots.id, cloak.id]));
+      expect(solve(structuredClone(solverInput(r))).matches[0]).toEqual(best);
       expect(
         resolveArmorMatch(r, best, armorBaseline(hero, r.items))?.owned,
       ).toContain(boots);
       expect(boots.state.canEquip).toBe(false);
     },
   );
+  it("keeps wrappers, ambiguous and mixed restrictions out of the worker and draft", () => {
+    const state = {
+      ...worn[0].state,
+      canEquip: false,
+      cannotEquipReason: 16,
+      isWrapper: false,
+    };
+    const invalid = [
+      ...[1, 2, 4, 8, 32, 64, 256, 2 ** 32].map((flag) =>
+        piece(0, "conflict-" + flag, [90], {
+          ...vault,
+          state: { ...state, cannotEquipReason: 16 + flag },
+        }),
+      ),
+      piece(0, "wrapped", [90], {
+        ...vault,
+        state: { ...state, isWrapper: true },
+      }),
+      piece(0, "no-field", [90], {
+        ...vault,
+        state: { ...state, isWrapper: undefined },
+      }),
+      piece(0, "bag", [90], { location: "carried", isEquipped: false, state }),
+    ];
+    const r = req(...invalid);
+    const worker = solverInput(r);
+    expect(
+      searchPool(worker)
+        .rows.slice(5)
+        .every((row) => row.reason === "unavailable"),
+    ).toBe(true);
+    expect(solve(worker).matches[0].ids[0]).toBe(worn[0].id);
+    for (const copy of invalid)
+      expect(swapIssue(copy, [], r.cls, r.draft, hero.id)).toMatch(
+        /Unavailable/,
+      );
+  });
+
   it("respects permanent transfer restrictions even for another Guardian of the same class", () => {
     const bound = piece(0, "bound", [90, 90, 90], {
       isEquipped: false,

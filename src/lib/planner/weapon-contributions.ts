@@ -116,6 +116,12 @@ export function weaponContributions(
   for (const plug of active) {
     const target = eligible && mw[0] === plug;
     const intrinsic = (crafted || adept) && frame === plug;
+    // Installed Adept mods mark even the standard +10 as conditional.
+    // Resolve that requirement independently of the frame's bonus.
+    const adeptMod =
+      state.adept &&
+      plug.def.isAdept === true &&
+      plug.def.plug?.plugCategoryIdentifier === "v400.weapon.mod_guns";
     // Enhancement progress contains conditional placeholders for every
     // possible masterwork. Only the installed frame specifies which apply.
     if (enhancementPlugs.has(plug.socket.plugHash)) continue;
@@ -125,6 +131,7 @@ export function weaponContributions(
       if (
         value == null ||
         (isConditionallyActive &&
+          !adeptMod &&
           !(target && value === 0) &&
           !(intrinsic && value === 2))
       ) {

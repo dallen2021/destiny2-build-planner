@@ -485,6 +485,7 @@ it.each([0, 1, 2] as const)(
         itemInstanceId: prefix + i,
         itemHash: i + 1,
         bucketHash: prefix === "vault" ? vault : bucketHash,
+        isWrapper: false,
       }));
     const worn = gear("worn"),
       carried = gear("bag"),
@@ -505,7 +506,11 @@ it.each([0, 1, 2] as const)(
                 id,
                 {
                   canEquip: id.startsWith("bag"),
-                  cannotEquipReason: id.startsWith("worn") ? 4 : 0,
+                  cannotEquipReason: id.startsWith("worn")
+                    ? 4
+                    : id.startsWith("vault")
+                      ? 16
+                      : 0,
                   unlockHashesRequiredToEquip: [123],
                   primaryStat: { value: id.startsWith("vault") ? 550 : 500 },
                 },
@@ -534,9 +539,11 @@ it.each([0, 1, 2] as const)(
     ).toBe(500);
     expect(gearPower(items, hero).power).toBe(550);
     expect(gearPower(items).power).toBe(550);
-    expect(items.find((i) => i.location === "vault")?.state.canEquip).toBe(
-      false,
-    );
+    expect(items.find((i) => i.location === "vault")?.state).toMatchObject({
+      canEquip: false,
+      cannotEquipReason: 16,
+      isWrapper: false,
+    });
     const pool = armorPool({
       items,
       character: hero.id,
@@ -548,6 +555,46 @@ it.each([0, 1, 2] as const)(
     expect(pool.rows.filter((row) => !row.reason)).toHaveLength(15);
   },
 );
+
+it("distinguishes item and template wrappers from a missing wrapper reading", () => {
+  const armor = item("Helmet", 3448274439, 2);
+  const copies = [
+    { itemHash: 1, isWrapper: true },
+    { itemHash: 2, isWrapper: false },
+    { itemHash: 1 },
+    { itemHash: 1, isWrapper: false },
+  ].map((raw, i) => ({
+    ...raw,
+    itemInstanceId: String(i + 1),
+    bucketHash: vault,
+  }));
+  const { items } = normalize(
+    {
+      profileInventory: { data: { items: copies } },
+      itemComponents: {
+        instances: {
+          data: Object.fromEntries(
+            copies.map((c) => [
+              c.itemInstanceId,
+              { canEquip: false, cannotEquipReason: 16 },
+            ]),
+          ),
+        },
+      },
+    },
+    { inventoryItems: { 1: armor, 2: { ...armor, isWrapper: true } } },
+    "planner",
+  );
+  expect(items.map((i) => i.state.isWrapper)).toEqual([
+    true,
+    true,
+    undefined,
+    false,
+  ]);
+  expect(
+    items.every((i) => !i.state.canEquip && i.state.cannotEquipReason === 16),
+  ).toBe(true);
+});
 
 it("places type-None wearable masks in Helmets, keeps ornaments separate and refuses actions on newly listed copies", async () => {
   const { planGearAction } = await import("./item-actions");

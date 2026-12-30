@@ -112,6 +112,23 @@ function blocked(input: Request, reason: RegExp) {
 }
 
 describe("verified fragment effects in the armor solver", () => {
+  it("accepts a compatible alternate empty even when the Guardian has unspent points", () => {
+    const req = request();
+    const sub = equipped();
+    sub.sockets[12].plugHash = 330751742;
+    const source = abilitySource(inventory(sub), hero.id, req.draft);
+    expect(source).toMatchObject({ adjustmentDelta: delta });
+    expect(solve({ ...req, abilitySource: source })).toEqual(solve(req));
+    sub.sockets[12].plugHash = 3363787531;
+    blocked(
+      {
+        ...req,
+        abilitySource: abilitySource(inventory(sub), hero.id, req.draft),
+      },
+      /equipped subclass/i,
+    );
+  });
+
   it("uses saved choices and the current equipped subclass exactly once after a round trip", () => {
     const req = request();
     const entry = snapshot(

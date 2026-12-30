@@ -140,30 +140,41 @@ export function observedSubclass(
   plan.sockets = {};
   const byIndex = new Map(item.sockets.map((s) => [s.index, s]));
   if (byIndex.size !== item.sockets.length) return null;
-  let complete = true;
-  let missingFragment = false;
+  type Problem = {
+    code: Issue["code"] | "inactive" | "unreadable";
+    index?: number;
+  };
+  let problem: Problem | undefined;
+  let spare: Problem | undefined;
   for (const s of sub.sockets) {
     const current = byIndex.get(s.index);
     byIndex.delete(s.index);
-    if (!current?.plugHash) {
-      if (s.role === "fragment") missingFragment = true;
-      else complete = false;
-    } else if (!s.empty.includes(current.plugHash)) {
-      if (current.isEnabled === true && s.choices.includes(current.plugHash))
-        plan.sockets[s.index] = current.plugHash;
-      else complete = false;
+    if (current?.plugHash && s.empty.includes(current.plugHash)) continue;
+    const index = s.index;
+    if (current?.plugHash && !s.choices.includes(current.plugHash)) {
+      problem ??= { code: "invalid-plug", index };
+    } else if (current?.plugHash && current.isEnabled === true) {
+      plan.sockets[index] = current.plugHash;
+    } else {
+      const issue: Problem = {
+        code: current?.plugHash ? "inactive" : "unreadable",
+        index,
+      };
+      // An inactive fragment left behind in a spare slot grants nothing.
+      // Ignore it only if the active choices already spend every point.
+      if (s.role === "fragment") spare ??= issue;
+      else problem ??= issue;
     }
   }
   for (const extra of byIndex.values()) {
-    if (extra.plugHash) complete = false;
+    if (extra.plugHash)
+      problem ??= { code: "unknown-socket", index: extra.index };
   }
   const checked = checkSockets(sub, plan.sockets);
-  const verified =
-    complete &&
-    !checked.issues.length &&
-    (!missingFragment ||
-      (checked.fragments.used > 0 && checked.fragments.remaining === 0));
-  return { plan, verified };
+  problem ??= checked.issues[0];
+  if (!checked.fragments.used || checked.fragments.remaining !== 0)
+    problem ??= spare;
+  return { plan, verified: !problem, problem };
 }
 
 export function readEquippedSubclass(

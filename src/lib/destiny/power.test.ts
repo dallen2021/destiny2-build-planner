@@ -68,6 +68,33 @@ it("prefers carried gear to Postmaster ties and ignores zero or ambiguous IDs", 
   }
 });
 
+it("resolves only contradictory Vault flags for Guardian Power and excludes unopened packages", () => {
+  const vault = { location: "vault" as const, characterId: null };
+  const state = {
+    ...kinetic.state,
+    canEquip: false,
+    cannotEquipReason: 16,
+    isWrapper: false,
+  };
+  const valid = gun("ordinary", { ...vault, state });
+  const blocked = gun("locked", {
+    ...vault,
+    power: 525,
+    state: { ...state, cannotEquipReason: 20 },
+  });
+  const wrapped = gun("package", {
+    ...vault,
+    power: 550,
+    state: { ...state, isWrapper: true },
+  });
+  const { powers, accountPower } = powerReports(
+    [valid, blocked, wrapped],
+    [hero],
+  );
+  expect(powers.get(hero.id)?.slots[0].item).toBe(valid);
+  expect(accountPower.slots[0].item).toBe(blocked);
+});
+
 it("distinguishes an equipped transfer delay from a copy bound to its owner", () => {
   const tied = gun("tied", {
     power: 550,

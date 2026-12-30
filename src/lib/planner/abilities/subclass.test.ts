@@ -341,6 +341,29 @@ it("accepts a full Stormcaller with omitted spare sockets and rejects gaps in us
     10: 1727069362,
   });
   const item = itemFor(plan);
+  // Generic, class-specific and alternate empty plugs all fit the same
+  // Arc socket whitelist. None should become a selectable fragment.
+  const arc = db.subclasses[plan.subclassHash].sockets[11];
+  for (const hash of [1826298670, 3363787531, 3251563851]) {
+    expect(arc.choices).not.toContain(hash);
+    item.sockets[11].plugHash = hash;
+    expect(readEquippedSubclass(item, db.version)).toEqual(plan);
+    expect(
+      evaluatePlan(plan, { equipped: { item, manifestVersion: db.version } })
+        .stats?.adjustmentDelta,
+    ).toEqual(zeros);
+  }
+  for (const hash of [424005861, 999]) {
+    item.sockets[11].plugHash = hash;
+    expect(readEquippedSubclass(item, db.version)).toBeNull();
+  }
+  item.sockets[11].plugHash = arc.choices[0];
+  expect(readEquippedSubclass(item, db.version)).toBeNull();
+  item.sockets[11].isEnabled = false;
+  expect(readEquippedSubclass(item, db.version)).toEqual(plan);
+  item.sockets[10].isEnabled = false;
+  expect(readEquippedSubclass(item, db.version)).toBeNull();
+  item.sockets[10].isEnabled = true;
   item.sockets = item.sockets.slice(0, 11).reverse();
   expect(readEquippedSubclass(item, db.version)).toEqual(plan);
   item.sockets.unshift({ ...item.sockets[0], index: 12, plugHash: 0 });
