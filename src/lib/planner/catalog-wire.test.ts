@@ -76,3 +76,36 @@ it("supports other icon paths and repeated sockets and rejects invalid rows", ()
   packed.rows[0][2] = -1;
   expect(() => createCatalogSearch(packed)).toThrow();
 });
+
+it("narrows typed searches across pages and resets for wider terms, other fields and different perk sockets", () => {
+  const index = packCatalog(catalogIndex());
+  const cached = createCatalogSearch(index, { refine: true });
+  const scan = createCatalogSearch(index);
+  const queries: [string, string[], string][] = [
+    ["tr", [], ""],
+    ["trust", [], ""],
+    ["trustee", [], ""],
+    ["trust", [], "weapon"],
+    ["type", [], "weapon"],
+    ["type:", [], "weapon"],
+    ["type:hand", [], "weapon"],
+    ["type:hand", ["Rap"], "weapon"],
+    ["type:hand", ["Rapid Hit"], "weapon"],
+    ["hand type:hand", ["Rapid Hit", "Firefly"], "weapon"],
+    ["type:hand", ["Firefly", "Firefly"], "weapon"],
+    ["", ["Firefly"], "weapon"],
+    ["", ["Firefly"], ""],
+    ["", [], "armor"],
+    ["helmet", [], "armor"],
+    ["class:hunter helmet", [], "armor"],
+    ["helmet class:hunter", [], "armor"],
+    ["", [], ""],
+    ["d.a.", [], ""],
+    ["D.A.R.C.I.", [], ""],
+    ["810474118", [], ""],
+  ];
+  for (const args of queries) {
+    expect(cached(...args, 1, 3)).toEqual(scan(...args, 1, 3));
+    expect(cached(...args, 0, 40)).toEqual(scan(...args, 0, 40));
+  }
+});

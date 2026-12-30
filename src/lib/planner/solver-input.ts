@@ -82,22 +82,84 @@ export function solverInput(request: Request): SolverRequest {
     values.set(value, next);
     return next;
   }
-  const alternatives = new Map<number, SolverPlug>();
-  function reusable(p: Plug) {
-    const prior = alternatives.get(p.plugHash);
-    if (
-      prior &&
+  function samePlug(prior: SolverPlug, p: Plug) {
+    return (
       prior.index === p.index &&
       prior.category === p.category &&
-      prior.cost === p.cost &&
+      Object.is(prior.cost, p.cost) &&
       prior.changes === p.changes &&
       prior.canInsert === p.canInsert &&
       prior.isVisible === p.isVisible &&
       prior.isEnabled === p.isEnabled
-    )
-      return prior;
+    );
+  }
+  const alternatives = new Map<number, SolverPlug>();
+  function reusable(p: Plug) {
+    const prior = alternatives.get(p.plugHash);
+    if (prior && samePlug(prior, p)) return prior;
     const next = mod(p);
     alternatives.set(p.plugHash, next);
+    return next;
+  }
+  // Both the installed variant and the entire ordered alternative list
+  // must agree. Never infer insertion rights from an installed hash.
+  type Socket = SolverItem["sockets"][number];
+  const installed = new Map<number, Socket>();
+  function socket(s: Item["sockets"][number]) {
+    const prior = installed.get(s.plugHash);
+    const reusablePlugs = s.reusablePlugs.map(reusable);
+    if (
+      prior &&
+      samePlug(prior, s) &&
+      prior.reusablePlugs.length === reusablePlugs.length &&
+      reusablePlugs.every((p, i) => p === prior.reusablePlugs[i])
+    )
+      return prior;
+    const next = { ...mod(s), reusablePlugs };
+    installed.set(s.plugHash, next);
+    return next;
+  }
+
+  // Runs of vault items often have the same seven planning restrictions.
+  let lastState: SolverItem["state"] | undefined;
+  function restrictions(state: Item["state"]) {
+    if (
+      lastState &&
+      lastState.canEquip === state.canEquip &&
+      lastState.canTransfer === state.canTransfer &&
+      lastState.cannotEquipReason === state.cannotEquipReason &&
+      lastState.isWrapper === state.isWrapper &&
+      lastState.transferStatus === state.transferStatus &&
+      lastState.missingEquipUnlock === state.missingEquipUnlock &&
+      lastState.notEquippable === state.notEquippable
+    )
+      return lastState;
+    return (lastState = {
+      canEquip: state.canEquip,
+      canTransfer: state.canTransfer,
+      cannotEquipReason: state.cannotEquipReason,
+      isWrapper: state.isWrapper,
+      transferStatus: state.transferStatus,
+      missingEquipUnlock: state.missingEquipUnlock,
+      notEquippable: state.notEquippable,
+    });
+  }
+  const inspectors = new Map<number, NonNullable<SolverItem["inspector"]>>();
+  function inspect(info: Item["inspector"]) {
+    if (!info) return info;
+    const { energy, setBonus } = info;
+    const prior = energy && inspectors.get(energy.used);
+    if (
+      prior?.energy &&
+      energy &&
+      Object.is(prior.energy.used, energy.used) &&
+      Object.is(prior.energy.capacity, energy.capacity) &&
+      (prior.setBonus === setBonus ||
+        (setBonus && prior.setBonus?.name === setBonus.name))
+    )
+      return prior;
+    const next = { energy, setBonus: setBonus && { name: setBonus.name } };
+    if (energy) inspectors.set(energy.used, next);
     return next;
   }
   return {
@@ -121,26 +183,12 @@ export function solverInput(request: Request): SolverRequest {
         characterId: item.characterId,
         classType: item.classType,
         rarity: item.rarity,
-        state: {
-          canEquip: state.canEquip,
-          canTransfer: state.canTransfer,
-          cannotEquipReason: state.cannotEquipReason,
-          isWrapper: state.isWrapper,
-          transferStatus: state.transferStatus,
-          missingEquipUnlock: state.missingEquipUnlock,
-          notEquippable: state.notEquippable,
-        },
+        state: restrictions(state),
         stats: armor ? item.stats.map(reading) : [],
-        inspector: inspector && {
-          energy: inspector?.energy,
-          setBonus: inspector?.setBonus && { name: inspector.setBonus.name },
-        },
+        inspector: inspect(inspector),
         sockets:
           allowMods && inspector?.energy
-            ? item.sockets.filter(isStatSocket).map((s) => ({
-                ...mod(s),
-                reusablePlugs: s.reusablePlugs.map(reusable),
-              }))
+            ? item.sockets.filter(isStatSocket).map(socket)
             : [],
       };
     }),

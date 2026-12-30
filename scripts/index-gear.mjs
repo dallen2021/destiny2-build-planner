@@ -416,7 +416,29 @@ const used = new Set(
 );
 for (const h in output.plugs) if (!used.has(+h)) delete output.plugs[h];
 writeFileSync(dir + "game.json", JSON.stringify(meta));
-writeFileSync(dir + "weapon-curves.json", JSON.stringify(conversions));
+// Many weapons use the same ordered set of (curve, raw investment)
+// pairs. Keep one copy of each set. Store sorted hashes as differences
+// so the initial page needn't ship thousands of long decimal JSON keys.
+function packCurves({ version, curves, weapons }) {
+  const sets = [];
+  const ids = new Map();
+  const deltas = [];
+  const refs = [];
+  let previous = 0;
+  for (const hash of Object.keys(weapons).map(Number).sort((a, b) => a - b)) {
+    const rows = weapons[hash];
+    const key = JSON.stringify(rows);
+    if (!ids.has(key)) {
+      ids.set(key, sets.length);
+      sets.push(rows);
+    }
+    deltas.push(hash - previous);
+    refs.push(ids.get(key));
+    previous = hash;
+  }
+  return { version, curves, sets, deltas, refs };
+}
+writeFileSync(dir + "weapon-curves.json", JSON.stringify(packCurves(conversions)));
 writeFileSync(
   dir + "catalog.json.gz",
   gzipSync(JSON.stringify(output), { level: 9 }),

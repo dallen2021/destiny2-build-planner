@@ -70,7 +70,10 @@ function terms(query: string) {
 }
 
 // Build text keys once when the browser or server receives the index.
-export function createCatalogSearch(index: CatalogIndex | CompactIndex) {
+export function createCatalogSearch(
+  index: CatalogIndex | CompactIndex,
+  { refine = false } = {},
+) {
   const { pools, version } = index;
   // Thousands of items share only a handful of labels per facet.
   const labels = new Map<string, string>();
@@ -96,7 +99,24 @@ export function createCatalogSearch(index: CatalogIndex | CompactIndex) {
     };
     return { item, sockets, keys, text: Object.values(keys).join(" ") };
   });
-  const all = rows.map((row) => row.item);
+
+  function group(source: typeof rows) {
+    return { rows: source, items: source.map((row) => row.item) };
+  }
+  const all = group(rows),
+    weapons = group(rows.filter((r) => r.item.kind === "weapon")),
+    armor = group(rows.filter((r) => r.item.kind === "armor"));
+  // Only the browser opts in. Keep a single unsorted match set, including
+  // off-page rows. Exact-name promotion depends on the current query.
+  let previous:
+    | {
+        words: ReturnType<typeof terms>;
+        perks: string[];
+        kind: string;
+        rows: typeof rows;
+      }
+    | undefined;
+
   return function search(
     query: string,
     filters: string[],
@@ -112,30 +132,58 @@ export function createCatalogSearch(index: CatalogIndex | CompactIndex) {
         limit === undefined ? undefined : offset + limit,
       ),
     });
-    if (!query.trim() && !filters.length)
-      return page(kind ? all.filter((i) => i.kind === kind) : all);
+    const source = !kind
+      ? all
+      : kind === "weapon"
+        ? weapons
+        : kind === "armor"
+          ? armor
+          : undefined;
+    if (!source) return page([]);
+    if (!query.trim() && !filters.length) {
+      previous = undefined;
+      return page(source.items);
+    }
     const words = terms(query);
     const exact = fold(query);
     const perks = filters.map(fold);
-    if (perks.includes("")) return page([]);
-    const tests = perks.map((term) => poolMatcher(pools, term));
+    if (perks.includes("") || words.some((w) => !w.term)) return page([]);
+    // Compare parsed terms. Typing a colon can turn plain text into a
+    // field filter, and shortening a word can bring back discarded rows.
+    const prior = previous;
+    const narrower =
+      prior &&
+      prior.kind === kind &&
+      prior.words.every((old) =>
+        words.some((w) => w.field === old.field && w.term.includes(old.term)),
+      ) &&
+      prior.perks.every((p, i) => perks[i]?.includes(p));
+    const samePerks =
+      narrower &&
+      prior.perks.length === perks.length &&
+      prior.perks.every((p, i) => p === perks[i]);
+    const tests = samePerks
+      ? []
+      : perks.map((term) => poolMatcher(pools, term));
+    const found: typeof rows | undefined = refine ? [] : undefined;
     const priority: Summary[] = [];
     const rest: Summary[] = [];
-    for (const { item, keys, text, sockets } of rows) {
-      if (kind && kind !== item.kind) continue;
+    for (const row of narrower ? prior.rows : source.rows) {
+      const { item, keys, text, sockets } = row;
       if (
-        !words.every(
-          ({ field, term }) =>
-            term && (field ? keys[field] : text).includes(term),
+        !words.every(({ field, term }) =>
+          (field ? keys[field] : text).includes(term),
         )
       )
         continue;
       if (tests.length && !matches(sockets, tests)) continue;
+      found?.push(row);
       if (exact && (keys.name === exact || keys.hash === exact))
         priority.push(item);
       else rest.push(item);
     }
-    return page(priority.concat(rest));
+    if (found) previous = { kind, words, perks, rows: found };
+    return page(priority.length ? priority.concat(rest) : rest);
   };
 }
 

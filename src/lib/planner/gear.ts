@@ -131,13 +131,31 @@ export function replaceChoice(
     ? other
     : [...other, { index: s.index, hash: p.plugHash }];
 }
+// Decode the weapon-to-curve mapping only when a Database roll needs it.
+// Different editions still have independent hashes, even for shared rows.
+let byWeapon: Map<number, number[][]> | undefined;
+export function weaponCurves(): ReadonlyMap<
+  number,
+  readonly (readonly number[])[]
+> {
+  if (!byWeapon) {
+    const { deltas, refs, sets } = conversions;
+    let hash = 0;
+    byWeapon = new Map();
+    for (let i = 0; i < deltas.length; i++) {
+      hash += deltas[i];
+      byWeapon.set(hash, sets[refs[i]]);
+    }
+  }
+  return byWeapon;
+}
+
 // Only public definitions have an exact unrounded investment in our snapshot.
 // Never infer one for an owned copy from the displayed value alone.
 function convertedStat(item: Item, stat: NormalizedStat, delta: number) {
   if (item.location !== "catalog" || conversions.version !== game.version)
     return undefined;
-  const weapons: Record<number, number[][]> = conversions.weapons;
-  for (const [curveIndex, raw] of weapons[item.itemHash] ?? []) {
+  for (const [curveIndex, raw] of weaponCurves().get(item.itemHash) ?? []) {
     const { hash, display } = conversions.curves[curveIndex];
     if (
       hash !== stat.hash ||

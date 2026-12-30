@@ -254,3 +254,69 @@ it("resolves a set once and counts distinct equipped slots separately per Guardi
   ]);
   expect(bonuses[0].perks[0]).not.toBe(bonuses[1].perks[0]);
 });
+
+it("reads stat metadata once per kind, group and refresh while keeping independent values", () => {
+  let reads = 0;
+  const scale = {
+    statHash: 392767087,
+    maximumValue: 100,
+    displayAsNumeric: false,
+    displayInterpolation: [
+      { value: 0, weight: 40 },
+      { value: 100, weight: 140 },
+    ],
+  };
+  const defs = {
+    inventoryItems: {
+      1: { ...definitions[1], stats: { statGroupHash: 7 } },
+      2: { ...definitions[2], stats: { statGroupHash: 7 } },
+      3: { ...definitions[2], stats: { statGroupHash: 8 } },
+    },
+    statGroups: {
+      7: {
+        get scaledStats() {
+          reads++;
+          return [scale];
+        },
+      },
+      8: {
+        scaledStats: [{ ...scale, maximumValue: 75, displayAsNumeric: true }],
+      },
+    },
+    stats: { 392767087: { displayProperties: { name: "Test stat" } } },
+  };
+  const items = [1, 2, 2, 3].map((itemHash, i) => ({
+    itemHash,
+    itemInstanceId: String(i + 1),
+  }));
+  const profile = {
+    profileInventory: { data: { items } },
+    itemComponents: {
+      stats: {
+        data: Object.fromEntries(
+          items.map(({ itemInstanceId }, i) => [
+            itemInstanceId,
+            { stats: { 392767087: { value: 41 + i } } },
+          ]),
+        ),
+      },
+    },
+  };
+  const sync = () =>
+    normalizeDestinyInventory(profile, defs, "planner").items.map(
+      (i) => i.stats[0],
+    );
+  const stats = sync();
+  expect(reads).toBe(2);
+  expect(stats.map((s) => [s.value, s.name, s.maximum, s.display])).toEqual([
+    [41, "Health", 100, "bar"],
+    [42, "Test stat", 140, "bar"],
+    [43, "Test stat", 140, "bar"],
+    [44, "Test stat", 75, "number"],
+  ]);
+  expect(stats[1]).not.toBe(stats[2]);
+  defs.stats[392767087].displayProperties.name = "Revised";
+  expect(sync()[1].name).toBe("Revised");
+  expect(reads).toBe(4);
+  expect(stats[1].name).toBe("Test stat");
+});

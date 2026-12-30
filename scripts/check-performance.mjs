@@ -52,4 +52,4 @@ for (const file of startup) {
   }
 }
 check("Planner entry", startup, 1_550_000, 455_000);
-check("Optimizer worker including bootstrap", worker, 100_000, 33_000);
+check("Optimizer worker including bootstrap", worker, 55_000, 21_000);

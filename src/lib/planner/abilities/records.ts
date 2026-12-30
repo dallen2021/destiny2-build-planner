@@ -1,56 +1,21 @@
-import * as z from "zod/mini";
 import { $ZodError } from "zod/v4/core";
 import type { DestinyInventoryApiPayload } from "../../destiny/inventory";
 import type { Draft } from "../model";
 import type { AbilityDraft } from "./types";
+import { readAbilityDraft, selection } from "./selection";
+export { readAbilityDraft };
 
-// Keep validation independent of the catalog. A new definition version or
-// an aspect edit that put the draft over budget must remain recoverable.
-const hash = z.uint32().check(z.positive());
-const selection = z.strictObject({
-  plan: z.strictObject({
-    version: z.literal(1),
-    manifestVersion: z.string().check(z.regex(/^\S+$/)),
-    classType: z.union([z.literal(0), z.literal(1), z.literal(2)]),
-    subclassHash: hash,
-    sockets: z.record(
-      z.string().check(
-        z.regex(/^(0|[1-9]\d*)$/),
-        z.refine((s) => Number(s) <= 0x7fffffff),
-      ),
-      hash,
-    ),
-    artifact: z.optional(
-      z.strictObject({
-        artifactHash: hash,
-        perkHashes: z.array(hash),
-      }),
-    ),
-  }),
-  simulateArtifact: z.optional(z.literal(true)),
-  artifactPoints: z.optional(z.int32().check(z.nonnegative())),
-}) satisfies z.ZodMiniType<AbilityDraft>;
-
-type Stored =
-  | { status: "none" }
-  | { status: "unreadable" }
-  | { status: "stored"; value: AbilityDraft };
-
-export function readAbilityDraft({
-  abilities,
-}: Pick<Draft, "abilities">): Stored {
-  if (abilities == null) return { status: "none" };
-  const parsed = selection.safeParse(abilities);
-  return parsed.success
-    ? { status: "stored", value: parsed.data }
-    : { status: "unreadable" };
+function parseSelection(input: unknown) {
+  const result = selection(input);
+  if (!result) throw new DraftError("invalid", "Invalid ability plan");
+  return result;
 }
 
 export function withAbilityDraft(
   draft: Draft,
   next: AbilityDraft | null,
 ): Draft {
-  return { ...draft, abilities: next === null ? null : selection.parse(next) };
+  return { ...draft, abilities: next === null ? null : parseSelection(next) };
 }
 
 // Omission by an older writer is not an instruction to delete a saved plan.
@@ -115,10 +80,10 @@ export function openAbilityDraft(
       .map(encodeURIComponent)
       .join(":");
   let expected = storage.getItem(key);
-  function read(): Stored {
+  function read(): ReturnType<typeof readAbilityDraft> {
     if (expected === null) return { status: "none" };
     try {
-      const value = selection.parse(JSON.parse(expected));
+      const value = parseSelection(JSON.parse(expected));
       if (value.plan.classType === classType)
         return { status: "stored", value };
     } catch {
@@ -136,7 +101,7 @@ export function openAbilityDraft(
   // Explicit recovery may replace an unreadable record. Never clear it
   // first: validation, the freshness check and setItem can all fail.
   function replace(next: AbilityDraft) {
-    const value = selection.parse(next);
+    const value = parseSelection(next);
     if (value.plan.classType !== classType)
       throw new DraftError("invalid", "Wrong Guardian class");
     write(JSON.stringify(value));

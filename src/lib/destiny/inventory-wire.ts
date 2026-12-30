@@ -114,6 +114,10 @@ export function decodeInventory(
 ): Inventory {
   if (!("plugTable" in input)) return input;
   const { plugTable, items, ...rest } = input;
+  // Each table entry already describes one exact variant (including flags
+  // and tuning). Keep a read-only alternative per entry within this decode.
+  // Installed sockets, ordering and both per-socket arrays stay independent.
+  const alternatives: NormalizedPlug[] = [];
   return {
     ...rest,
     items: items.map((item) => {
@@ -122,8 +126,10 @@ export function decodeInventory(
         const reusablePlugs: NormalizedPlug[] = [];
         const reusablePlugHashes: number[] = [];
         for (let i = 1; i < refs.length; i++) {
-          const plug = read(plugTable, refs[i]);
-          reusablePlugs.push({ ...plug });
+          const id = refs[i];
+          const source = read(plugTable, id);
+          const plug = (alternatives[id] ??= Object.freeze({ ...source }));
+          reusablePlugs.push(plug);
           reusablePlugHashes.push(plug.plugHash);
         }
         return { ...installed, reusablePlugHashes, reusablePlugs };

@@ -417,7 +417,7 @@ export function solve(
   const integral =
     stats.every(exact) &&
     groups.every((g) => g.rows.every((r) => r.stats.every(exact)));
-  const screen = createRowScreen(draft, ranked, integral);
+  const { screen, canComplete } = createRowScreen(draft, ranked, integral);
 
   // At a timeout the current node has not been scored. Visit it first
   // next time, then the remaining siblings at each level, deepest first.
@@ -665,6 +665,16 @@ export function solve(
         }
       }
       if (integral && row.effect && canSwapEarlier(stack, row)) continue;
+      // The current screen established the ranked floors. Check discrete
+      // roll values on the final two slots before descending into them.
+      if (
+        survivors &&
+        ranked &&
+        stack.length >= SLOTS.length - 3 &&
+        next.choices.length &&
+        !canComplete(next, stats, row.stats)
+      )
+        continue;
       for (let j = 0; j < STATS.length; j++) stats[j] += row.stats[j];
       stack.push(row);
       visit(

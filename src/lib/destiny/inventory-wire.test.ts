@@ -173,3 +173,20 @@ it("preserves per-copy tuning even when plug hashes and socket flags match", () 
     JSON.parse(JSON.stringify(data)),
   );
 });
+
+it("shares a frozen alternative per table entry without sharing the socket arrays", () => {
+  const wire = encodeInventory(fixture());
+  const decoded = decodeInventory(wire);
+  const [a, b] = decoded.items.map((i) => i.sockets[0]);
+  expect(a.reusablePlugs).not.toBe(b.reusablePlugs);
+  expect(a.reusablePlugHashes).not.toBe(b.reusablePlugHashes);
+  expect(a.reusablePlugs[0]).not.toBe(b.reusablePlugs[0]);
+  expect(a.reusablePlugs[1]).toBe(b.reusablePlugs[1]);
+  expect(Object.isFrozen(a.reusablePlugs[1])).toBe(true);
+  expect(a.reusablePlugs[1]).not.toBe(
+    wire.plugTable[wire.items[0].sockets[0][2]],
+  );
+  expect(a.reusablePlugs[1]).not.toBe(
+    decodeInventory(wire).items[0].sockets[0].reusablePlugs[1],
+  );
+});

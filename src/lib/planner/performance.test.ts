@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { serialize } from "node:v8";
 import { gzipSync } from "node:zlib";
 import { expect, it, vi } from "vitest";
@@ -58,8 +59,7 @@ it("keeps display and cosmetic payloads out of a full vault search", () => {
 
 // Reproducible slot rolls, energy budgets, and occasional Exotics. A search
 // should prove the top three without approaching the full Cartesian product.
-function vault(perSlot: number): Request {
-  let seed = 711;
+function vault(perSlot: number, seed = 711, uniform = false): Request {
   const next = (max: number) => (seed = (seed * 48271) % 2147483647) % max;
   const hero = SAMPLE.characters[0];
   const items = SLOTS.flatMap((slot, s) => {
@@ -75,7 +75,9 @@ function vault(perSlot: number): Request {
       }
       const stats = STATS.map((_, i) => ({
         ...basis.stats[i],
-        value: [25 + next(6), 20 + next(6), 13 + next(7), 6, 5, 5][order[i]],
+        value: uniform
+          ? [28, 23, 16, 6, 5, 5][order[i]]
+          : [25 + next(6), 20 + next(6), 13 + next(7), 6, 5, 5][order[i]],
       }));
       return {
         ...basis,
@@ -119,7 +121,7 @@ it("bounds simultaneous maximization of six equally ranked stats", () => {
   request.draft.priorities = STATS.map(() => 1);
   const result = solve(solverInput(request), 30_000);
   expect(result.complete).toBe(true);
-  expect(result.visited).toBeLessThan(65_000);
+  expect(result.visited).toBeLessThan(25_000);
   expect(result.matches.map((m) => m.stats)).toEqual([
     [82, 81, 81, 81, 82, 81],
     [81, 80, 84, 82, 84, 84],
@@ -132,7 +134,7 @@ it("proves the top three on the 250-piece six-stat fixture", () => {
   request.draft.priorities = STATS.map(() => 1);
   const result = solve(solverInput(request), 30_000);
   expect(result.complete).toBe(true);
-  expect(result.visited).toBeLessThan(90_000);
+  expect(result.visited).toBeLessThan(33_000);
   expect(
     result.matches.map((m) => [m.stats, m.edits, m.moves, m.energy]),
   ).toEqual([
@@ -146,12 +148,12 @@ it("proves all three six-stat builds in a 500-piece Vault", () => {
   const request = vault(100);
   request.draft.priorities = STATS.map(() => 1);
   const projected = solverInput(request);
-  expect(serialize(structuredClone(projected)).length).toBeLessThan(400_000);
-  // 2,715,754 visits on the previous solver. The IDs and score components
+  expect(serialize(structuredClone(projected)).length).toBeLessThan(210_000);
+  // 331,242 visits in Round 1. The IDs and score components
   // below come from that completed reference run, with its time limit raised.
   const result = solve(projected, 30_000);
   expect(result.complete).toBe(true);
-  expect(result.visited).toBeLessThan(400_000);
+  expect(result.visited).toBeLessThan(120_000);
   expect(
     result.matches.map(({ ids, stats, edits, moves, energy }) => [
       ids.map((id) => Number(BigInt(id) - 6000000000000000000n)),
@@ -199,3 +201,59 @@ it("resumes repeatedly without replaying finished branches or replacing earlier 
     time.mockRestore();
   }
 }, 30_000);
+
+it("prunes unattainable totals even when every roll has the same sum", () => {
+  const request = vault(36, 711, true);
+  request.draft.priorities = STATS.map(() => 1);
+  const result = solve(solverInput(request), 30_000);
+  expect(result.complete).toBe(true);
+  // The previous search needed 1,515,403 visits to prove these exact ties.
+  expect(result.visited).toBeLessThan(75_000);
+  expect(
+    result.matches.map(({ ids, stats, energy, edits, moves }) => [
+      ids.map((id) => Number(BigInt(id) - 6000000000000000000n)),
+      stats,
+      energy,
+      edits,
+      moves,
+    ]),
+  ).toEqual([
+    [[40, 19, 144, 103, 111], [81, 81, 81, 80, 81, 81], 7, 9, 4],
+    [[51, 19, 144, 103, 111], [81, 81, 80, 81, 81, 81], 7, 9, 4],
+    [[70, 0, 176, 106, 136], [81, 81, 81, 80, 81, 81], 7, 9, 4],
+  ]);
+}, 30_000);
+
+// Opt in to the full comparison when updating the scorecard. The digest is
+// from all 72 ordered matches on PR 87, including exact mod assignments.
+if (process.env.PLANNER_SCORECARD === "1") {
+  it("replays the complete six-stat scorecard against Round 1", () => {
+    const winners = [];
+    const rows = [];
+    let total = 0;
+    for (const n of [10, 20, 30, 50, 60, 100]) {
+      for (const seed of [711, 42, 397, 999]) {
+        const request = vault(n, seed);
+        request.draft.priorities = STATS.map(() => 1);
+        const projected = solverInput(request);
+        const result = solve(projected, 60_000);
+        expect(result.complete, n + " per slot, seed " + seed).toBe(true);
+        expect(result.matches).toHaveLength(3);
+        total += result.visited;
+        winners.push(result.matches);
+        rows.push({
+          pieces: projected.items.length,
+          seed,
+          visits: result.visited,
+          bytes: serialize(structuredClone(projected)).length,
+        });
+      }
+    }
+    console.table(rows);
+    console.log("Total visits", total);
+    expect(
+      createHash("sha256").update(JSON.stringify(winners)).digest("hex"),
+    ).toBe("d1268e4c44b74211141ead483fbf4d9813db3097aa1d5365a131c71aedc5f9ed");
+    expect(total).toBeLessThan(1_800_000);
+  }, 180_000);
+}

@@ -134,7 +134,7 @@ export function loadIndex() {
       if (!res.ok) throw Error();
       const index: CatalogIndex | CompactIndex = await res.json();
       if (index.version !== game.version) throw Error();
-      search = createCatalogSearch(index);
+      search = createCatalogSearch(index, { refine: true });
       waiting.forEach((listener) => listener());
     } catch {
       // The next visit to the Database tries again.
