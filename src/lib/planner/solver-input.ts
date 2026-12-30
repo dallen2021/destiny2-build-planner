@@ -32,8 +32,6 @@ export type SolverPlug = Pick<
 export type SolverItem = Pick<
   Item,
   | "id"
-  | "name"
-  | "icon"
   | "kind"
   | "itemHash"
   | "itemInstanceId"
@@ -43,24 +41,25 @@ export type SolverItem = Pick<
   | "characterId"
   | "classType"
   | "rarity"
-> & {
-  state: Pick<
-    Item["state"],
-    | "canEquip"
-    | "canTransfer"
-    | "cannotEquipReason"
-    | "isWrapper"
-    | "transferStatus"
-    | "missingEquipUnlock"
-    | "notEquippable"
-  >;
-  stats: Pick<Item["stats"][number], "name" | "hash" | "value">[];
-  inspector?: {
-    energy?: { used: number; capacity: number } | null;
-    setBonus?: { name: string } | null;
-  } | null;
-  sockets: (SolverPlug & { reusablePlugs: SolverPlug[] })[];
-};
+> &
+  Partial<Pick<Item, "name" | "icon">> & {
+    state: Pick<
+      Item["state"],
+      | "canEquip"
+      | "canTransfer"
+      | "cannotEquipReason"
+      | "isWrapper"
+      | "transferStatus"
+      | "missingEquipUnlock"
+      | "notEquippable"
+    >;
+    stats: Pick<Item["stats"][number], "name" | "hash" | "value">[];
+    inspector?: {
+      energy?: { used: number; capacity: number } | null;
+      setBonus?: { name: string } | null;
+    } | null;
+    sockets: (SolverPlug & { reusablePlugs: SolverPlug[] })[];
+  };
 
 // Do not prefilter candidates. The worker must see ambiguous copies, excluded
 // and equipped items as well as unowned previews, even on a trial search.
@@ -120,6 +119,22 @@ export function solverInput(request: Request): SolverRequest {
     return next;
   }
 
+  // Repeated armor sockets can share the list as well as its members.
+  // Compare projected references in order after checking all plug flags.
+  const noSockets: Socket[] = [];
+  const noStats: Reading[] = [];
+  let previousSockets = noSockets;
+  function statSockets(item: Item) {
+    const sockets = item.sockets.filter(isStatSocket).map(socket);
+    if (!sockets.length) return noSockets;
+    if (
+      sockets.length === previousSockets.length &&
+      sockets.every((s, i) => s === previousSockets[i])
+    )
+      return previousSockets;
+    return (previousSockets = sockets);
+  }
+
   // Runs of vault items often have the same seven planning restrictions.
   let lastState: SolverItem["state"] | undefined;
   function restrictions(state: Item["state"]) {
@@ -172,8 +187,10 @@ export function solverInput(request: Request): SolverRequest {
       const inspector = armor ? item.inspector : undefined;
       return {
         id: item.id,
-        name: item.name,
-        icon: item.icon,
+        // Only the Exotic list in the shared armor pool reads display data.
+        ...(armor && item.rarity === "Exotic"
+          ? { name: item.name, icon: item.icon }
+          : {}),
         kind: item.kind,
         itemHash: item.itemHash,
         itemInstanceId: item.itemInstanceId,
@@ -184,12 +201,9 @@ export function solverInput(request: Request): SolverRequest {
         classType: item.classType,
         rarity: item.rarity,
         state: restrictions(state),
-        stats: armor ? item.stats.map(reading) : [],
+        stats: armor ? item.stats.map(reading) : noStats,
         inspector: inspect(inspector),
-        sockets:
-          allowMods && inspector?.energy
-            ? item.sockets.filter(isStatSocket).map(socket)
-            : [],
+        sockets: allowMods && inspector?.energy ? statSockets(item) : noSockets,
       };
     }),
   };

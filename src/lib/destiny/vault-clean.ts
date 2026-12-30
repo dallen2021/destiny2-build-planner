@@ -187,7 +187,12 @@ export function evaluateVaultItems(
   );
 }
 
-const armorStats = new Set(Object.keys(ARMOR_3_STAT_NAME_BY_HASH).map(Number));
+const armorStats = new Map(
+  Object.keys(ARMOR_3_STAT_NAME_BY_HASH).map((hash, i) => [
+    Number(hash),
+    1 << i,
+  ]),
+);
 
 function canAssess(item: NormalizedDestinyItem) {
   if (
@@ -211,18 +216,25 @@ function canAssess(item: NormalizedDestinyItem) {
     return item.stats.some((s) => Number.isFinite(s.value));
   if (item.kind !== "armor") return false;
   // A zero is valid. Missing or repeated stat rows make the sum unreliable.
-  const stats = item.stats.filter((s) => armorStats.has(s.hash));
-  return (
-    stats.length === armorStats.size &&
-    new Set(stats.map((s) => s.hash)).size === armorStats.size &&
-    stats.every((s) => Number.isFinite(s.value))
-  );
+  let seen = 0;
+  for (const { hash, value } of item.stats) {
+    const bit = armorStats.get(hash);
+    if (!bit) continue;
+    if (seen & bit || !Number.isFinite(value)) return false;
+    seen |= bit;
+  }
+  return seen === (1 << armorStats.size) - 1;
 }
 
-export function reviewVault(
-  items: NormalizedDestinyItem[],
-  tags: ItemTagMap,
-  protectedBy: Map<string, string[]>,
+type Advice = {
+  readonly group: "Protected" | "Verify" | "Keep" | "Review";
+  readonly reasons: string[];
+};
+
+// Tags and draft protection change independently of the inventory. Only
+// repeat the identity, stat and duplicate checks on a new snapshot.
+export function prepareVaultReview(
+  items: readonly NormalizedDestinyItem[],
   incomplete: boolean,
 ) {
   const identities = indexItemCopies(items);
@@ -232,56 +244,88 @@ export function reviewVault(
     {
       item: NormalizedDestinyItem;
       reasons: Set<string>;
+      tagIndex: number;
       reliable: boolean;
     }
   >();
   for (const item of items) {
-    // A repeated instance is ambiguous. Retain positive protections from
-    // every sighting, regardless of which inventory supplied it first.
+    // Retain protections from every sighting in the original order.
     const prior = copies.get(item.id);
-    const reasons = prior?.reasons ?? new Set(protectedBy.get(item.id));
+    const reasons = prior?.reasons ?? new Set<string>();
     if (item.isEquipped || item.location === "equipped")
       reasons.add("Equipped");
     if (item.state.locked) reasons.add("Locked");
     if (item.tier === "Exotic" || item.rarity === "Exotic")
       reasons.add("Exotic");
-    for (const tag of tags[item.id] ?? [])
-      if (PROTECTIVE_TAGS.includes(tag)) reasons.add("Tag · " + tag);
+    // A tag belongs after the first sighting's lock and Exotic evidence.
+    const tagIndex = prior?.tagIndex ?? reasons.size;
     if (item.state.crafted) reasons.add("Crafted");
     if (item.state.masterworked) reasons.add("Masterwork");
-    // Indexing all sightings first keeps ambiguous IDs out of the comparison.
     const reliable =
       identities.get(item.id) === item && !incomplete && canAssess(item);
     if (reliable) scoreDuplicate(bestDuplicateScores, item);
-    copies.set(item.id, { item, reasons, reliable });
+    copies.set(item.id, { item, reasons, tagIndex, reliable });
   }
 
-  const report = new Map<
+  const baseline = new Map<
     string,
-    {
-      readonly group: "Protected" | "Verify" | "Keep" | "Review";
-      readonly reasons: string[];
-    }
+    { item: NormalizedDestinyItem; tagIndex: number; original: Advice }
   >();
-  for (const [id, { item, reasons, reliable }] of copies) {
-    if (reasons.size) {
-      report.set(id, { group: "Protected", reasons: Array.from(reasons) });
-    } else if (!reliable) {
-      report.set(id, {
-        group: "Verify",
-        reasons: ["Incomplete data · verify in game"],
-      });
-    } else {
-      const signal = evaluateVaultItem({
-        item,
-        tags: tags[id] ?? [],
-        bestDuplicateScores,
-      });
-      report.set(id, {
-        group: signal.action === "save" ? "Keep" : "Review",
-        reasons: signal.reasons,
-      });
-    }
+  function advice(
+    item: NormalizedDestinyItem,
+    tags: readonly ItemTag[],
+  ): Advice {
+    const signal = evaluateVaultItem({ item, tags, bestDuplicateScores });
+    return {
+      group: signal.action === "save" ? "Keep" : "Review",
+      reasons: signal.reasons,
+    };
   }
-  return report;
+  for (const [id, { item, reasons, reliable, tagIndex }] of copies) {
+    const original: Advice = reasons.size
+      ? { group: "Protected", reasons: Array.from(reasons) }
+      : reliable
+        ? advice(item, [])
+        : { group: "Verify", reasons: ["Incomplete data · verify in game"] };
+    baseline.set(id, { item, tagIndex, original });
+  }
+
+  return (tags: ItemTagMap, protectedBy: Map<string, string[]>) => {
+    const report = new Map<string, Advice>();
+    for (const [id, { item, tagIndex, original }] of baseline) {
+      const extra = protectedBy.get(id);
+      const labels = tags[id];
+      if (
+        extra?.length ||
+        (labels?.length && hasAnyTag(labels, PROTECTIVE_TAGS))
+      ) {
+        const reasons =
+          original.group === "Protected" ? original.reasons.slice() : [];
+        let at = tagIndex;
+        for (const tag of labels ?? [])
+          if (PROTECTIVE_TAGS.includes(tag))
+            reasons.splice(at++, 0, "Tag · " + tag);
+        const combined = new Set([...(extra ?? []), ...reasons]);
+        report.set(id, { group: "Protected", reasons: Array.from(combined) });
+      } else if (
+        labels?.includes("slop") &&
+        original.group !== "Protected" &&
+        original.group !== "Verify"
+      ) {
+        report.set(id, advice(item, labels));
+      } else {
+        report.set(id, { ...original, reasons: original.reasons.slice() });
+      }
+    }
+    return report;
+  };
+}
+
+export function reviewVault(
+  items: NormalizedDestinyItem[],
+  tags: ItemTagMap,
+  protectedBy: Map<string, string[]>,
+  incomplete: boolean,
+) {
+  return prepareVaultReview(items, incomplete)(tags, protectedBy);
 }

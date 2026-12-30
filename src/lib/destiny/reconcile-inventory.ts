@@ -1,3 +1,4 @@
+import type { NormalizedPlug } from "./inventory";
 import { decodeInventory, type EncodedInventory } from "./inventory-wire";
 
 // v3 verifies each page with just the plugs it uses. Keep accepting
@@ -122,6 +123,7 @@ export function reconcileInventory(
     };
   }
   const items: Inventory["items"] = [];
+  const alternatives = new Map<NormalizedPlug, NormalizedPlug>();
   for (const [page, rows] of pages.entries()) {
     const start = page * pageSize;
     const size = Math.min(pageSize, count - start);
@@ -148,8 +150,10 @@ export function reconcileInventory(
         });
       }
       items.push(
-        ...decodeInventory({ ...metadata, items: rows, plugTable: table })
-          .items,
+        ...decodeInventory(
+          { ...metadata, items: rows, plugTable: table },
+          alternatives,
+        ).items,
       );
     }
   }

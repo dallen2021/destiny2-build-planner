@@ -4,7 +4,11 @@ import {
   ARMOR_3_STAT_NAME_BY_HASH,
   type NormalizedDestinyItem,
 } from "./inventory";
-import { evaluateVaultItems, reviewVault } from "./vault-clean";
+import {
+  evaluateVaultItems,
+  prepareVaultReview,
+  reviewVault,
+} from "./vault-clean";
 
 function makeItem(
   overrides: Partial<NormalizedDestinyItem>,
@@ -205,5 +209,69 @@ describe("Vault Clean protection by instance", () => {
     expect(withDuplicate({ ...other, missingState: true })).toBe("Keep");
     expect(withDuplicate({ ...other, location: "postmaster" })).toBe("Keep");
     expect(withDuplicate({ ...other, stats: [] })).toBe("Keep");
+  });
+  it("assesses 1,000 rolls once per snapshot while protections change", () => {
+    let reads = 0;
+    const rows = Array.from({ length: 1000 }, (_, i) => ({
+      ...armor,
+      id: String(i + 1),
+      itemInstanceId: String(i + 1),
+      get stats() {
+        reads++;
+        return armor.stats;
+      },
+    }));
+    const apply = prepareVaultReview(rows, false);
+    const initial = apply({}, new Map());
+    expect(initial.get("1")?.group).toBe("Keep");
+    expect(reads).toBe(rows.length);
+    const next = apply(
+      { "1": ["slop"], "2": ["keep"] },
+      new Map([["1", ["Draft"]]]),
+    );
+    expect(next.get("1")).toEqual({ group: "Protected", reasons: ["Draft"] });
+    expect(next.get("2")).toEqual({
+      group: "Protected",
+      reasons: ["Tag · keep"],
+    });
+    expect(apply({ "1": ["slop"] }, new Map()).get("1")?.group).toBe("Review");
+    expect(apply({}, new Map())).toEqual(initial);
+    expect(reads).toBe(rows.length);
+    const partial = prepareVaultReview(rows, true);
+    expect(partial({ "1": ["slop"] }, new Map()).get("1")?.group).toBe(
+      "Verify",
+    );
+    expect(partial({ "2": ["keep"] }, new Map()).get("2")?.group).toBe(
+      "Protected",
+    );
+    expect(reads).toBe(rows.length);
+  });
+
+  it("preserves reason order across conflicting sightings and independent reports", () => {
+    const crafted = {
+      ...armor,
+      state: { ...armor.state, crafted: true, locked: true },
+    };
+    const apply = prepareVaultReview(
+      [crafted, { ...armor, isEquipped: true }],
+      false,
+    );
+    const first = apply(
+      { [id]: ["slop", "keep", "build"] },
+      new Map([[id, ["Draft", "Locked"]]]),
+    );
+    expect(first.get(id)?.reasons).toEqual([
+      "Draft",
+      "Locked",
+      "Tag · keep",
+      "Tag · build",
+      "Crafted",
+      "Equipped",
+    ]);
+    first.get(id)!.reasons.length = 0;
+    expect(apply({ [id]: ["slop"] }, new Map()).get(id)).toEqual({
+      group: "Protected",
+      reasons: ["Locked", "Crafted", "Equipped"],
+    });
   });
 });

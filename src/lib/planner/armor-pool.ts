@@ -177,10 +177,10 @@ export function searchPool<T extends SolverItem>(request: Request<T>) {
     if (reason || item.rarity !== "Exotic") continue;
     const { itemHash, name, slotName, icon } = item;
     const entry = exotics.get(itemHash) ?? {
-      name,
+      name: name ?? "",
       itemHash,
       slotName,
-      icon,
+      icon: icon ?? null,
       owned: 0,
       collections: false,
     };
