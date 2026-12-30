@@ -143,7 +143,8 @@ describe("UI restoration contract", () => {
       canEquip: false,
       canTransfer: true,
       transferStatus: 0,
-      cannotEquipReason: 0,
+      cannotEquipReason: 16,
+      isWrapper: false,
     };
     const vault = {
       location: "vault" as const,
@@ -162,7 +163,8 @@ describe("UI restoration contract", () => {
       true,
     );
     for (const patch of [
-      { ...vault, state: { ...state, cannotEquipReason: 128 + 4 } },
+      { ...vault, state: { ...state, cannotEquipReason: 16 + 4 } },
+      { ...vault, state: { ...state, isWrapper: true } },
       { ...vault, state: { ...state, canTransfer: false, transferStatus: 2 } },
       { ...vault, state: { ...state, notEquippable: true as const } },
       {

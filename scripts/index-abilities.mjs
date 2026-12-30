@@ -143,6 +143,23 @@ function plug(d, role) {
     energyTypeHash: capacity?.energyTypeHash ?? cost?.energyTypeHash,
   };
 }
+// An installed empty can differ from the one in the reusable plug set.
+// Accept only inert placeholders in the socket's own category whitelist.
+// Never expand the pool of selectable abilities from this wider lookup.
+const placeholders = records(
+  "InventoryItem",
+  "WHERE json_extract(json, '$.displayProperties.name') IN ('Empty Aspect Socket', 'Empty Fragment Socket')",
+).filter(
+  (d) =>
+    d.itemType === 19 &&
+    d.plug &&
+    !d.plug.energyCost &&
+    !d.plug.energyCapacity &&
+    !d.investmentStats?.length &&
+    !Object.keys(d.stats?.stats ?? {}).length &&
+    !d.perks?.length &&
+    !d.traitIds?.length,
+);
 function socket(z, index) {
   const types = get("SocketType", z.socketTypeHash).plugWhitelist.map(
     (w) => w.categoryIdentifier,
@@ -160,6 +177,12 @@ function socket(z, index) {
   if (z.singleInitialItemHash) hashes.add(z.singleInitialItemHash);
   const choices = [],
     empty = [];
+  const aliases = placeholders.filter(
+    (d) =>
+      types.includes(d.plug.plugCategoryIdentifier) &&
+      ((role === "aspect" && name(d) === "Empty Aspect Socket") ||
+        (role === "fragment" && name(d) === "Empty Fragment Socket")),
+  );
   for (const hash of hashes) {
     const d = item(hash);
     if (!enabled(d) || !types.includes(d.plug?.plugCategoryIdentifier))
@@ -168,10 +191,7 @@ function socket(z, index) {
       ["aspect", "fragment"].includes(role) &&
       !d.traitIds?.includes("item.plug." + role)
     ) {
-      if (
-        name(d) !==
-        "Empty " + (role === "aspect" ? "Aspect" : "Fragment") + " Socket"
-      )
+      if (!aliases.some((p) => p.hash === hash))
         throw Error("Check placeholder " + hash);
       empty.push(hash);
       continue;
@@ -179,6 +199,7 @@ function socket(z, index) {
     plugs[hash] ??= plug(d, role);
     choices.push(hash);
   }
+  for (const { hash } of aliases) if (!empty.includes(hash)) empty.push(hash);
   if (!choices.length) throw Error("Missing options " + types);
   return {
     index,

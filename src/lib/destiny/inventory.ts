@@ -12,6 +12,7 @@ export type DestinyInventoryItem = {
   bucketHash?: number;
   itemHash: number;
   itemInstanceId?: string;
+  isWrapper?: boolean;
   location?: number;
   lockable?: boolean;
   overrideStyleItemHash?: number;
@@ -55,6 +56,7 @@ export type DestinyItemDefinition = {
     value?: number;
   }[];
   isAdept?: boolean;
+  isWrapper?: boolean;
   isFeaturedItem?: boolean;
   isHolofoil?: boolean;
   itemCategoryHashes?: number[];
@@ -382,6 +384,7 @@ export type NormalizedItemState = {
   adept: boolean;
   canEquip: boolean;
   cannotEquipReason?: number;
+  isWrapper?: boolean;
   notEquippable?: true;
   displayOnly?: true;
   missingEquipUnlock?: true;
@@ -1267,6 +1270,13 @@ function normalizeItemState({
 }): NormalizedItemState {
   return {
     adept: Boolean(definition.isAdept),
+    // Omitted is distinct from a confirmed ordinary copy. Only send the
+    // negative verdict when it resolves a conflicting ItemWrapped flag.
+    ...(definition.isWrapper === true || item.isWrapper === true
+      ? { isWrapper: true }
+      : item.isWrapper === false && ((instance?.cannotEquipReason ?? 0) & 16)
+        ? { isWrapper: false }
+        : {}),
     canEquip: instance?.canEquip ?? Boolean(definition.equippingBlock),
     ...(instance?.canEquip === false && instance.cannotEquipReason != null
       ? { cannotEquipReason: instance.cannotEquipReason }

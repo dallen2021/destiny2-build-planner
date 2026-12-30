@@ -49,6 +49,7 @@ export type SolverItem = Pick<
     | "canEquip"
     | "canTransfer"
     | "cannotEquipReason"
+    | "isWrapper"
     | "transferStatus"
     | "missingEquipUnlock"
     | "notEquippable"
@@ -107,6 +108,7 @@ export function solverInput(request: Request): SolverRequest {
           canEquip: state.canEquip,
           canTransfer: state.canTransfer,
           cannotEquipReason: state.cannotEquipReason,
+          isWrapper: state.isWrapper,
           transferStatus: state.transferStatus,
           missingEquipUnlock: state.missingEquipUnlock,
           notEquippable: state.notEquippable,

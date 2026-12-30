@@ -9,6 +9,7 @@ import {
   type Role,
   type Socket,
 } from "@/lib/planner/abilities";
+import { observedSubclass } from "@/lib/planner/abilities/subclass";
 import { slotted } from "@/lib/planner/abilities/socket-artifacts";
 import { armorHashes, choice, order } from "@/lib/planner/gear";
 import { SLOTS, STATS, type Item, type Mod } from "@/lib/planner/model";
@@ -294,6 +295,40 @@ export function plannedTotals(
     delta && whole && !unproven(rows, i) ? points[i] + delta[i] : null,
   );
 }
+export function equippedWarning(equipped: AbilityContext["equipped"]) {
+  const problem =
+    equipped &&
+    observedSubclass(equipped.item, equipped.manifestVersion)?.problem;
+  const sub = equipped && catalog.subclasses[equipped.item.itemHash];
+  const slot =
+    sub && problem?.index != null
+      ? socketName(sub, problem.index)
+      : "Equipped subclass";
+  switch (problem?.code) {
+    case "inactive":
+      return slot + " couldn’t be verified as active in this sync.";
+    case "unreadable":
+      return (
+        slot + " couldn’t be verified because the socket reading is missing."
+      );
+    case "invalid-plug":
+      return (
+        slot +
+        " couldn’t be verified because the choice is outside its catalog."
+      );
+    case "unknown-socket":
+      return "The equipped subclass has an extra socket outside the catalog.";
+    case "duplicate-plug":
+      return slot + " repeats another equipped choice.";
+    case "fragment-overflow":
+      return "Equipped fragments exceed the points granted by the synced aspects.";
+    case "fragment-energy":
+      return "The synced aspects and fragments have incompatible energy types.";
+    default:
+      return "Your equipped subclass couldn’t be verified from this sync.";
+  }
+}
+
 export function whyNoTotals(
   { stats }: Evaluation,
   { rows, gear }: Totals,
@@ -314,7 +349,7 @@ export function whyNoTotals(
             " equipped."
         : outdated(equipped?.manifestVersion)
           ? "The ability catalog is from another game version than your gear, so planned totals are hidden."
-          : "Your equipped aspects and fragments couldn’t be verified, so planned totals are hidden.";
+          : equippedWarning(equipped) + " Planned totals are hidden.";
     case "conditional-change":
       return "This changes a fragment whose stats depend on a condition, so planned totals can’t be checked.";
   }

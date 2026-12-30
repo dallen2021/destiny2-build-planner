@@ -15,6 +15,7 @@ import {
 import type { ArmorGoals, Item } from "@/lib/planner/model";
 import {
   elementOf,
+  equippedWarning,
   outdated,
   snapshot,
   socketName,
@@ -536,7 +537,8 @@ export function AbilityPlanner(props: PlannerProps) {
                           ? "The ability catalog (snapshot " +
                             snapshot +
                             ") is from another game version than your gear, so your equipped setup can’t be checked."
-                          : "Your equipped aspects and fragments couldn’t be verified. Readable choices are shown where available. Refresh before using planned totals."}
+                          : equippedWarning(board.context.equipped) +
+                            " Readable choices are shown where available. Refresh before using planned totals."}
                   </p>
                 )}
                 {tab === "subclass" ? (

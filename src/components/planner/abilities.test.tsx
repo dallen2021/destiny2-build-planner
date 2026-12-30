@@ -337,7 +337,9 @@ describe("the subclass editor", () => {
     ]);
     partial.sockets = partial.sockets.filter((s) => s.index !== 3);
     await start(wearing(partial));
-    expect(screen()).toContain("couldn’t be verified");
+    expect(screen()).toContain(
+      "Melee couldn’t be verified because the socket reading is missing.",
+    );
     expect(button(/^Grenade/).textContent).toContain("Healing Grenade");
     expect(screen()).toContain("Ember of Ashes");
     expect(stat("Health")).toBe("–");
@@ -454,6 +456,32 @@ describe("the subclass editor", () => {
     await press("Pick for 1 point");
     expect(document.querySelector(".ability-sheet")).toBeNull();
     expect(status()).toContain("Artifact 1 of 3");
+  });
+
+  it("shows equipped Stormcaller and numeric totals across a sync with alternate empty fragments", async () => {
+    const storm = subclass(3168997075, SAMPLE.characters[2], [
+      "Chaos Reach",
+      "Arc Soul",
+      "Electrostatic Mind",
+      "Spark of Resistance",
+      "Spark of Frequency",
+      "Spark of Beacons",
+      "Spark of Haste",
+    ]);
+    storm.sockets[11].plugHash = 3363787531;
+    storm.sockets[12].plugHash = 3251563851;
+    await start(wearing(storm), false);
+    await press(/^Warlock/);
+    await until(() => find(/^Subclass · Stormcaller/));
+    for (const sync of [false, true]) {
+      if (sync) await refresh(wearing(structuredClone(storm)));
+      await press(/^Subclass · Stormcaller/);
+      expect(screen()).not.toContain("couldn’t be verified");
+      expect(button(/^Super/).textContent).toContain("Chaos Reach");
+      expect(button(/^Fragment 1/).textContent).toContain("Equipped");
+      expect(stat("Health")).toMatch(/^\d+$/);
+      await back();
+    }
   });
 
   it("shows what a fragment swap costs, once", async () => {

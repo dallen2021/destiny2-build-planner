@@ -427,13 +427,19 @@ it("rebuilds tiered frame timing, secondary stats and capped values once", () =>
   }
 });
 
+// The weapon AND the mod carry isAdept. The mod's +10 is conditional,
+// unlike a barrel or magazine. Use the actual investment shapes.
+const adeptMod = (hash: number) => ({
+  ...plug("Mod", {}, "v400.weapon.mod_guns", { [hash]: 10 }),
+  isAdept: true,
+});
 it("uses installed enhancement progress on Adept secondaries, independent of level", () => {
   const frame = plug("Heavy Burst", { [reload]: 10 }, "intrinsics", {
     [range]: 2,
     [handling]: 2,
     [stability]: 2,
   });
-  const plugs = [frame, plug("Adept Range", { [range]: 10 })];
+  const plugs = [frame, adeptMod(range)];
   const gun = (progress?: number, tier?: number) =>
     read(
       { [range]: 56, [handling]: 39, [stability]: 39, [reload]: 40 },
@@ -472,7 +478,7 @@ it("uses installed enhancement progress on Adept secondaries, independent of lev
   });
   expect(
     read(
-      { [range]: 81, [handling]: 52, [reload]: 53 },
+      { [range]: 81, [handling]: 52, [reload]: 43 },
       {
         [range]: 83,
         [handling]: 54,
@@ -480,7 +486,7 @@ it("uses installed enhancement progress on Adept secondaries, independent of lev
         3555269338: 0,
         2715839340: 0,
       },
-      [glaive],
+      [glaive, adeptMod(reload)],
       null,
       8,
       false,
@@ -494,4 +500,44 @@ it("uses installed enhancement progress on Adept secondaries, independent of lev
     3555269338: 0,
     2715839340: 0,
   });
+});
+
+it("requires an enabled Adept weapon mod and corroborated reading for the secondary bonus", () => {
+  const frame = plug("Intrinsic", { [handling]: 10 }, "intrinsics", {
+    [range]: 2,
+  });
+  const mod = adeptMod(range);
+  const result = (
+    reported: number,
+    candidate = mod,
+    adept = true,
+    disabled = false,
+  ) =>
+    read(
+      { [range]: 56 },
+      { [range]: reported },
+      [frame, candidate],
+      null,
+      32,
+      disabled,
+      adept,
+      2728416796,
+    ).stat(range);
+  expect(result(68)).toMatchObject({
+    value: 70,
+    reported: 68,
+    sources: [
+      [1, 4],
+      [2, 10],
+    ],
+  });
+  expect(result(70).reported).toBeUndefined();
+  expect(result(70).value).toBe(70);
+  expect(result(69).value).toBe(69);
+  expect(result(68, mod, false).sources).toBeUndefined();
+  expect(result(68, mod, true, true).value).toBe(68);
+  expect(result(68, { ...mod, isAdept: false }).value).toBe(68);
+  expect(
+    result(68, { ...mod, plug: { plugCategoryIdentifier: "frames" } }).value,
+  ).toBe(68);
 });

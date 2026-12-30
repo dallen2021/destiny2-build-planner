@@ -134,6 +134,20 @@ export function reachableForPlan(item: SolverItem, character?: string) {
   );
 }
 
+// EquipFailureReason.ItemWrapped (formerly ItemNotOnCharacter) can
+// conflict with the item component in the Vault. Resolve only this bit,
+// only on a confirmed non-wrapper. Validate before bitwise conversion.
+export function planningEquipFlags(item: SolverItem) {
+  const flags = item.state.cannotEquipReason ?? 0;
+  if (!Number.isInteger(flags) || flags < 0 || flags > 255) return null;
+  return item.location === "vault" &&
+    item.characterId === null &&
+    !item.isEquipped &&
+    item.state.isWrapper === false
+    ? flags & ~16
+    : flags;
+}
+
 // Vault instances have no Guardian context (Bungie-net/api#674). Use
 // the proposed wearer and loadout without changing live equip eligibility.
 function gearRestriction(item: SolverItem, character?: string) {
@@ -144,6 +158,7 @@ function gearRestriction(item: SolverItem, character?: string) {
       : "Cannot transfer from another Guardian";
   if (item.isEquipped && (!character || item.characterId === character))
     return null;
+  if (state.isWrapper) return "Unwrap this item first";
   if (state.notEquippable)
     return "Not wearable according to the item definition";
   if (state.missingEquipUnlock) return "Missing an equip unlock";
@@ -152,12 +167,14 @@ function gearRestriction(item: SolverItem, character?: string) {
 
   // Destiny.EquipFailureReason is a bit mask. Don't drop a hard restriction
   // when it arrives alongside a replaceable Exotic or current activity.
-  const flags = state.cannotEquipReason ?? 0;
-  if (!Number.isInteger(flags) || flags < 0 || flags > 255)
-    return "Unrecognized equip restriction";
+  const flags = planningEquipFlags(item);
+  if (flags === null) return "Unrecognized equip restriction";
   if (flags & 64) return "Blocked by Bungie";
   if (flags & 1) return "Bungie marks this item as non-equippable";
-  if (flags & 16) return "Unwrap this item first";
+  if (flags & 16)
+    return vault
+      ? "Bungie reported a wrapping restriction without item confirmation"
+      : "Bungie reported a wrapping restriction";
   if (flags & 32) return "Item still loading. Refresh inventory";
   if (flags & 4) return "Equip unlock requirement not met";
   if (flags & 8) return "Level requirement not met";
