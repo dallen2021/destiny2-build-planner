@@ -79,6 +79,29 @@ it("names the shader on the armor and shows its own icon", async () => {
   expect(swatch()).toContain("/common/7.png");
 });
 
+it("uses the armor dyes directly for default shader sockets and preserves overrides", async () => {
+  const piece = {
+    ...wear(armor[0], 2325217837, "Default Shader"),
+    appliedDyes: [17],
+  };
+  await show([piece, wear(armor[1], 7, "One")]);
+  expect(view().items[0]).toMatchObject({ shader: null, dyes: [17] });
+  expect(view().items[1].shader).toBe("7");
+  await choose("Preview shader", "2171727442");
+  expect(view().items[0]).toMatchObject({
+    shader: "2171727442",
+    dyes: undefined,
+  });
+  await press("Restore");
+  expect(view().items[0]).toMatchObject({ shader: null, dyes: [17] });
+  await show([
+    wear(armor[0], 4248210736, "Plug 4248210736"),
+    wear(armor[1], 8, "Empty Shader Socket"),
+  ]);
+  expect(view().items[0].shader).toBeNull();
+  expect(view().items[1].shader).toBeNull();
+});
+
 it("never calls the shader of drafted armor equipped", async () => {
   const draft = armor.map((i) => ({ ...i, isEquipped: false }));
   await show(draft.map((i) => wear(i, 7, "Bitterpearl")));

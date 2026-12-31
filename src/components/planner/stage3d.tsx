@@ -29,6 +29,23 @@ const shaders = [
   [1284563767, "Midnight Talons"],
 ] as const;
 
+const shaderSocket = (item: Item) =>
+  item.sockets.find((s) => s.isEnabled && s.category === "shader");
+
+// Both default plugs in the public manifest lack palettes. Their colors
+// come with the mesh, even when the socket label is missing or translated.
+function armorShader(item: Item) {
+  const plug = shaderSocket(item);
+  if (
+    !plug?.plugHash ||
+    plug.plugHash === 2325217837 ||
+    plug.plugHash === 4248210736 ||
+    /^(?:Default Shader|Empty Shader Socket)$/i.test(plug.name)
+  )
+    return null;
+  return String(plug.plugHash);
+}
+
 export function Stage3D({
   armor,
   theme,
@@ -54,20 +71,13 @@ export function Stage3D({
       armor.map((i) => ({
         hash: String(i.renderHash ?? i.itemHash),
         dyes: shader ? undefined : i.appliedDyes,
-        shader:
-          shader ||
-          i.sockets
-            .find((s) => s.isEnabled && s.category === "shader")
-            ?.plugHash.toString() ||
-          null,
+        shader: shader || armorShader(i),
       })),
     [armor, shader],
   );
   // The armor may be a draft, so nothing here says equipped.
   // The shader on every piece, or none when they differ or Bungie names none.
-  const worn = armor.map((i) =>
-    i.sockets.find((s) => s.isEnabled && s.category === "shader"),
-  );
+  const worn = armor.map(shaderSocket);
   const own = worn.every((s) => s?.plugHash === worn[0]?.plugHash)
     ? worn[0]
     : undefined;

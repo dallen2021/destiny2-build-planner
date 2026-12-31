@@ -100,7 +100,10 @@ type RenderMetadata = {
 
 const TABLE_ENTRY_STRIDE = 272;
 const NAME_BYTES = 256;
-const HIGHEST_LOD = 0;
+
+// Mobile category values enumerate ranges. 0, 01, 012 and 0123 all
+// include the highest detail. Category 4 is the first lower-only range (1).
+const detailRange = (part: StagePart) => part.lod_category?.value ?? 0;
 
 function parseContainer(buffer: ArrayBuffer): {
   files: Map<string, Uint8Array>;
@@ -280,8 +283,12 @@ function extractRenderMesh(
     indices: number[];
     dyeIndex: number[];
   }>();
-  for (const part of mesh.stage_part_list ?? []) {
-    if ((part.lod_category?.value ?? 0) !== HIGHEST_LOD) continue;
+  // Some meshes only have a shared 01 pass. Where several passes cover
+  // the same faces, keep the more specific one's material and dye first.
+  const parts = (mesh.stage_part_list ?? [])
+    .filter((part) => detailRange(part) >= 0 && detailRange(part) <= 3)
+    .sort((a, b) => detailRange(a) - detailRange(b));
+  for (const part of parts) {
     const start = part.start_index;
     const count = part.index_count;
     const key = start + ":" + count;

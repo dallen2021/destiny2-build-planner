@@ -13,6 +13,27 @@ import type { createScene } from "./guardian-scene";
 
 export type { GearItem };
 type Scene = ReturnType<typeof createScene>;
+type Status = { state: "loading" | "ready" | "error"; message: string };
+const loading: Status = { state: "loading", message: "Loading armor…" };
+
+// The planner hides the WebGL canvas on errors. A missing palette or
+// individual mesh still leaves a usable model with a retryable warning.
+function outfitStatus(
+  loaded: number,
+  total: number,
+  missingShader: boolean,
+): Status {
+  if (!loaded) return { state: "error", message: "No matching 3D assets" };
+  if (loaded < total)
+    return {
+      state: "ready",
+      message: loaded + " of " + total + " pieces loaded",
+    };
+  return {
+    state: "ready",
+    message: missingShader ? "Shader unavailable · showing armor defaults" : "",
+  };
+}
 
 type Props = {
   items: GearItem[];
@@ -39,8 +60,9 @@ export function GearCanvas({
 }: Props) {
   const mount = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState<Scene>();
-  const [status, setStatus] = useState("Loading armor…");
+  const [status, setStatus] = useState<Status>(loading);
   const [retry, setRetry] = useState(0);
+  const [retryAssets, setRetryAssets] = useState(0);
   // Pinning a piece or renaming a build can produce a new items array without
   // any visual changes. Use the encoded URLs as the dependency for loading.
   const key = [...new Set(items.map((i) => gearUrl(i, female)))]
@@ -73,7 +95,8 @@ export function GearCanvas({
     function lost(event: Event) {
       event.preventDefault();
       scene?.stop();
-      setStatus("3D paused");
+      setStage(undefined);
+      setStatus({ state: "error", message: "3D paused" });
     }
     async function start() {
       if (disposed || started || !visible || document.hidden) return;
@@ -90,7 +113,7 @@ export function GearCanvas({
           powerPreference: "low-power",
         });
         if (!context) {
-          setStatus("WebGL 2 unavailable");
+          setStatus({ state: "error", message: "WebGL 2 unavailable" });
           return;
         }
         const loadingScene = import("./guardian-scene");
@@ -103,7 +126,7 @@ export function GearCanvas({
       } catch {
         if (!disposed) {
           canvas.remove();
-          setStatus("3D unavailable");
+          setStatus({ state: "error", message: "3D unavailable" });
         }
       }
     }
@@ -135,29 +158,34 @@ export function GearCanvas({
     const controller = new AbortController();
     const { signal } = controller;
     const timer = setTimeout(() => {
-      setStatus("Loading armor…");
+      setStatus(loading);
+      const urls = key ? key.split(" ") : [];
       void current
-        .equip(key ? key.split(" ") : [], female, signal)
-        .then((message) => {
-          if (!signal.aborted) setStatus(message ?? "");
+        .equip(urls, female, signal)
+        .then((result) => {
+          if (!signal.aborted && result)
+            setStatus(
+              outfitStatus(result.loaded, urls.length, result.missingShader),
+            );
         })
         .catch(() => {
-          if (!signal.aborted) setStatus("3D unavailable");
+          if (!signal.aborted)
+            setStatus({ state: "error", message: "3D unavailable" });
         });
     }, 0);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [key, female, stage]);
-  const loading = status === "Loading armor…";
+  }, [key, female, stage, retryAssets]);
+  const { state, message } = status;
   return (
     <div
       className="gear-view"
       data-unavailable={
-        status === "WebGL 2 unavailable" || status === "3D paused"
+        message === "WebGL 2 unavailable" || message === "3D paused"
       }
-      data-state={!status ? "ready" : loading ? "loading" : "error"}
+      data-state={state}
       style={{ position: "relative", width: "100%", height: "100%" }}
     >
       <div
@@ -165,14 +193,16 @@ export function GearCanvas({
         className="model-mount"
         style={{ width: "100%", height: "100%" }}
       />
-      {showStatus && status && (
+      {showStatus && message && (
         <div className="model-status" role="status">
-          {status}
-          {!loading && (
+          {message}
+          {state !== "loading" && (
             <button
               onClick={() => {
-                setStatus("Loading armor…");
-                setRetry((n) => n + 1);
+                setStatus(loading);
+                // A working scene can reuse its meshes, palettes and camera.
+                if (state === "ready") setRetryAssets((n) => n + 1);
+                else setRetry((n) => n + 1);
               }}
             >
               Retry
