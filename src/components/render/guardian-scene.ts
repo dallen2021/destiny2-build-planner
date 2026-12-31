@@ -202,7 +202,7 @@ export function createScene(
       updateMotion();
       if (!assets.size) {
         render();
-        return "No matching 3D assets";
+        return { loaded: 0, missingShader: false };
       }
       pose();
       group.position.setScalar(0);
@@ -216,11 +216,7 @@ export function createScene(
         urls.length >= 4 ? 0 : -center.z,
       );
       frame(initial);
-      if (assets.size === urls.length && colors.size < shaders.size)
-        return "Shader unavailable · showing armor defaults";
-      return assets.size === urls.length
-        ? ""
-        : assets.size + " of " + urls.length + " pieces loaded";
+      return { loaded: assets.size, missingShader: colors.size < shaders.size };
     },
     dispose() {
       motion.dispose();

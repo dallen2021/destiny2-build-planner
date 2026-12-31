@@ -10,7 +10,7 @@ const draw = (
   start_index,
   index_count,
   primitive_type: 5,
-  lod_category: { value: 0 },
+  lod_category: { value: 0, name: "_lod_category_0" },
   gear_dye_change_color_index: dye,
   shader: { static_textures: textures },
 });
@@ -110,11 +110,38 @@ it("uses complete static map triplets only and separates unknown materials", () 
   expect(meshes[1].staticMaps).toBeUndefined();
   expect(meshes[1].indices).toHaveLength(3);
 });
+it("reads a shared level 0–1 strip once and skips its level 2–3 replacement", () => {
+  const high = {
+    ...draw(0, 4, 2),
+    lod_category: { value: 1, name: "_lod_category_01" },
+  };
+  const low = {
+    ...draw(5, 3, 4),
+    lod_category: { value: 8, name: "_lod_category_23" },
+  };
+  const [m] = gear([0, 1, 2, 3, 65535, 4, 5, 6], [high, low, high, low]);
+  expect(m.indices).toEqual([0, 1, 2, 1, 3, 2]);
+  expect(m.dyeIndex).toEqual([2, 2, 2, 2]);
+});
+
+it("keeps the level 0 dye when a shared pass draws the same faces first", () => {
+  const shared = {
+    ...draw(0, 7, 3),
+    lod_category: { value: 3, name: "_lod_category_0123" },
+  };
+  const [m] = gear([0, 1, 2, 65535, 3, 4, 5], [shared, draw(0, 3, 1)]);
+  expect(m.indices).toHaveLength(6);
+  expect(m.dyeIndex).toEqual([1, 1, 1, 3, 3, 3]);
+});
+
 it("skips lower detail and degenerate lists while preserving valid faces", () => {
   const list = { ...draw(0, 6), primitive_type: 3 };
   const [m] = gear(
     [2, 2, 1, 3, 5, 6, 1, 2, 3],
-    [list, { ...draw(6, 3), lod_category: { value: 1 } }],
+    [
+      list,
+      { ...draw(6, 3), lod_category: { value: 4, name: "_lod_category_1" } },
+    ],
   );
   expect(m.positions.filter((_, i) => i % 3 === 0)).toEqual([3, 5, 6]);
 });

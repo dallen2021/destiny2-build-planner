@@ -25,7 +25,7 @@ let visible: (on: boolean) => void;
 const disconnect = vi.fn();
 const scene = {
   change: vi.fn(),
-  equip: vi.fn().mockResolvedValue(null),
+  equip: vi.fn().mockResolvedValue({ loaded: 2, missingShader: false }),
   dispose: vi.fn(),
   stop: vi.fn(),
 };
@@ -54,6 +54,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -83,6 +84,44 @@ it("waits until visible, reuses one context and warms only the first distinct ge
   act(() => root.render(null));
   expect(scene.dispose).toHaveBeenCalledOnce();
   expect(mocks.preload).toHaveBeenCalledTimes(3);
+});
+
+const flushGear = () => act(async () => vi.advanceTimersByTimeAsync(0));
+async function showOutfit(loaded: number, missingShader: boolean) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+    {} as WebGL2RenderingContext,
+  );
+  scene.equip.mockResolvedValueOnce({ loaded, missingShader });
+  act(() => root.render(<GearCanvas items={gear} />));
+  await act(async () => visible(true));
+  await flushGear();
+  return container.querySelector(".gear-view")!;
+}
+
+it.each([
+  ["1 of 2 pieces loaded", 1, false],
+  ["Shader unavailable", 2, true],
+] as const)(
+  "keeps the model visible during '%s' and reuses the scene on retry",
+  async (warning, loaded, missingShader) => {
+    const stage = await showOutfit(loaded, missingShader);
+    expect(stage.getAttribute("data-state")).toBe("ready");
+    expect(stage.textContent).toContain(warning);
+    act(() => container.querySelector("button")!.click());
+    await flushGear();
+    expect(scene.equip).toHaveBeenCalledTimes(2);
+    expect(mocks.createScene).toHaveBeenCalledOnce();
+    expect(stage.getAttribute("data-state")).toBe("ready");
+    expect(stage.textContent).toBe("");
+  },
+);
+
+it("keeps the placeholder when no geometry loaded", async () => {
+  const stage = await showOutfit(0, true);
+  expect(stage.getAttribute("data-state")).toBe("error");
+  expect(container.textContent).toContain("No matching 3D assets");
+  expect(container.textContent).toContain("Retry");
 });
 
 it("does not ask for assets on a hidden page or a device without WebGL", async () => {
