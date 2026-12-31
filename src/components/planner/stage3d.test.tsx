@@ -7,6 +7,7 @@ import type { Item } from "@/lib/planner/model";
 import { Stage3D } from "./stage3d";
 
 const canvas = vi.hoisted(() => vi.fn());
+const horizon = vi.hoisted(() => vi.fn());
 vi.mock("@/components/render/guardian-canvas", () => ({
   GearCanvas: (props: object) => {
     canvas(props);
@@ -14,7 +15,10 @@ vi.mock("@/components/render/guardian-canvas", () => ({
   },
 }));
 vi.mock("./horizon", () => ({
-  Horizon: () => null,
+  Horizon: (props: object) => {
+    horizon(props);
+    return null;
+  },
   useSkyMotion: () => ({ moving: true, toggleMotion: () => {} }),
 }));
 
@@ -71,6 +75,38 @@ afterEach(() => {
   act(() => root.unmount());
   document.body.replaceChildren();
   vi.unstubAllGlobals();
+});
+
+it("releases the background after the first frame or a bounded wait", async () => {
+  vi.useFakeTimers();
+  try {
+    const done = vi.fn();
+    const stage = (
+      <Stage3D
+        armor={armor}
+        theme="starfall"
+        female={false}
+        onFirstFrame={done}
+      />
+    );
+    act(() => root.render(stage));
+    expect(horizon.mock.lastCall![0].pending).toBe(true);
+    act(() => view().onFirstFrame());
+    expect(done).toHaveBeenCalledOnce();
+    await show(armor);
+    expect(horizon.mock.lastCall![0].pending).toBe(false);
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(done).toHaveBeenCalledOnce();
+    act(() => root.render(stage));
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(done).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("names the shader on the armor and shows its own icon", async () => {

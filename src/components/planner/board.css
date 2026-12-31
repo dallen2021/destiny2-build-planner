@@ -585,6 +585,9 @@
 .planner .tile[data-rarity="exotic"] .tile-art {
   background: #b99627;
 }
+.planner .tile[data-rarity="exotic"] .tile-art > small {
+  color: #111827;
+}
 .planner .tile[data-masterwork] .tile-art::after {
   content: "";
   position: absolute;

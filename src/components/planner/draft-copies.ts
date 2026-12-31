@@ -19,6 +19,8 @@ export type Trouble = {
   kind: AbilityDraftFailure;
   // What is stored in place of this tab's draft, if anything.
   other?: "changed" | "unreadable";
+  latest?: Working;
+  revised?: boolean;
 };
 
 const same = (a?: Working | null, b?: Working | null) =>
@@ -101,13 +103,28 @@ export function useDraftCopies(
     noticed.current.delete(id);
     report((now) => (now?.id === id ? undefined : now));
   }
-  function notice(id: string, kind: Trouble["kind"]) {
+  function notice(
+    id: string,
+    kind: Trouble["kind"],
+    next?: Working | null,
+    reviewed = false,
+  ) {
     try {
       const now = fresh(id);
-      noticed.current.set(id, now);
+      // The same edit can arrive before our write, even if the storage
+      // event hasn't run. Adopt its handle, including the saved source.
+      if (kind === "changed" && next && same(now.value, next)) {
+        hold(id, now, now.value);
+        return settle(id);
+      }
+      // A storage event can update the comparison, never the revision we
+      // are allowed to replace. Only a failed explicit choice renews it.
+      if (reviewed || !noticed.current.has(id)) noticed.current.set(id, now);
       report({
         id,
         kind,
+        revised: reviewed && kind === "changed",
+        latest: now.value,
         other: now.unreadable
           ? "unreadable"
           : now.value && !same(now.value, held.current.get(id)?.value)
@@ -170,7 +187,7 @@ export function useDraftCopies(
     } catch (error) {
       // Nothing is unsaved here, so another tab's draft just stays.
       if (!next && copyFailure(error) === "changed") settle(id);
-      else fail(id, error);
+      else notice(id, copyFailure(error), next);
     }
   }
   // Another tab can change what `left` finds. Reading it again takes a render.
@@ -185,11 +202,12 @@ export function useDraftCopies(
         hold(guardian, now, now.value);
         settle(guardian);
       } else if (!now.value && !now.unreadable) {
-        hold(guardian, now, null);
-        // Another tab was done with the draft. Edits made here are not.
+        // A deletion also needs confirmation before a later edit here
+        // may recreate the shared copy.
         if (current && edited.current.has(guardian))
           notice(guardian, "changed");
         else if (trouble?.id === guardian) notice(guardian, trouble.kind);
+        else hold(guardian, now, null);
       } else if (edited.current.has(guardian)) notice(guardian, "changed");
     } catch {
       // Nothing was written, so nothing is lost. The next edit reports it.
@@ -225,7 +243,7 @@ export function useDraftCopies(
         held.current.get(guardian)?.legacy?.clear();
         settle(guardian);
       } catch (error) {
-        fail(guardian, error);
+        notice(guardian, copyFailure(error), current, true);
       }
     },
     // The stored draft, for this tab to use from now on.
@@ -240,6 +258,6 @@ export function useDraftCopies(
         fail(guardian, error);
       }
     },
-    dismiss: () => report(undefined),
+    dismiss: () => settle(guardian),
   };
 }

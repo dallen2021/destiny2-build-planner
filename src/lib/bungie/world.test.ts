@@ -1,6 +1,13 @@
 import { DatabaseSync } from "node:sqlite";
-import { it, expect } from "vitest";
-import { createBundleReader, lookupBundle } from "./world";
+import { it, expect, vi } from "vitest";
+import {
+  createBundleReader,
+  lookupBundle,
+  readWorld,
+  currentWorld,
+} from "./world";
+import * as database from "./manifest-database";
+import * as catalog from "./manifest";
 import { normalizeDestinyInventory } from "../destiny/inventory";
 
 function manifest() {
@@ -171,6 +178,62 @@ it("looks up signed manifest IDs, resolves set perks and keeps vault slots separ
     });
     expect(inventory.items[1].appliedDyes).toBeUndefined();
   } finally {
+    db.close();
+  }
+});
+
+it("times cold, joined, warm and stale lookups without sharing request measurements", async () => {
+  const db = manifest();
+  for (const table of [
+    "InventoryItem",
+    "EquipableItemSet",
+    "Stat",
+    "InventoryBucket",
+    "DamageType",
+    "SandboxPerk",
+  ])
+    db.exec("INSERT INTO Destiny" + table + "Definition VALUES(1,'{}')");
+  const versions = vi.spyOn(catalog, "getDestinyManifest").mockResolvedValue({
+    version: "first",
+    mobileWorldContentPaths: {
+      en: "/common/destiny2_content/sqlite/en/example",
+    },
+  });
+  const open = vi.spyOn(database, "openManifestDatabase").mockResolvedValue(db);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("fixture")));
+  const owner = vi.fn(),
+    joined = vi.fn(),
+    warm = vi.fn(),
+    stale = vi.fn();
+  const phases = (observer: typeof owner) =>
+    observer.mock.calls.map(([phase]) => phase);
+  try {
+    const [first, second] = await Promise.all([
+      readWorld("key", [1], undefined, owner),
+      readWorld("key", [1], undefined, joined),
+    ]);
+    expect(first).toEqual(second);
+    expect(phases(owner)).toEqual([
+      "manifest_version",
+      "manifest_headers",
+      "manifest_open",
+      "manifest_prepare",
+      "definitions",
+    ]);
+    expect(phases(joined)).toEqual(["manifest_wait", "definitions"]);
+    await readWorld("key", [1], undefined, warm);
+    expect(phases(warm)).toEqual(["manifest_hit", "definitions"]);
+    expect(open).toHaveBeenCalledOnce();
+    versions.mockRejectedValue(new Error("offline"));
+    expect((await readWorld("key", [1], undefined, stale)).stale).toBe(true);
+    expect(phases(stale)).toEqual(["manifest_stale", "definitions"]);
+    await expect(currentWorld("key", "first")).rejects.toThrow("offline");
+    for (const observer of [owner, joined, warm, stale])
+      for (const [, duration] of observer.mock.calls)
+        expect(duration).toBeGreaterThanOrEqual(0);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     db.close();
   }
 });

@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { GearCanvas } from "@/components/render/guardian-canvas";
 import { Horizon, useSkyMotion, type Theme } from "./horizon";
 import {
@@ -51,13 +51,23 @@ export function Stage3D({
   theme,
   female,
   poster,
+  onFirstFrame,
 }: {
   armor: Item[];
   theme: Theme;
   female: boolean;
   poster?: string;
+  onFirstFrame?: () => void;
 }) {
   const { moving, toggleMotion } = useSkyMotion(theme);
+  // Prioritize the visible Guardian. A slow asset, an offscreen model or a
+  // user-initiated theme preview must not block the background indefinitely.
+  const [firstTheme] = useState(theme);
+  useEffect(() => {
+    if (!onFirstFrame) return;
+    const timer = setTimeout(onFirstFrame, 5000);
+    return () => clearTimeout(timer);
+  }, [onFirstFrame]);
   const motionLabel = moving
     ? "Pause background and shaders"
     : "Animate background and shaders";
@@ -88,7 +98,11 @@ export function Stage3D({
     : own?.icon;
   return (
     <>
-      <Horizon theme={theme} moving={moving} />
+      <Horizon
+        theme={theme}
+        moving={moving}
+        pending={!!onFirstFrame && firstTheme === theme}
+      />
       <section className="showcase" aria-label="Guardian in 3D">
         <div className="ground-shadow" />
         <div className="guardian">
@@ -108,6 +122,7 @@ export function Stage3D({
             />
           )}
           <GearCanvas
+            onFirstFrame={onFirstFrame}
             items={pieces}
             moving={moving}
             pose={pose}

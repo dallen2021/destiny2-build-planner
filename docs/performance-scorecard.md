@@ -1,5 +1,61 @@
 # Performance scorecard
 
+## Round 4 · First outfit and recovery
+
+Compared with [PR 91 on dev](https://github.com/dallen2021/destiny2-build-planner/tree/aaf1401aa2c4f7db8397cba8983c474b2ff552d6) using local production builds. Four fresh Chromium contexts per column, baseline build first. Times are medians from navigation. Contexts share driver and server warm-up. Software rendering on Linux and a synthetic three-Guardian inventory with 1,143 items isolate client work. Actual signed-in latency depends on the device, profile and network.
+
+| Milestone | Previous | Current | Previous reduced motion | Current reduced motion |
+| --- | ---: | ---: | ---: | ---: |
+| First content | 0.35 s | 0.46 s | 0.45 s | 0.61 s |
+| First gear request | 2.00 s | 1.48 s | 2.22 s | 2.11 s |
+| Outfit ready | 2.99 s | 2.67 s | 2.94 s | 3.15 s |
+| Second animation callback after ready | 5.44 s | 4.77 s | 5.43 s | 6.23 s |
+
+The frame measurement approximates a rendering opportunity. The test loads five local Warlock assets with the same theme. The closed theme picker now uses the small CPU preview. The painted background waits for the first outfit or a five-second timeout. Flat themes and an explicit theme preview can appear immediately.
+
+In the first series the normal-motion frame ranged from 5.08 to 7.66 seconds previously and 4.12 to 10.03 seconds afterward. With reduced motion it ranged from 4.45 to 6.80 seconds previously and 5.61 to 8.47 seconds afterward. First content and reduced-motion frame medians were slower. The initial theme thumbnail no longer requires a synchronous WebGL pixel read. The software renderer can still stall during context creation.
+
+### Alternating builds
+
+For a second check, each pair used fresh contexts in a shared browser and alternated which build ran first. Both local servers used the same synthetic inventory and five armor assets. Each row shows the median second animation callback after the model reported ready.
+
+| Motion | Previous | Current | Earlier current frame |
+| --- | ---: | ---: | ---: |
+| Normal | 5,327.5 ms | 4,130.0 ms | 4 of 4 |
+| Reduced | 5,429.0 ms | 4,313.5 ms | 4 of 4 |
+
+These small samples measure scheduling on one machine. They do not establish how much time a signed-in player saves.
+
+### Public manifest replay
+
+| Input chunk | Previous open | Current open |
+| --- | ---: | ---: |
+| 4 KiB | 2,235.5 ms | 1,416.0 ms |
+| 16 KiB | 1,997.5 ms | 1,666.0 ms |
+| 64 KiB | 2,028.0 ms | 2,114.0 ms |
+
+Node 22 replayed the same in-memory archive in four alternating pairs per chunk size. Each open included inflation, validation, temporary storage and SQLite setup. All 24 trials resolved 1,101 public definitions. Small chunks share native inflation calls. Reads larger than 8 KiB pass through directly. The larger-chunk controls show run-to-run variability. No network, account or deployment latency is included.
+
+### Keyboard recovery
+
+All 13 model retries recovered after an injected HTTP 503. These medians run from Enter to the second animation callback after recovery. The benchmark overlapped a build on the same machine, so use the times for diagnosis only.
+
+| Failed resource | Trials | Requests per retry | Canvas reused | Median |
+| --- | ---: | ---: | --- | ---: |
+| Bond | 5 | 1 | Yes | 620 ms |
+| Shader | 5 | 1 | Yes | 1,010 ms |
+| All five pieces | 3 | 5 | No | 3,334 ms |
+
+Single-resource retries fetched a public asset from dev. Full retries used local fixtures. Focus returned to the model on success and to Retry on repeated failure. Five simulated inventory refreshes each made one request and kept focus on Refresh inventory.
+
+### Verification
+
+- Exercise the same Guardian in independent tabs. An identical edit should converge. If another edit arrives during a conflict, the first overwrite attempt must preserve the newer version. Different saved-build sources remain distinct.
+- Simulate 503s for one armor piece or one palette. Retry reuses the canvas and requests the missing resource. A complete failure needs a new scene. After keyboard activation, check focus on the model or the returning Retry button.
+- In browser Performance, inspect the first `d2:` marks per page. The inventory response exposes same-origin `Server-Timing` durations. The `world` interval includes manifest work, any shared wait and definition lookup. The `manifest_open` interval includes body download and unpacking. Neither should be added twice. Collect only the names and durations.
+
+Run `npm test`, `npm run lint` and `npm run build` with Node 22. The build checks the entry and worker size limits.
+
 ## Round 3 · Larger vaults
 
 **39 wins in 39 six-stat searches.** Against [Round 2 on dev](https://github.com/dallen2021/destiny2-build-planner/tree/e89f2cf92b44749f10855d2d2c1524ec8a725bed), the solver visited **1,875,772** states, down from **3,524,287** (46.8%). The same 117 builds won in the same order, including exact copies, mods, moves, edits and remaining energy. These are synthetic stress tests. The number of armor pieces describes the input, independent of in-game vault capacity.

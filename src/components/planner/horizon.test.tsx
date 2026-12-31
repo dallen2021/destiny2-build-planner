@@ -35,6 +35,7 @@ const button = (label: string) =>
   )!;
 
 beforeEach(() => {
+  vi.mocked(card.borrowEngine).mockClear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   // jsdom cannot draw. The scene must cope without a canvas.
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
@@ -96,6 +97,15 @@ it.each([
   expect(sky.style.background).toBe(color);
   expect(sky.childElementCount).toBe(0);
   expect(frames).not.toHaveBeenCalled();
+});
+
+it("keeps the decorative context off the first outfit's path", () => {
+  act(() => root.render(<Horizon theme="starfall" moving pending />));
+  expect(card.borrowEngine).not.toHaveBeenCalled();
+  expect(document.querySelector(".horizon canvas")).toBeNull();
+  act(() => root.render(<Horizon theme="starfall" moving />));
+  expect(card.borrowEngine).toHaveBeenCalledOnce();
+  expect(document.querySelector(".horizon canvas")).not.toBeNull();
 });
 
 it("still switches scenes when storage is unavailable", () => {
@@ -490,9 +500,12 @@ it("rests while the tab is hidden", () => {
   expect(frames).toHaveBeenCalledTimes(1);
 });
 
-it("shows a picture and a name for every scene in the picker", () => {
+it("reserves WebGL previews for the open picker and labels every scene", () => {
   act(() => root.render(<Picker />));
+  expect(button("Themes").querySelector("canvas.pixel-thumb")).not.toBeNull();
+  expect(card.borrowEngine).not.toHaveBeenCalled();
   act(() => button("Themes").click());
+  expect(card.borrowEngine).toHaveBeenCalled();
   const tiles = document.querySelectorAll(".theme-panel button[aria-pressed]");
   expect(tiles).toHaveLength(13);
   for (const tile of tiles) {
