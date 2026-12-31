@@ -163,6 +163,16 @@ async function inventory(
         : "application/json",
   );
   expect(response.headers.get("vary")).toContain("Accept");
+  const timings = response.headers.get("server-timing")!.split(", ");
+  expect(timings.map((field) => field.split(";")[0])).toEqual([
+    "session",
+    "profile",
+    "definition_request",
+    "world",
+    "normalize",
+    "serialize",
+  ]);
+  for (const field of timings) expect(field).toMatch(/^[a-z_]+;dur=\d+\.\d$/);
   expect(response.headers.get("cache-control")).toBe("private, no-store");
   const json = await response.json();
   expect("plugTable" in json).toBe(

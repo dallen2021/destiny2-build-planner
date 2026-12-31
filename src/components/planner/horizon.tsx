@@ -1,6 +1,7 @@
 "use client";
 
 import { Check, ChevronDown } from "lucide-react";
+import { markStartup } from "@/lib/planner/startup";
 import {
   useEffect,
   useId,
@@ -223,7 +224,7 @@ export function Themes({
         aria-controls={open ? panel : undefined}
         onClick={() => setOpen(!open)}
       >
-        <Picture theme={selected} /> Themes <ChevronDown size={13} />
+        <Picture theme={selected} compact /> Themes <ChevronDown size={13} />
       </button>
       {open && (
         <div
@@ -303,9 +304,9 @@ function pump() {
 }
 
 const isPainted = (theme: Theme): theme is Painted => theme in looks;
-function Picture({ theme }: { theme: Theme }) {
+function Picture({ theme, compact }: { theme: Theme; compact?: boolean }) {
   return isPainted(theme) ? (
-    <Thumb theme={theme} />
+    <Thumb theme={theme} compact={compact} />
   ) : (
     <canvas
       className="pixel-thumb"
@@ -314,7 +315,7 @@ function Picture({ theme }: { theme: Theme }) {
     />
   );
 }
-function Thumb({ theme }: { theme: Painted }) {
+function Thumb({ theme, compact }: { theme: Painted; compact?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
     const element = canvas.current!;
@@ -328,7 +329,6 @@ function Thumb({ theme }: { theme: Painted }) {
     }
     const kept = stills.get(theme);
     if (kept) return show(kept);
-    const engine = borrowEngine();
     function plain() {
       const field = createField({
         scene: looks[theme].scene,
@@ -340,6 +340,11 @@ function Thumb({ theme }: { theme: Painted }) {
       });
       prepare(element, field)(0);
     }
+    // Opening a WebGL context and synchronously reading pixels for the
+    // small toolbar icon would block the first outfit. The open picker
+    // can still generate and cache the full previews.
+    if (compact) return plain();
+    const engine = borrowEngine();
     function draw() {
       const state = engine!.lost ? "failed" : engine!.status(theme);
       if (state === "failed") {
@@ -376,7 +381,7 @@ function Thumb({ theme }: { theme: Painted }) {
       line.delete(draw);
       returnEngine();
     };
-  }, [theme]);
+  }, [theme, compact]);
   return <canvas ref={canvas} className="pixel-thumb" aria-hidden="true" />;
 }
 
@@ -528,7 +533,13 @@ const gaze: [number, number] = [0, 0];
 let kept: Shatter | undefined;
 
 type HorizonProps<T> = { theme: T; moving: boolean };
-export function Horizon({ theme, moving }: HorizonProps<Theme>) {
+export function Horizon({
+  theme,
+  moving,
+  pending,
+}: HorizonProps<Theme> & { pending?: boolean }) {
+  if (pending && isPainted(theme))
+    return <div className="horizon" aria-hidden="true" data-theme={theme} />;
   return isPainted(theme) ? (
     <Scenery theme={theme} moving={moving} />
   ) : (
@@ -558,6 +569,7 @@ function Scenery({ theme, moving }: HorizonProps<Painted>) {
   useLayoutEffect(() => {
     const box = root.current!;
     const element = canvas.current!;
+    markStartup("background");
     const engine = borrowEngine();
     let request = 0;
     let width = 0;

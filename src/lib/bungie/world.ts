@@ -21,11 +21,32 @@ type Index = {
 let current: Index | undefined;
 let loading: Promise<Index> | undefined;
 
-async function openIndex(apiKey: string): Promise<Index> {
+// The owner of a shared load records its phases. Other requests only
+// measure how long they waited. Never attach account data or manifest URLs.
+type Timing = (
+  phase:
+    | "manifest_hit"
+    | "manifest_version"
+    | "manifest_headers"
+    | "manifest_open"
+    | "manifest_prepare"
+    | "manifest_wait"
+    | "manifest_stale"
+    | "definitions",
+  elapsed: number,
+) => void;
+
+async function openIndex(apiKey: string, record?: Timing): Promise<Index> {
+  const start = performance.now();
   const { mobileWorldContentPaths, version } = await getDestinyManifest({
     apiKey,
   });
-  if (current && version === current.version) return current;
+  const checked = performance.now();
+  if (current && version === current.version) {
+    record?.("manifest_hit", checked - start);
+    return current;
+  }
+  record?.("manifest_version", checked - start);
   const file = mobileWorldContentPaths?.en;
   if (!version || !file?.startsWith("/common/destiny2_content/sqlite/en/")) {
     throw new Error("Missing English manifest");
@@ -34,8 +55,12 @@ async function openIndex(apiKey: string): Promise<Index> {
     cache: "no-store",
     redirect: "error",
   });
+  const headers = performance.now();
+  record?.("manifest_headers", headers - checked);
   if (!response.ok) throw new Error("Manifest download failed");
+  // Reading the response body overlaps inflation and disk I/O.
   const db = await openManifestDatabase(response);
+  const opened = performance.now();
   try {
     for (const table of [
       "InventoryItem",
@@ -53,7 +78,9 @@ async function openIndex(apiKey: string): Promise<Index> {
         throw new Error("Incomplete manifest");
       }
     }
+    record?.("manifest_open", opened - headers);
     const read = createBundleReader(db);
+    record?.("manifest_prepare", performance.now() - opened);
     current?.db.close();
     return (current = { version, db, read });
   } catch (error) {
@@ -178,8 +205,16 @@ function createAssembler(db: DatabaseSync) {
   };
 }
 
-async function worldIndex(apiKey: string) {
-  loading ??= openIndex(apiKey).finally(() => {
+async function worldIndex(apiKey: string, record?: Timing) {
+  if (loading) {
+    const start = performance.now();
+    try {
+      return await loading;
+    } finally {
+      record?.("manifest_wait", performance.now() - start);
+    }
+  }
+  loading = openIndex(apiKey, record).finally(() => {
     loading = undefined;
   });
   return loading;
@@ -196,15 +231,21 @@ export async function readWorld(
   apiKey: string,
   hashes: number[],
   additional?: AdditionalHashes,
+  record?: Timing,
 ) {
   let stale = false;
-  const index = await worldIndex(apiKey).catch((error) => {
+  const start = performance.now();
+  const index = await worldIndex(apiKey, record).catch((error) => {
     if (!current) throw error;
     stale = true;
+    record?.("manifest_stale", performance.now() - start);
     return current;
   });
+  const lookup = performance.now();
+  const definitions = index.read(hashes, additional);
+  record?.("definitions", performance.now() - lookup);
   return {
-    definitions: index.read(hashes, additional),
+    definitions,
     version: index.version,
     stale,
   };

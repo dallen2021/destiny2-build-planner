@@ -46,6 +46,28 @@ it.each([6, 0] as const)(
   },
 );
 
+it("keeps the order and checksum when very small reads alternate with large buffers", async () => {
+  const bytes = archive();
+  let i = 0;
+  let start = 0;
+  const stream = new ReadableStream({
+    pull(controller) {
+      if (start >= bytes.length) return controller.close();
+      const end = start + (i++ % 40 === 0 ? 65536 : 127);
+      controller.enqueue(bytes.subarray(start, end));
+      start = end;
+    },
+  });
+  const db = await openManifestDatabase(new Response(stream));
+  try {
+    expect(
+      db.prepare("SELECT length(data) AS n FROM defs").get(),
+    ).toMatchObject({ n: 600000 });
+  } finally {
+    db.close();
+  }
+});
+
 it("rejects incomplete, mis-sized and corrupt archives before exposing the handle", async () => {
   const zip = archive();
   const open = (data: Uint8Array) =>

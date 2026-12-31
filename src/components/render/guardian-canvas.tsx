@@ -2,6 +2,7 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { preload } from "react-dom";
+import { markStartup } from "@/lib/planner/startup";
 import type { Pose } from "@/lib/render/pose";
 import {
   gearUrl,
@@ -45,6 +46,7 @@ type Props = {
   moving?: boolean;
   zoom?: boolean;
   reset?: number;
+  onFirstFrame?: () => void;
 };
 
 export function GearCanvas({
@@ -57,8 +59,12 @@ export function GearCanvas({
   moving,
   zoom = false,
   reset = 0,
+  onFirstFrame,
 }: Props) {
   const mount = useRef<HTMLDivElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  const recovery = useRef<HTMLSpanElement>(null);
   const [stage, setStage] = useState<Scene>();
   const [status, setStatus] = useState<Status>(loading);
   const [retry, setRetry] = useState(0);
@@ -72,6 +78,7 @@ export function GearCanvas({
   // the scene's asset cache. A preload is optional and never required for correctness.
   const warm = useEffectEvent(() => {
     if (!key) return;
+    if (showStatus && interactive) markStartup("gear-preload");
     const urls = new Set<string>();
     for (const url of key.split(" ")) {
       const request = gearRequest(url);
@@ -116,8 +123,8 @@ export function GearCanvas({
           setStatus({ state: "error", message: "WebGL 2 unavailable" });
           return;
         }
-        const loadingScene = import("./guardian-scene");
         warm();
+        const loadingScene = import("./guardian-scene");
         const { createScene } = await loadingScene;
         if (disposed) return;
         scene = createScene(container, fill, interactive, canvas, context);
@@ -179,6 +186,33 @@ export function GearCanvas({
     };
   }, [key, female, stage, retryAssets]);
   const { state, message } = status;
+  useEffect(() => {
+    if (recovery.current) recovery.current.textContent = "";
+    if (state === "loading") return;
+    if (restoreFocus.current) {
+      restoreFocus.current = false;
+      if (recovery.current && state === "ready" && !message)
+        recovery.current.textContent = "3D armor loaded.";
+      if (document.activeElement === document.body) {
+        const target =
+          retryButton.current ??
+          mount.current?.querySelector("canvas[tabindex]");
+        if (target instanceof HTMLElement)
+          target.focus({ preventScroll: true });
+      }
+    }
+    if (!showStatus || !interactive) return;
+    markStartup(state === "ready" ? "outfit-ready" : "outfit-fallback");
+    // The scene schedules its draw on the next frame. Allow a paint before
+    // starting the decorative canvas, including on the poster fallback.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        if (state === "ready") markStartup("outfit-frame");
+        onFirstFrame?.();
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [state, message, onFirstFrame, showStatus, interactive]);
   return (
     <div
       className="gear-view"
@@ -193,12 +227,17 @@ export function GearCanvas({
         className="model-mount"
         style={{ width: "100%", height: "100%" }}
       />
+      {showStatus && <span className="sr-only" role="status" ref={recovery} />}
       {showStatus && message && (
         <div className="model-status" role="status">
           {message}
           {state !== "loading" && (
             <button
-              onClick={() => {
+              ref={retryButton}
+              onClick={(event) => {
+                restoreFocus.current =
+                  event.detail === 0 &&
+                  document.activeElement === event.currentTarget;
                 setStatus(loading);
                 // A working scene can reuse its meshes, palettes and camera.
                 if (state === "ready") setRetryAssets((n) => n + 1);

@@ -49,11 +49,12 @@ beforeEach(() => {
     },
   );
   mocks.createScene.mockReturnValue(scene);
-  container = document.createElement("div");
+  container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
 });
 afterEach(() => {
   act(() => root.unmount());
+  container.remove();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -116,6 +117,39 @@ it.each([
     expect(stage.textContent).toBe("");
   },
 );
+
+it("restores keyboard focus on repeated failure, announces success and respects a moved focus", async () => {
+  const stage = await showOutfit(1, false);
+  const model = document.createElement("canvas");
+  model.tabIndex = 0;
+  stage.querySelector(".model-mount")!.append(model);
+  function retry() {
+    const action = stage.querySelector("button")!;
+    action.focus();
+    act(() => action.click());
+  }
+  scene.equip.mockResolvedValueOnce({ loaded: 1, missingShader: false });
+  retry();
+  await flushGear();
+  expect(document.activeElement).toBe(stage.querySelector("button"));
+  retry();
+  await flushGear();
+  expect(document.activeElement).toBe(model);
+  expect(stage.querySelector(".sr-only")?.textContent).toBe("3D armor loaded.");
+  expect(stage.querySelector(".model-status")).toBeNull();
+});
+
+it("leaves a newly focused control alone while retrying", async () => {
+  const stage = await showOutfit(1, false);
+  const other = container.appendChild(document.createElement("button"));
+  const retry = stage.querySelector("button")!;
+  retry.focus();
+  scene.equip.mockResolvedValueOnce({ loaded: 1, missingShader: false });
+  act(() => retry.click());
+  other.focus();
+  await flushGear();
+  expect(document.activeElement).toBe(other);
+});
 
 it("keeps the placeholder when no geometry loaded", async () => {
   const stage = await showOutfit(0, true);

@@ -33,6 +33,16 @@ import { sealSession, unsealSession } from "@/lib/session/session";
 export const maxDuration = 60;
 export async function GET(request: NextRequest) {
   const headers = new Headers({ "Cache-Control": "private, no-store" });
+  // Same-origin diagnostics only. Use fixed names and durations, never
+  // request fields, identifiers, API error text or credentials.
+  const record = (name: string, ms: number) =>
+    headers.append("Server-Timing", name + ";dur=" + ms.toFixed(1));
+  let start = performance.now();
+  const finish = (name: string) => {
+    const now = performance.now();
+    record(name, now - start);
+    start = now;
+  };
   const fail = (error: string, status: number) =>
     NextResponse.json({ error }, { status, headers });
   const token = readSessionCookie(request);
@@ -69,6 +79,7 @@ export async function GET(request: NextRequest) {
     return upstream(error, "refresh");
   }
 
+  finish("session");
   const inventory = async () => {
     try {
       const profile = await getDestinyProfile<DestinyProfileResponse>({
@@ -76,6 +87,7 @@ export async function GET(request: NextRequest) {
         apiKey: config.apiKey,
         ...membership,
       });
+      finish("profile");
       const roster = enabledData(profile.characters);
       if (!roster || !enabledData(profile.characterEquipment)) {
         return fail(
@@ -91,12 +103,15 @@ export async function GET(request: NextRequest) {
           502,
         );
       const { base, additional, hashes } = plannerDefinitionRequest(profile);
+      finish("definition_request");
       let world;
       try {
-        world = await readWorld(config.apiKey, base, additional);
+        world = await readWorld(config.apiKey, base, additional, record);
       } catch (error) {
+        finish("manifest_error");
         return upstream(error, "manifest");
       }
+      finish("world");
       const { definitions, version, stale } = world;
       const data = normalizeDestinyInventory(profile, definitions, "planner");
       // Progress is optional, private and scoped to this response. Never
@@ -156,6 +171,7 @@ export async function GET(request: NextRequest) {
             .safeParse(profile.responseMintedTimestamp).data ?? null,
         itemSpace: itemSpace(profile, definitions.buckets),
       };
+      finish("normalize");
       if (paged) {
         headers.append("Vary", pageHeader);
         const body = inventoryPages(
@@ -163,11 +179,13 @@ export async function GET(request: NextRequest) {
           request.headers.get(pageHeader),
           independent,
         );
+        finish("serialize");
         return new NextResponse(body.stream(), { headers });
       }
       const payload = JSON.stringify(
         compact ? encodeInventory(snapshot) : snapshot,
       );
+      finish("serialize");
       return new NextResponse(new Blob([payload]).stream(), { headers });
     } catch (error) {
       return upstream(error, "profile");

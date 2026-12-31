@@ -50,11 +50,38 @@ async function extract(response: Response, file: string) {
     const end = start + compressed;
     async function* entry() {
       let offset = 0;
+      // Each input to the native inflater requires a worker round trip.
+      // Combine small network reads, but pass large buffers through directly.
+      let pending: Uint8Array[] = [];
+      let bytes = 0;
       let chunk: Uint8Array = prefix;
       for (;;) {
         const next = offset + chunk.byteLength;
-        if (next > start && offset < end)
-          yield chunk.subarray(Math.max(0, start - offset), end - offset);
+        if (next > start && offset < end) {
+          const part = chunk.subarray(
+            Math.max(0, start - offset),
+            end - offset,
+          );
+          const direct = part.byteLength > 8 * 1024;
+          if (!direct && part.byteLength) {
+            pending.push(part);
+            bytes += part.byteLength;
+          }
+          if (
+            bytes &&
+            (direct ||
+              bytes >= 64 * 1024 ||
+              pending.length >= 32 ||
+              next >= end)
+          ) {
+            yield pending.length === 1
+              ? pending[0]
+              : Buffer.concat(pending, bytes);
+            pending = [];
+            bytes = 0;
+          }
+          if (direct) yield part;
+        }
         offset = next;
         const { done, value } = await reader.read();
         if (done) break;

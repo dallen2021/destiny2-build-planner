@@ -2543,6 +2543,85 @@ describe("an unsaved build after a reload", () => {
     await wait();
   };
 
+  const setHealth = async (value: number) => {
+    await press("Edit targets");
+    await act(async () => {
+      const health = document.querySelector<HTMLInputElement>(
+        'dialog [aria-label="Health minimum"]',
+      )!;
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(health, String(value));
+      health.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await press("Set targets");
+  };
+
+  it("returns focus to Refresh inventory after a failed initial load recovers", async () => {
+    const real = fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({ error: "Unavailable" }, { status: 503 }),
+        )
+        .mockImplementation(real),
+    );
+    await show();
+    expect(text('[role="alert"]')).toContain("Unavailable");
+    await press("Refresh inventory");
+    await wait();
+    expect(document.activeElement).toBe(button("Refresh inventory"));
+    expect(text(".planner > .sr-only")).toBe("Inventory refresh complete.");
+    expect(text('[role="alert"]')).toBeUndefined();
+  });
+
+  it("pins the conflict to the version shown even when later storage events arrive", async () => {
+    await show();
+    const change = (health: number) =>
+      keep({ targets: [0, health, 0, 0, 0, 0] });
+    change(61);
+    await tell(copyKey);
+    await setHealth(71);
+    expect(kept().targets[1]).toBe(61);
+    change(96);
+    await tell(copyKey);
+    expect(text(".notice")).toContain("Health minimum 71 here, 96 there");
+    await press("Keep mine");
+    expect(kept().targets[1]).toBe(96);
+    expect(text(".notice")).toContain("Nothing was replaced");
+    change(99);
+    await tell(copyKey);
+    await press("Keep mine");
+    expect(kept().targets[1]).toBe(99);
+    await press("Keep mine");
+    expect(kept().targets[1]).toBe(71);
+    expect(find("Keep mine")).toBeUndefined();
+  });
+
+  it("adopts identical concurrent edits without writing, then protects a different saved source", async () => {
+    await show();
+    await setHealth(70);
+    const raw = localStorage.getItem(copyKey)!;
+    localStorage.removeItem(copyKey);
+    await reload();
+    localStorage.setItem(copyKey, raw);
+    const write = writes();
+    await setHealth(70);
+    expect(find("Keep mine")).toBeUndefined();
+    expect(write.mock.calls.some(([key]) => key === copyKey)).toBe(false);
+    await setHealth(71);
+    expect(kept().targets[1]).toBe(71);
+    localStorage.setItem(
+      copyKey,
+      JSON.stringify([stored()[0], entry("saved")]),
+    );
+    await tell(copyKey);
+    expect(find("Keep mine")).toBeDefined();
+  });
+
   it("keeps a completed target preview out of equipped gear, storage and Undo", async () => {
     await show();
     expect(text(".draft-state")).toBe("Equipped gear");

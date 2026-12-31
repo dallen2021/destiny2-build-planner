@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import { markStartup } from "@/lib/planner/startup";
 import { Stage3D } from "./stage3d";
 import {
   MoreMenu,
@@ -210,9 +211,45 @@ const authErrors: Record<string, string> = {
 };
 
 // Why the unsaved build won’t be there on the next visit.
-function copyTrouble({ kind, other }: Trouble) {
-  if (kind === "changed")
-    return "Another tab changed the unsaved build for this Guardian. Yours is still here, but not kept for your next visit.";
+function copyTrouble({ kind, other, revised, latest }: Trouble, mine: Draft) {
+  if (kind === "changed") {
+    const theirs = latest?.entry.draft;
+    const message = revised
+      ? "Another tab changed the unsaved build again. Nothing was replaced. Review the latest change before choosing again."
+      : "Another tab changed the unsaved build for this Guardian. Yours is still here, but not kept for your next visit.";
+    if (!theirs)
+      return (
+        message +
+        (other === "unreadable"
+          ? " The stored copy can’t be read."
+          : " The other tab removed its copy.")
+      );
+    const differences = STATS.flatMap((name, i) =>
+      mine.targets[i] === theirs.targets[i]
+        ? []
+        : [
+            name +
+              " minimum " +
+              (mine.targets[i] || "None") +
+              " here, " +
+              (theirs.targets[i] || "None") +
+              " there",
+          ],
+    );
+    const slots = [...WEAPONS, ...SLOTS].filter(
+      (slot) => mine.selected[slot] !== theirs.selected[slot],
+    );
+    if (slots.length) differences.push("Different gear in " + slots.join(", "));
+    if (mine.name !== theirs.name)
+      differences.push("Other build “" + theirs.name + "”");
+    if (JSON.stringify(mine.abilities) !== JSON.stringify(theirs.abilities))
+      differences.push("Different ability plans");
+    if (JSON.stringify(mine.mods) !== JSON.stringify(theirs.mods))
+      differences.push("Different socket choices");
+    return (
+      message + (differences.length ? " " + differences.join(". ") + "." : "")
+    );
+  }
   if (kind === "unreadable")
     return "An older unsaved build on this device can’t be read, so this one isn’t kept for your next visit.";
   return [
@@ -242,6 +279,9 @@ type Work = {
 
 export function Planner(account: Account) {
   const [live, setLive] = useState<Data>();
+  const planner = useRef<HTMLDivElement>(null);
+  const restoreRefresh = useRef(false);
+  const [announcement, announce] = useState("");
   // The inventory on screen. A move is checked against this same one.
   const accepted = useRef<InventorySync>(undefined);
   const [membership, setMembership] = useState(account.membership);
@@ -264,6 +304,7 @@ export function Planner(account: Account) {
     }
     setBusy(true);
     setError("");
+    announce("");
     try {
       // A concurrent refresh may finish first. Resolve page references against
       // the snapshot whose keys went out with this exact request.
@@ -271,6 +312,7 @@ export function Planner(account: Account) {
         accepted.current?.data.membershipId === membership
           ? accepted.current
           : undefined;
+      markStartup("inventory-request");
       const res = await fetch(
         "/api/destiny/inventory?membership=" + encodeURIComponent(membership),
         { cache: "no-store", headers: inventoryHeaders(previous) },
@@ -303,6 +345,7 @@ export function Planner(account: Account) {
       // Reference keys belong to the accepted gear. Freshness labels are
       // local to this view and never enter the page reuse protocol.
       accepted.current = next;
+      markStartup("inventory-accepted");
       setLive(
         older || repeated
           ? {
@@ -313,6 +356,7 @@ export function Planner(account: Account) {
           : next.data,
       );
       setStale(false);
+      if (restoreRefresh.current) announce("Inventory refresh complete.");
       return next.data;
     } catch (e) {
       setStale(true);
@@ -324,15 +368,31 @@ export function Planner(account: Account) {
     }
   }, [membership, left, hold]);
   useEffect(() => {
+    markStartup("hydrated");
     if (!membership) return;
     const id = setTimeout(() => void reload(), 0);
     return () => clearTimeout(id);
   }, [membership, reload]);
+  useEffect(() => {
+    if (busy) return;
+    markStartup("controls");
+    if (!restoreRefresh.current) return;
+    restoreRefresh.current = false;
+    if (document.activeElement === document.body)
+      planner.current
+        ?.querySelector<HTMLButtonElement>(
+          'button[aria-label="Refresh inventory"]',
+        )
+        ?.focus({ preventScroll: true });
+  }, [busy, live, error]);
   const moves = useMoves(live, reload, calm, busy);
   const moving = /^(sending|checking)$/.test(moves.move?.state ?? "");
 
   return (
-    <div className="planner">
+    <div className="planner" ref={planner}>
+      <span className="sr-only" role="status">
+        {announcement}
+      </span>
       {account.signedIn && !membership && (
         <div className="notice choose-profile">
           <span>Choose a linked profile</span>
@@ -380,7 +440,12 @@ export function Planner(account: Account) {
           sample={!live}
           busy={busy || moving}
           reload={
-            moves.move?.state === "unsure" ? moves.again : () => void reload()
+            moves.move?.state === "unsure"
+              ? moves.again
+              : (keyboard) => {
+                  restoreRefresh.current = keyboard === true && !left();
+                  void reload();
+                }
           }
           moves={moves}
           abilities={abilities}
@@ -403,7 +468,7 @@ type Props = {
   data: Data;
   sample: boolean;
   busy: boolean;
-  reload: () => void;
+  reload: (keyboard?: boolean) => void;
   moves: Moves;
   initial?: string;
   theme?: string;
@@ -459,6 +524,9 @@ function Workbench({
   planAbilities,
 }: Props) {
   const background = useBackground(theme);
+  // The stage remounts on Guardian switches. Only delay the very first sky.
+  const [firstOutfit, setFirstOutfit] = useState(true);
+  const showSky = useCallback(() => setFirstOutfit(false), []);
   const phone = usePhone();
   const { items, characters } = data;
   const [hero, selectHero] = useState(characters[0].id);
@@ -1536,6 +1604,7 @@ function Workbench({
       <Stage3D
         key={hero}
         theme={background.active}
+        onFirstFrame={firstOutfit ? showSky : undefined}
         armor={armor}
         female={character.genderType === 1}
         poster={
@@ -1896,7 +1965,7 @@ function Workbench({
                 title="Refresh inventory"
                 aria-label="Refresh inventory"
                 className="square subtle"
-                onClick={reload}
+                onClick={(event) => reload(event.detail === 0)}
                 disabled={busy}
               >
                 <RefreshCw className={busy ? "spinning" : ""} size={17} />
@@ -2251,7 +2320,7 @@ function Workbench({
           {view === "planner" && kept.trouble && (
             <div className="notice" role="status">
               <CircleAlert size={17} aria-hidden="true" />
-              <span>{copyTrouble(kept.trouble)}</span>
+              <span>{copyTrouble(kept.trouble, plan)}</span>
               {kept.trouble.other === "changed" && (
                 <button
                   onClick={() => {
