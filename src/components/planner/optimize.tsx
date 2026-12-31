@@ -1,4 +1,4 @@
-import { order } from "@/lib/planner/gear";
+import { equippedFonts, order } from "@/lib/planner/gear";
 import {
   useEffect,
   useEffectEvent,
@@ -327,7 +327,7 @@ export function Goals({
   onSave,
 }: {
   draft: Draft;
-  // Edits that were left open to look at the abilities.
+  // Uncommitted edits from a search preview or a visit to abilities.
   start?: Draft;
   // How the form looked then. The abilities button had the focus.
   view?: FormView;
@@ -406,6 +406,23 @@ export function Goals({
     [ask, plan, goal.exoticHash, needs],
   );
   const pool = useMemo(() => armorPool(search), [search]);
+  // Only the worn set has verified Font stacks. Keep temporary bonuses
+  // separate from both the draft estimate and the solver's targets.
+  const charged = useMemo(() => {
+    if (partial || !baseline.complete || !search.character) return [];
+    const fonts = equippedFonts(
+      items.filter((item) => item.characterId === search.character),
+    );
+    return order.flatMap((i) => {
+      const { bonus, count } = fonts[i];
+      const base = baseline.rows[i].reported;
+      if (!bonus || base === null) return [];
+      const total = Math.min(200, base + bonus);
+      return [
+        `${STATS[i]} ${total} (+${bonus} from ${plural(count, "Font")})`,
+      ];
+    });
+  }, [items, search.character, baseline, partial]);
   // Weapons can be pinned or excluded too, but don't limit an armor search.
   const armorId = (id: string) =>
     !items.some((i) => i.id === id && i.kind === "weapon");
@@ -511,7 +528,8 @@ export function Goals({
         Minimum points per stat, up to 200. Points above 100 add a second
         benefit. Rank the stats you care about. Stats can share a rank. Equipped
         is {sample ? "the sample’s total" : "Bungie’s own total"}. Draft is
-        estimated from its armor.
+        estimated from its armor. Optimize previews changes. Choose Set targets
+        to keep the settings alone or Use in draft to keep them with a result.
       </p>
       <ExoticPicker
         exotics={pool.exotics}
@@ -563,6 +581,13 @@ export function Goals({
           </p>
         )}
       </section>
+      {charged.length > 0 && (
+        <p className="quiet">
+          <strong>Equipped with Armor Charge</strong> · {charged.join(" · ")}.
+          These temporary bonuses are capped at 200 and excluded from search
+          totals.
+        </p>
+      )}
       <div className="goal-table">
         <div className="goal goal-head" aria-hidden="true">
           <span />
@@ -769,7 +794,7 @@ export function Goals({
       </label>
       {modsLost > 0 && (
         <p className="negative" role="status">
-          Turning this off removes {modsLost} armor mod
+          Saving with this off removes {modsLost} armor mod
           {modsLost === 1 ? "" : "s"} from your draft.
         </p>
       )}
@@ -922,7 +947,9 @@ function OptionCards({
       const resolved = resolveArmorMatch(request, m, baseline);
       if (!resolved) return;
       const { chosen, owned, projection } = resolved;
-      const changes = owned.map((piece) => pieceChanges(draft, m, piece));
+      const changes = owned.map((piece) =>
+        pieceChanges(draft, m, piece, request.draft),
+      );
       return {
         exotic: exoticOf(chosen),
         stats: m.stats,
@@ -1341,7 +1368,7 @@ export function Results({
     ? pieces.map((piece) => ({
         piece,
         was: selected.find((s) => s.slotName === piece.slotName),
-        ...pieceChanges(whole, match, piece),
+        ...pieceChanges(whole, match, piece, draft),
       }))
     : [];
   const changes = (

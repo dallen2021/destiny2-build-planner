@@ -148,7 +148,7 @@ import {
   place,
   unsaved,
   undoStep,
-  weaponMods,
+  withSearchGoals,
   type Step,
 } from "./draft-changes";
 import {
@@ -792,8 +792,8 @@ function Workbench({
     if (!source)
       return "Refresh your inventory to check your equipped subclass.";
   }
-  // Goals left open to look at the abilities.
-  const [openGoals, keepGoals] = useState<{ draft: Draft; view: FormView }>();
+  // Uncommitted settings carried back from abilities or a search preview.
+  const [openGoals, keepGoals] = useState<{ draft: Draft; view?: FormView }>();
   const resume = useRef(false);
   // Suggestions follow the targets being edited, less any that can't be read.
   const edited = panel === "subclass" ? openGoals?.draft : undefined;
@@ -1158,9 +1158,14 @@ function Workbench({
     setCard(undefined);
     setPanel(null);
   }
-  // Always with the goals of the draft, not with edits left behind earlier.
+  // While viewing results, only the search owns the temporary settings.
+  // Rebase them on the current full plan if an inventory sync lands.
+  const searchPlan =
+    panel === "results" && request
+      ? withSearchGoals(plan, request.draft)
+      : plan;
   function editGoals() {
-    keepGoals(undefined);
+    keepGoals(panel === "results" ? { draft: searchPlan } : undefined);
     resume.current = false;
     setPanel("goals");
   }
@@ -1269,8 +1274,8 @@ function Workbench({
     return (
       !!request &&
       searched !== data &&
-      (!armorGoalStatus(statBaseline, plan).canOptimize ||
-        !sameSearch(ask(plan, request.tryId), request))
+      (!armorGoalStatus(statBaseline, searchPlan).canOptimize ||
+        !sameSearch(ask(searchPlan, request.tryId), request))
     );
   }
   function apply(m: Match) {
@@ -1281,7 +1286,7 @@ function Workbench({
       notify("Your inventory changed during the search. Optimize again.");
       return;
     }
-    update(applyMatch(plan, m, pool), { picked: m.ids });
+    update(applyMatch(searchPlan, m, pool), { picked: m.ids });
     nav("planner");
     notify("Armor added to your draft");
   }
@@ -2766,27 +2771,12 @@ function Workbench({
                   <CollectionsPart collections={collections} reload={reload} />
                 }
                 onSave={(d, search) => {
-                  // Only turning the option off clears mods. The form says so.
-                  // The form copied the draft when it opened, so take everything it
-                  // does not edit from the current plan.
-                  const next = {
-                    ...plan,
-                    targets: d.targets,
-                    priority: d.priority,
-                    // Also when they were cleared.
-                    priorities: d.priorities,
-                    exoticHash: d.exoticHash,
-                    ranking: d.ranking,
-                    sets: d.sets,
-                    allowMods: d.allowMods,
-                    mods:
-                      plan.allowMods && !d.allowMods
-                        ? weaponMods(plan)
-                        : plan.mods,
-                  };
-                  update(next);
+                  const next = withSearchGoals(plan, d);
                   if (search) run(next);
-                  else closePanel();
+                  else {
+                    update(next);
+                    closePanel();
+                  }
                 }}
               />
             )}
@@ -2806,7 +2796,7 @@ function Workbench({
                     className="primary"
                     autoFocus
                     onClick={() =>
-                      run(plan, lostTry ? undefined : request.tryId)
+                      run(searchPlan, lostTry ? undefined : request.tryId)
                     }
                   >
                     Search again
@@ -2827,7 +2817,7 @@ function Workbench({
                 close={closePanel}
                 identify={identify}
                 partial={unverified || data.manifestMissingDefinitionCount > 0}
-                again={() => run(plan, request.tryId)}
+                again={() => run(searchPlan, request.tryId)}
                 edit={editGoals}
                 apply={apply}
               />

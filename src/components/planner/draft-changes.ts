@@ -167,6 +167,25 @@ export function choose(draft: Draft, item: Item): Draft {
     : { ...next, pins: next.pins.filter((id) => id !== old) };
 }
 
+const clearsArmorMods = (plan: Draft, goals: Draft) =>
+  plan.allowMods && !goals.allowMods;
+
+// Goals may come from an open editor or a worker request. Neither holds
+// the full current plan. Only the fields this form edits should follow it.
+export function withSearchGoals(plan: Draft, goals: Draft): Draft {
+  return {
+    ...plan,
+    targets: goals.targets,
+    priority: goals.priority,
+    priorities: goals.priorities,
+    exoticHash: goals.exoticHash,
+    ranking: goals.ranking,
+    sets: goals.sets,
+    allowMods: goals.allowMods,
+    mods: clearsArmorMods(plan, goals) ? weaponMods(plan) : plan.mods,
+  };
+}
+
 export type PieceChanges = {
   inserts: Mod[];
   // The same socket gets a different mod than the draft had.
@@ -194,10 +213,15 @@ export function pieceChanges(
   draft: Draft,
   match: Match,
   piece: Item,
+  goals: Draft = draft,
 ): PieceChanges {
   const was = draft.selected[piece.slotName];
   const before = (was && draft.mods[was]) || [];
-  const after = resultMods(draft, match, piece);
+  // Compare with the original draft even if accepting the search would
+  // turn off mod changes and clear installed armor mod plans.
+  const after = clearsArmorMods(draft, goals)
+    ? (match.mods[piece.id] ?? [])
+    : resultMods(draft, match, piece);
   if (was !== piece.id)
     return { inserts: after, replaces: [], removes: [], discards: before };
   const at = (list: Mod[], index: number) =>
