@@ -21,6 +21,14 @@ import { search, type Request } from "@/lib/planner/search";
 import { snapshot } from "@/lib/planner/library";
 import { Planner } from "./planner";
 
+// jsdom has neither IndexedDB nor Web Crypto digest support.
+vi.mock("@/lib/planner/library-revision", () => ({
+  fingerprint: async (raw: string) => raw,
+  libraryRevision: async () => ({
+    publish: async (_mark: string, write: () => void) => write(),
+    close: () => {},
+  }),
+}));
 vi.mock("./stage3d", () => ({ Stage3D: () => null }));
 vi.mock("next/image", () => ({ default: () => null }));
 
@@ -218,6 +226,16 @@ const back = async () => {
 beforeEach(() => {
   items = SAMPLE.items;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // jsdom does not implement Web Locks.
+  vi.stubGlobal("navigator", {
+    locks: {
+      request: async (
+        _key: string,
+        _options: LockOptions,
+        run: () => unknown,
+      ) => run(),
+    },
+  });
   narrow = false;
   version = SAMPLE.manifestVersion;
   progress = undefined;
