@@ -21,6 +21,7 @@ import {
   undoStep,
   replacedIssues,
   unsaved,
+  withSearchGoals,
 } from "./draft-changes";
 import type { Reconciled } from "./build-check";
 
@@ -192,6 +193,50 @@ describe("mods an optimizer result changes", () => {
     expect(pieceChanges(plan, filled, now).replaces).toEqual([
       { from: mod, to: other },
     ]);
+  });
+
+  it("only drops planned armor mods when a search disabling them is accepted", () => {
+    const piece = worn("Helmet");
+    const [mod] = statMods(piece);
+    const now = {
+      ...piece,
+      sockets: piece.sockets.map((s) =>
+        s.index === mod.index ? { ...s, plugHash: mod.hash } : s,
+      ),
+    };
+    const weapon = base.selected["Kinetic Weapons"];
+    const perk = [{ index: 1, hash: 101 }];
+    const original = {
+      ...base,
+      allowMods: true,
+      pins: [weapon],
+      mods: { [piece.id]: [mod], [weapon]: perk },
+      priorities: [1, 0, 0, 0, 0, 0],
+      exoticHash: piece.itemHash,
+    };
+    const goals = {
+      ...base,
+      allowMods: false,
+      targets: STATS.map(() => 75),
+      sets: { Example: 2 },
+      ranking: "energy" as const,
+    };
+    const next = withSearchGoals(original, goals);
+    const kept = match(current);
+    expect(pieceChanges(original, kept, now, goals).removes).toEqual([mod]);
+    const applied = applyMatch(
+      next,
+      kept,
+      armor.map((i) => (i === piece ? now : i)),
+    );
+    expect(applied.mods).toEqual({ [weapon]: perk });
+    expect(applied.pins).toEqual([weapon]);
+    expect(applied.targets).toEqual(goals.targets);
+    expect(applied.sets).toEqual(goals.sets);
+    expect(applied.ranking).toBe("energy");
+    expect(applied.priorities).toBeUndefined();
+    expect(applied.exoticHash).toBeUndefined();
+    expect(original.mods[piece.id]).toEqual([mod]);
   });
 
   it("accounts for every draft mod that applying a real result drops", () => {

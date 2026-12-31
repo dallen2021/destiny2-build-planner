@@ -53,6 +53,7 @@ describe("the targets form", () => {
     onSave = vi.fn(),
     partial = false,
     plan = draft,
+    gear = items,
   ) =>
     show(
       <Goals
@@ -60,7 +61,7 @@ describe("the targets form", () => {
         plan={plan}
         current={current}
         draftRows={rows}
-        items={items}
+        items={gear}
         baseline={baseline}
         recheck={null}
         ask={ask}
@@ -74,6 +75,57 @@ describe("the targets form", () => {
     );
   const rank = (stat: string) =>
     document.querySelectorAll<HTMLElement>(`[aria-label="${stat} rank"]`);
+
+  it("separates equipped Armor Charge bonuses from targets and drops them on partial syncs", async () => {
+    const font = (plugHash: number) => ({
+      ...worn[0].sockets[0],
+      plugHash,
+      isEnabled: true,
+    });
+    const gear = items.map((item) =>
+      item === worn[0]
+        ? {
+            ...item,
+            sockets: [
+              font(1781551382),
+              font(1255614814),
+              font(1130820873),
+              font(1130820873),
+              font(1130820873),
+            ],
+          }
+        : item,
+    );
+    // Another Guardian's equipped Font cannot add a third stack.
+    gear.push({
+      ...worn[0],
+      characterId: "other",
+      sockets: [font(1781551382)],
+    });
+    const save = vi.fn();
+    await form({}, save, false, draft, gear);
+    expect(document.body.textContent).toContain("Equipped with Armor Charge");
+    expect(document.body.textContent).toContain(
+      "Grenade " +
+        Math.min(200, baseline.rows[3].reported! + 40) +
+        " (+40 from 2 Fonts)",
+    );
+    expect(document.body.textContent).toContain(
+      "Super " +
+        Math.min(200, baseline.rows[4].reported! + 50) +
+        " (+50 from 3 Fonts)",
+    );
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>(".buttons.sticky .primary")!
+        .click(),
+    );
+    expect(save).toHaveBeenCalledWith(draft, true);
+    await form({}, save, true, draft, gear);
+    expect(document.body.textContent).not.toContain(
+      "Equipped with Armor Charge",
+    );
+  });
 
   it("keeps the diamonds without matchMedia", async () => {
     vi.stubGlobal("matchMedia", undefined);

@@ -2519,6 +2519,108 @@ describe("an unsaved build after a reload", () => {
   const helmet = (item: Item) => button(new RegExp("^Helmet · " + item.name));
   const back = "Your unsaved build is back.";
 
+  const minimums = () =>
+    Array.from(
+      document.querySelectorAll<HTMLInputElement>("dialog input[type=number]"),
+    );
+  const preview = async (value: number) => {
+    await press("Edit targets");
+    expect(minimums()).toHaveLength(6);
+    await act(async () => {
+      for (const input of minimums()) {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, String(value));
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>("dialog .buttons.sticky .primary")!
+        .click(),
+    );
+    await wait();
+  };
+
+  it("keeps a completed target preview out of equipped gear, storage and Undo", async () => {
+    await show();
+    expect(text(".draft-state")).toBe("Equipped gear");
+    const write = writes();
+    await preview(100);
+    expect(find("Use in draft")).toBeDefined();
+    expect(text(".draft-state")).toBe("Equipped gear");
+    await press("Cancel");
+    expect(button("Undo").getAttribute("aria-disabled")).toBe("true");
+    expect(write.mock.calls.some(([key]) => key === copyKey)).toBe(false);
+    expect(stored()).toBeNull();
+    await press("Edit targets");
+    expect(minimums().map((i) => Number(i.value))).toEqual(
+      base.targets.map(() => 0),
+    );
+  });
+
+  it("cancels an active target preview without overwriting a recovered draft", async () => {
+    keep({
+      targets: [13, 0, 0, 0, 0, 0],
+      allowMods: true,
+      mods: { [nighthawk.id]: mods },
+    });
+    await show();
+    const raw = localStorage.getItem(copyKey);
+    const terminate = vi.fn();
+    vi.stubGlobal(
+      "Worker",
+      class {
+        terminate = terminate;
+        postMessage() {}
+      },
+    );
+    await preview(100);
+    await press("Cancel search");
+    expect(terminate).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(copyKey)).toBe(raw);
+    expect(button("Undo").getAttribute("aria-disabled")).toBe("true");
+    await reload();
+    await press("Edit targets");
+    expect(minimums().map((i) => Number(i.value))).toContain(13);
+  });
+
+  it("keeps preview targets through refresh and retry, then applies them in one undoable edit", async () => {
+    await open(entry("a"));
+    const saved = library();
+    await preview(75);
+    await refresh(structuredClone(SAMPLE.items));
+    expect(find("Use in draft")).toBeDefined();
+    await refresh(items.filter((i) => i.id !== cowl.id));
+    expect(find("Use in draft")).toBeUndefined();
+    await press("Search again");
+    await wait();
+    expect(text(".draft-state")).toBe("Saved");
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>(
+          "dialog .result-note button.text-link",
+        )!
+        .click(),
+    );
+    expect(minimums().map((i) => Number(i.value))).toEqual(Array(6).fill(75));
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>("dialog .buttons.sticky .primary")!
+        .click(),
+    );
+    await wait();
+    expect(stored()).toBeNull();
+    await press("Use in draft");
+    expect(kept().targets).toEqual(Array(6).fill(75));
+    expect(library()).toEqual(saved);
+    await press("Undo");
+    expect(text(".draft-state")).toBe("Saved");
+    expect(stored()).toBeNull();
+    expect(library()).toEqual(saved);
+  });
+
   it("brings back swapped gear, targets and the open saved build", async () => {
     await open(entry("a", { mods: { [nighthawk.id]: mods } }));
     expect(stored()).toBeNull();
