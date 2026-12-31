@@ -1,6 +1,7 @@
 import { useId, useMemo, useState } from "react";
 import { FileUp } from "lucide-react";
 import type { LibraryEntry } from "@/lib/planner/model";
+import type { SavedBuildsProps } from "./saved-builds-props";
 import { checkBuild, explain, waiting, type Coverage } from "./build-check";
 import {
   importBuilds,
@@ -51,11 +52,12 @@ export function ImportBuilds({
   inventory: Coverage;
   version: string;
   sample: boolean;
-  onImport: (result: ReturnType<typeof importBuilds>) => void;
+  onImport: SavedBuildsProps["onImport"];
   onChoose: () => void;
   close: () => void;
 }) {
   const [chosen, choose] = useState<Record<number, Choice>>({});
+  const [pending, submitting] = useState<AbortController>();
   const id = useId();
   // Choices belong to one file. Another tab can also change the build behind
   // one, so ask again then, but never bring back a build that was turned down.
@@ -93,7 +95,15 @@ export function ImportBuilds({
   const unreadable = read ? builds.unreadable : 0;
 
   return (
-    <Modal title="Import builds" close={close} wide>
+    <Modal
+      title="Import builds"
+      close={() => {
+        pending?.abort();
+        close();
+      }}
+      wide
+    >
+      {pending && <p role="status">Waiting to import builds…</p>}
       {!read ? (
         <p
           className={builds ? "negative" : "quiet"}
@@ -112,7 +122,7 @@ export function ImportBuilds({
           {count(unreadable, "damaged build")} in this file can’t be read.
         </p>
       )}
-      <ul className="piece-list" role="list">
+      <ul className="piece-list" role="list" inert={!!pending}>
         {rows.map(({ entry, status, prior, choices, build }, i) => {
           const name = entry.draft.name;
           const open = status === "new" || status === "changed";
@@ -203,7 +213,12 @@ export function ImportBuilds({
         })}
       </ul>
       <div className="buttons sticky">
-        <button type="button" className="ghost" onClick={onChoose}>
+        <button
+          type="button"
+          className="ghost"
+          disabled={!!pending}
+          onClick={onChoose}
+        >
           <FileUp size={16} aria-hidden="true" />
           Choose another file
         </button>
@@ -211,8 +226,13 @@ export function ImportBuilds({
           <button
             type="button"
             className="primary"
-            disabled={!picks.length}
-            onClick={() => onImport(importBuilds(library, picks))}
+            disabled={!!pending || !picks.length}
+            onClick={async () => {
+              const request = new AbortController();
+              submitting(request);
+              await onImport(importBuilds(library, picks), request);
+              submitting(undefined);
+            }}
           >
             {picks.length
               ? "Import " + count(picks.length, "build")

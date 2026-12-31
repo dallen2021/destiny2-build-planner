@@ -12,6 +12,14 @@ import { search, type Request } from "@/lib/planner/search";
 import { activeSubclass } from "./build-check";
 import { Planner } from "./planner";
 
+// jsdom has neither IndexedDB nor Web Crypto digest support.
+vi.mock("@/lib/planner/library-revision", () => ({
+  fingerprint: async (raw: string) => raw,
+  libraryRevision: async () => ({
+    publish: async (_mark: string, write: () => void) => write(),
+    close: () => {},
+  }),
+}));
 vi.mock("./stage3d", () => ({ Stage3D: () => null }));
 vi.mock("next/image", () => ({ default: () => null }));
 
@@ -99,6 +107,16 @@ beforeEach(() => {
   partial = false;
   guardians = SAMPLE.characters;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // jsdom does not implement Web Locks.
+  vi.stubGlobal("navigator", {
+    locks: {
+      request: async (
+        _key: string,
+        _options: LockOptions,
+        run: () => unknown,
+      ) => run(),
+    },
+  });
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),
   );
@@ -1950,6 +1968,87 @@ describe("power and marks in the build", () => {
   });
 });
 
+// Control lock delivery independently of storage events in the other tab.
+function holdLibrary() {
+  let grant!: () => void;
+  const waiting = new Promise<void>((done) => (grant = done));
+  const request = vi.fn(
+    async (name: string, options: LockOptions, write: () => unknown) => {
+      expect(name).toBe(key);
+      expect(options.mode).toBe("exclusive");
+      await waiting;
+      return write();
+    },
+  );
+  vi.stubGlobal("navigator", { locks: { request } });
+  return { grant, request };
+}
+
+it("waits for the latest library before saving a copy and keeps both additions", async () => {
+  await open(entry("a"));
+  const { grant, request } = holdLibrary();
+  await press(/^Save build/);
+  await press("Save copy");
+  expect(button("Save copy").disabled).toBe(true);
+  expect(button("Update build").disabled).toBe(true);
+  expect(request).toHaveBeenCalledOnce();
+  expect(library()).toHaveLength(1);
+  const other = entry("other", { name: "Other" });
+  localStorage.setItem(key, JSON.stringify([other, ...library()]));
+  await act(async () => {
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  });
+  expect(text("dialog")).toContain("Waiting to save");
+  await act(async () => grant());
+  expect(text(".toast")).toContain("Build saved");
+  expect(library()).toHaveLength(3);
+  expect(library()[1]).toEqual(other);
+  expect(library()[2].id).toBe("a");
+  expect(new Set(library().map((e: { id: string }) => e.id)).size).toBe(3);
+});
+
+it("refuses a stale update even before a storage event, preserving the draft", async () => {
+  await open(entry("a"));
+  const { grant } = holdLibrary();
+  await press(/^Save build/);
+  await press("Update build");
+  const other = entry("a", { name: "Other" });
+  localStorage.setItem(key, JSON.stringify([other]));
+  await act(async () => grant());
+  expect(library()).toEqual([other]);
+  expect(text(".notice")).toContain("Nothing was written");
+  expect(text(".toast") ?? "").not.toContain("Build saved");
+  expect(text("h1")).toBe("Mine");
+  expect(text(".draft-state")).toBe("Unsaved draft");
+  await press(/^Save build/);
+  expect(find("Update build")).toBeUndefined();
+});
+
+it("cancels a queued save when the dialog is dismissed", async () => {
+  await open(entry("a"));
+  const { grant, request } = holdLibrary();
+  await press(/^Save build/);
+  await press("Save copy");
+  await press("Close");
+  expect(request.mock.calls[0][1].signal?.aborted).toBe(true);
+  await act(async () => grant());
+  expect(library()).toHaveLength(1);
+  expect(text(".toast") ?? "").not.toContain("Build saved");
+  expect(saveButton().disabled).toBe(false);
+});
+
+it("does not fall back to an unlocked write when Web Locks are missing", async () => {
+  await open(entry("a"));
+  vi.stubGlobal("navigator", {});
+  const before = localStorage.getItem(key);
+  await press(/^Save build/);
+  await press("Save copy");
+  expect(localStorage.getItem(key)).toBe(before);
+  expect(text(".notice")).toContain("Web Locks");
+  expect(saveButton().disabled).toBe(true);
+  expect(text(".toast") ?? "").not.toContain("Build saved");
+});
+
 it("does not offer to overwrite a build that another tab edited", async () => {
   await open(entry("a"));
   const edited = library();
@@ -2206,6 +2305,20 @@ describe("importing builds", () => {
     expect(text("dialog [role=alert]")).toContain("1 damaged build");
     await press("Import 1 build");
     expect(library()).toHaveLength(2);
+  });
+
+  it("keeps the import open while waiting and cancels on Close", async () => {
+    await start();
+    await choose(saved("b", "Second"));
+    const { grant, request } = holdLibrary();
+    await press("Import 1 build");
+    expect(text("dialog")).toContain("Waiting to import");
+    expect(button("Import 1 build").disabled).toBe(true);
+    await press("Close");
+    expect(request.mock.calls[0][1].signal?.aborted).toBe(true);
+    await act(async () => grant());
+    expect(library()).toHaveLength(1);
+    expect(text(".toast") ?? "").not.toContain("imported");
   });
 
   it("keeps saving on when the storage is full", async () => {

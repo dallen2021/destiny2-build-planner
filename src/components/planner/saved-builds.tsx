@@ -1023,12 +1023,13 @@ export function SavedBuilds({
           version={manifestVersion}
           sample={sample}
           onChoose={() => picker.current?.click()}
-          onImport={(result) => {
+          onImport={async (result, request) => {
             // Import turns off when storage fails. Focus the heading then.
             previewing.current = { id: "", index: -1 };
+            await onImport(result, request);
+            if (request.signal.aborted) return;
             setFile(undefined);
             setQuery("");
-            onImport(result);
           }}
           close={() => setFile(undefined)}
         />

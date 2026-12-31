@@ -140,6 +140,12 @@ import { CollectionsPart, useCollections } from "./collections";
 import { goalSentence, hasRanks } from "./stat-ranks";
 import { Database } from "./database";
 import { readLocal } from "@/lib/planner/storage";
+import {
+  changedBuilds,
+  LibraryNotSynced,
+  writeLibrary,
+  type LibraryChange,
+} from "@/lib/planner/library-write";
 import { order } from "@/lib/planner/gear";
 import { BuildDiff, Goals, Results, type FormView } from "./optimize";
 import {
@@ -628,6 +634,13 @@ function Workbench({
   const [savingDisabled, disableSave] = useState(false);
   const [cachedDrafts, cacheDrafts] = useState<Record<string, Draft>>({});
   const local = useRef<ReturnType<typeof readLocal> | null>(null);
+  const [writing, setWriting] = useState(false);
+  const writer = useRef<AbortController | null>(null);
+  // An abandoned dialog or an old inventory must not commit a delayed save.
+  useLayoutEffect(
+    () => () => writer.current?.abort(),
+    [hero, view, panel, data, stored],
+  );
   const [removeId, remove] = useState("");
   const [incoming, queue] = useState<LibraryEntry>();
 
@@ -676,30 +689,39 @@ function Workbench({
   }
   // A library refresh never replaces a draft in progress.
   const refreshLibrary = useEffectEvent((external: boolean) => {
-    if (external)
-      setPanel((current) =>
-        current === "delete" || current === "save" || current === "replace"
-          ? null
-          : current,
-      );
     try {
       local.current = readLocal(localStorage, storage);
       const latest = loadLibrary(local.current.initial);
       if (external) {
-        const altered = (id: string) =>
-          !!id &&
-          JSON.stringify(library.find((e) => e.id === id)) !==
-            JSON.stringify(latest.find((e) => e.id === id));
+        // A queued storage event may describe a revision our own save already
+        // incorporated. Never dismiss an unrelated editor or a pending save.
+        if (
+          !savingDisabled &&
+          JSON.stringify(library) === JSON.stringify(latest)
+        )
+          return latest;
+        const altered = changedBuilds(library, latest);
         release(altered);
-        notify(
-          "Saved builds updated from another tab. Your draft is unchanged.",
-        );
+        if (!writer.current) {
+          if (
+            (panel === "save" && altered(openId)) ||
+            (panel === "delete" && altered(removeId)) ||
+            (panel === "replace" && incoming && altered(incoming.id))
+          )
+            setPanel(null);
+          notify(
+            "Saved builds updated from another tab. Your draft is unchanged.",
+          );
+        }
       }
       setLibrary(latest);
       disableSave(false);
       libraryReady(true);
       return latest;
     } catch {
+      writer.current?.abort();
+      if (panel === "delete" || panel === "save" || panel === "replace")
+        setPanel(null);
       disableSave(true);
       warn("Local saves are unavailable. Existing data has been left intact.");
     }
@@ -967,19 +989,58 @@ function Workbench({
     "This browser’s storage is full, so nothing was saved. Delete a build to make room.";
   const storageError =
     "Couldn’t write local storage. Check available space and browser settings.";
-  function persist(entries: LibraryEntry[]) {
+  const syncFailure =
+    "This tab couldn’t verify the latest saved builds. Nothing was written. Wait for other tabs to finish and try again.";
+  const conflict =
+    "Another tab changed your saved builds. Nothing was written. Review the latest builds and try again.";
+  async function persist(
+    change: LibraryChange,
+    request = new AbortController(),
+  ) {
+    if (!ready || savingDisabled || !local.current || writer.current)
+      return false;
+    writer.current = request;
+    setWriting(true);
     try {
-      if (!ready || savingDisabled || !local.current) return false;
-      // Keep exactly what a later read returns, so comparing the two in
-      // refreshLibrary finds real changes only.
-      const clean = loadLibrary(JSON.stringify(entries));
-      local.current.save(clean);
-      setLibrary(clean);
-      warn((now) => (now === storageFull ? "" : now));
+      if (!navigator.locks?.request) {
+        disableSave(true);
+        warn(
+          "This browser can’t coordinate saves across tabs. Use a browser with Web Locks on a secure connection. Your builds are unchanged.",
+        );
+        return false;
+      }
+      const { latest, saved } = await writeLibrary(
+        localStorage,
+        storage,
+        library,
+        change,
+        request.signal,
+      );
+      // A navigation can land after setItem while IndexedDB is finishing.
+      // Never apply the completed edit to a different open draft.
+      if (request.signal.aborted) {
+        setLibrary(saved ?? latest);
+        return false;
+      }
+      // Storage events can arrive after the lock was granted. Detach any
+      // drafts based on externally changed entries before applying this edit.
+      if (JSON.stringify(library) !== JSON.stringify(latest))
+        release(changedBuilds(library, latest));
+      setLibrary(saved ?? latest);
+      if (!saved) {
+        warn(conflict);
+        return false;
+      }
+      warn((now) =>
+        now === storageFull || now === conflict || now === syncFailure ? "" : now,
+      );
       return true;
     } catch (error) {
-      // The write was refused whole, so what is stored still matches. Keep
-      // saving on, or the draft would be lost and nothing could be deleted.
+      if (request.signal.aborted) return false;
+      if (error instanceof LibraryNotSynced) {
+        warn(syncFailure);
+        return false;
+      }
       if (error instanceof DOMException && /quota/i.test(error.name)) {
         warn(storageFull);
         return false;
@@ -987,6 +1048,11 @@ function Workbench({
       disableSave(true);
       warn(storageError + " Reload if another tab changed your builds.");
       return false;
+    } finally {
+      writer.current = null;
+      setWriting(false);
+      if (!request.signal.aborted && (panel === "save" || panel === "delete"))
+        setPanel(null);
     }
   }
   // Pass the whole plan, never the draft as shown. Pass an id when the step also
@@ -1367,7 +1433,7 @@ function Workbench({
     const check = checkBuildSave(next, checked, hero, current);
     return { current, next, check };
   }
-  function save(copy = false) {
+  async function save(copy = false) {
     // A refresh can land while the dialog is open.
     if (!name.trim() || problem) return;
     const { current, next, check } = prepare(copy);
@@ -1388,15 +1454,14 @@ function Workbench({
       notify("This build couldn’t be saved. Your draft is unchanged.");
       return;
     }
-    if (persist([entry, ...library.filter((e) => e.id !== id)])) {
+    if (await persist({ kind: "save", entry })) {
       replace(next);
       follow(entry);
       open(id);
       // The build holds the draft now, so the copy goes.
       touch();
       notify("Build saved on this device");
-      setPanel(null);
-    } else setPanel(null);
+    }
   }
   function exportFile(body: string | Blob, file: string) {
     const url = URL.createObjectURL(
@@ -2551,8 +2616,9 @@ function Workbench({
                     ".json",
                 )
               }
-              onImport={({ entries, written, count }) => {
-                if (!persist(entries)) return;
+              onImport={async ({ entries, written, count }, request) => {
+                if (!(await persist({ kind: "import", entries }, request)))
+                  return;
                 release((id) => written.includes(id), true);
                 notify(
                   count + (count === 1 ? " build" : " builds") + " imported",
@@ -2654,6 +2720,9 @@ function Workbench({
             close={closePanel}
             wide={/^(goals|results|compare)$/.test(panel)}
           >
+            {writing && (panel === "save" || panel === "delete") && (
+              <p role="status">Waiting to save changes…</p>
+            )}
             {(panel === "save" || panel === "rename") && (
               <form
                 onSubmit={(e) => {
@@ -2671,6 +2740,7 @@ function Workbench({
                     required
                     maxLength={52}
                     value={name}
+                    readOnly={writing}
                     onChange={(e) => edit(e.target.value)}
                   />
                 </label>
@@ -2704,7 +2774,10 @@ function Workbench({
                       type="button"
                       className="ghost"
                       disabled={
-                        !name.trim() || problem || !prepare(true).check.ok
+                        writing ||
+                        !name.trim() ||
+                        problem ||
+                        !prepare(true).check.ok
                       }
                       onClick={() => save(true)}
                     >
@@ -2716,7 +2789,7 @@ function Workbench({
                     className="primary"
                     disabled={
                       !name.trim() ||
-                      (panel === "save" && (problem || !saving.ok))
+                      (panel === "save" && (writing || problem || !saving.ok))
                     }
                   >
                     {panel === "rename"
@@ -2764,15 +2837,12 @@ function Workbench({
                   </button>
                   <button
                     className="primary"
-                    onClick={() => {
-                      if (
-                        library.some((e) => e.id === removeId) &&
-                        persist(library.filter((e) => e.id !== removeId))
-                      ) {
+                    disabled={writing}
+                    onClick={async () => {
+                      if (await persist({ kind: "delete", id: removeId })) {
                         release((id) => id === removeId, true);
                         notify("Local copy removed");
                       }
-                      setPanel(null);
                     }}
                   >
                     Delete copy

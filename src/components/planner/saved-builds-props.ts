@@ -20,7 +20,10 @@ export type SavedBuildsProps = {
   onExport: (entry: LibraryEntry) => void;
   onExportAll: () => void;
   // The library after an import, and the ids of the builds it wrote.
-  onImport: (result: ReturnType<typeof importBuilds>) => void;
+  onImport: (
+    result: ReturnType<typeof importBuilds>,
+    request: AbortController,
+  ) => void | Promise<void>;
   onPlanner: () => void;
   // Unsaved builds, at most one per Guardian, and the way back to one.
   drafts?: Working[];
